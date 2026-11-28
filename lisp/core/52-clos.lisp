@@ -302,11 +302,15 @@ STANDARD-GENERIC-FUNCTION.")
                                           (or (null (cddr type)) (eq (caddr type) '*) (eql (caddr type) (length x)))))
              (complex (and (complexp x) (or (null (cdr type)) (eq (cadr type) '*)
                                              (and (typep (realpart x) (cadr type)) (typep (imagpart x) (cadr type))))))
-             ((integer rational real float)
-              (and (typep x h)
-                   (or (null (cdr type)) (eq (cadr type) '*) (>= x (cadr type)))
-                   (or (null (cddr type)) (eq (caddr type) '*) (<= x (caddr type)))))
-             (t (error "Unknown type specifier: ~S" type)))))
+             ((integer rational real float short-float single-float double-float long-float)
+              (let ((lo (cadr type)) (hi (caddr type)))          ; a bound in a list is exclusive
+                (and (typep x h)
+                     (or (null (cdr type)) (eq lo '*) (if (consp lo) (> x (car lo)) (>= x lo)))
+                     (or (null (cddr type)) (eq hi '*) (if (consp hi) (< x (car hi)) (<= x hi))))))
+             (t (let ((expander (and (symbolp h) (get h '%deftype))))
+                  (if expander
+                      (typep x (apply expander (cdr type)))
+                      (error "Unknown type specifier: ~S" type)))))))
         ((classp type) (%subclass-p (class-of x) type))
         (t (error "Bad type specifier: ~S" type))))
 
@@ -660,7 +664,9 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
                           (list 'flet '((call-next-method (&rest cnm-args)
                                          (if %next
                                              (funcall %next (if cnm-args cnm-args %args))
-                                             (error "CALL-NEXT-METHOD: no next method")))
+                                             (if (fboundp 'no-next-method)
+                                                 (apply 'no-next-method nil nil %args)
+                                                 (error "CALL-NEXT-METHOD: no next method"))))
                                         (next-method-p () (if %next t nil)))
                                 (list 'apply (list 'function (list* 'lambda plain body)) '%args)))
                     (list 'lambda '(%args %next)
@@ -923,7 +929,9 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
 (define-method-combination progn :identity-with-one-argument t)
 
 (defun %no-applicable-method (gf args)
-  (error "No applicable method for generic function ~S with arguments ~S" (gf-name (%as-gf gf)) args))
+  (if (and (fboundp 'no-applicable-method) (not (eq (gf-name (%as-gf gf)) 'no-applicable-method)))
+      (apply 'no-applicable-method (gf-fn (%as-gf gf)) args)   ; the function, as #'NAME gives it
+      (error "No applicable method for generic function ~S with arguments ~S" (gf-name (%as-gf gf)) args)))
 
 (defun %dispatch-key (gf args)
   (let ((n (gf-dispatch-n gf)))

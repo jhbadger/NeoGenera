@@ -242,11 +242,12 @@
       `(block ,blk-name
          (let* ,(nreverse bindings)
            ,@(nreverse prologue)
-           (tagbody ,top-tag
-              ,@(nreverse tests)
-              ,@(nreverse body)
-              ,@(nreverse steps)
-              (go ,top-tag)
-              ,end-tag)
+           (macrolet ((loop-finish () '(go ,end-tag)))     ; LOOP-FINISH: on to the epilogue
+             (tagbody ,top-tag
+                ,@(nreverse tests)
+                ,@(nreverse body)
+                ,@(nreverse steps)
+                (go ,top-tag)
+                ,end-tag))
            ,@(nreverse epilogue)
            ,(if result-set result nil))))))

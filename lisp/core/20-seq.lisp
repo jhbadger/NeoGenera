@@ -464,9 +464,6 @@ and a new array holding the elements that fit is returned.  With DISPLACED-TO th
     (dotimes (i n) (setf (elt to (+ start1 i)) (elt from (+ start2 i))))
     to))
 
-(defun substitute (new old seq &key test key)
-  (let ((f (%test-fn test nil)))
-    (let ((r (mapcar (lambda (x) (if (funcall f old (if key (funcall key x) x)) new x)) (%elt-list seq))))
-      (if (listp seq) r (coerce r (if (stringp seq) 'string 'vector))))))
+;;; SUBSTITUTE and its relatives are in 66-ansi.lisp.
 
 (defun %remf-place (plist key) (declare (ignore key)) plist)

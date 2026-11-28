@@ -500,3 +500,22 @@
    funcallable-standard-object "Superclass of the instances of funcallable classes."
    direct-slot-definition "Slot definitions as written in a class." effective-slot-definition "Slot definitions after inheritance."
    standard-direct-slot-definition "The class of direct slot definitions." standard-effective-slot-definition "The class of effective slot definitions."))
+
+;;; Operators added in lisp/core/66-ansi.lisp whose documentation cannot be a docstring (SETF functions, generic
+;;; functions and condition types).
+(%doc-bulk '%doc-function
+ '(|(SETF CAAAAR)| "Store into the caaaar of a list." |(SETF CAAADR)| "Store into the caaadr of a list." |(SETF CAADAR)| "Store into the caadar of a list." |(SETF CAADDR)| "Store into the caaddr of a list." |(SETF CADAAR)| "Store into the cadaar of a list." |(SETF CADADR)| "Store into the cadadr of a list." |(SETF CADDAR)| "Store into the caddar of a list." |(SETF CDAAAR)| "Store into the cdaaar of a list." |(SETF CDAADR)| "Store into the cdaadr of a list." |(SETF CDADAR)| "Store into the cdadar of a list." |(SETF CDADDR)| "Store into the cdaddr of a list." |(SETF CDDAAR)| "Store into the cddaar of a list." |(SETF CDDADR)| "Store into the cddadr of a list."
+   |(SETF SEVENTH)| "Store the seventh element of a list." |(SETF EIGHTH)| "Store the eighth element of a list."
+   |(SETF NINTH)| "Store the ninth element of a list." |(SETF TENTH)| "Store the tenth element of a list."
+   |(SETF COMPILER-MACRO-FUNCTION)| "Set the compiler macro function of a function name."
+   describe-object "Generic function DESCRIBE calls to print a description of an object to a stream."
+   make-load-form "Generic function: forms that rebuild an object when a compiled file is loaded (see `make-load-form-saving-slots`)."
+   no-applicable-method "Generic function called when a generic function has no method for its arguments; the default signals an error."
+   no-next-method "Generic function called by `call-next-method` when there is no next method; the default signals an error."
+   print-not-readable-object "The object a `print-not-readable` condition is about."))
+(%doc-bulk '%doc-type
+ '(floating-point-inexact "Condition: an inexact floating-point result." floating-point-invalid-operation "Condition: an invalid floating-point operation."
+   floating-point-overflow "Condition: a floating-point result too large to represent." floating-point-underflow "Condition: a floating-point result too small to represent."
+   print-not-readable "Condition: an object that cannot be printed readably was printed with `*print-readably*` true."))
+(%doc-bulk '%doc-variable
+ '(// "The Listener's previous list of values (before `/`)." /// "The Listener's list of values before `//`."))

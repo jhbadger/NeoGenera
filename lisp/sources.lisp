@@ -24,6 +24,7 @@
     "lisp/core/63-unicode.lisp"
     "lisp/core/64-pathnames.lisp"
     "lisp/core/65-packages.lisp"
+    "lisp/core/66-ansi.lisp"
     "lisp/core/90-test.lisp"
     "lisp/compiler/00-defs.lisp"
     "lisp/compiler/05-types.lisp"

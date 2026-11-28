@@ -14,6 +14,8 @@
 (defvar +++ nil)
 (defvar - nil)
 (defvar / nil)
+(defvar // nil)
+(defvar /// nil)
 (defvar *listener-running* nil)
 
 (defun %package-prompt ()
@@ -40,7 +42,7 @@
   (let ((vals (multiple-value-list (eval form))))
     (setq +++ ++ ++ + + form)
     (setq *** ** ** * * (car vals))
-    (setq / vals)
+    (setq /// // // / / vals)
     (%print-values vals)))
 
 (defun apropos-list (string &optional package)

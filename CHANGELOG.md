@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+* **Every standard Common Lisp symbol is now defined.** `make ansi-test` found 206 of the 978 missing; they are added in
+  `lisp/core/66-ansi.lisp`, and the ansi-test pass rate goes from 57.0% to **72.3% (15,779 of 21,838)**. Among them:
+  `formatter` (and `format` accepts the function it makes), `constantp`; `substitute` with all its keywords and
+  `substitute-if`, `substitute-if-not` and the `nsubstitute` family; `make-sequence`, `map-into`, `merge`,
+  `delete-duplicates`, `count-if-not`; `nunion`, `nintersection`, `nset-difference`, `set-exclusive-or`,
+  `nset-exclusive-or`, `nsubst` and `subst-if` with their variants, `nsublis`, `mapl`, `get-properties`, `assoc-if-not`,
+  `rassoc-if(-not)`, the four-level `c*r` functions and `seventh`..`tenth` (all `setf`-able); `boole` and its constants,
+  `byte`, `ldb` (a place), `dpb`, `mask-field`, `deposit-field`, `ldb-test`, `logandc1` and the other two-argument logical
+  operations, `decode-float`, `float-radix`, `float-sign`, `float-precision`, the floating-point conditions; the `bit-and`
+  family and `bit-not`; `name-char`, `char-code-limit`, `both-case-p`, `standard-char-p`, the case-insensitive character
+  comparisons (all taking any number of arguments), `string-not-lessp`, `string-not-greaterp`, `nstring-capitalize`,
+  `simple-string-p`; the types `boolean`, `bit`, `mod`, `signed-byte`, `unsigned-byte`, `base-char`, `standard-char`,
+  `extended-char`, `base-string`, `simple-base-string`, `file-stream` and `string-stream` (and `typep` now expands compound
+  `deftype`s and honours exclusive bounds such as `(integer 0 (256))`); `define-setf-expander`, `get-setf-expansion`,
+  the long form of `defsetf`, `define-modify-macro`, `define-compiler-macro` and `compiler-macro-function`,
+  `define-symbol-macro`, `ccase`, `ctypecase`, `loop-finish`, `with-compilation-unit`; `no-applicable-method` and
+  `no-next-method` (now called when dispatch fails), `function-keywords`, `describe-object`, `make-load-form`,
+  `make-load-form-saving-slots`; `copy-symbol`, `gentemp`, `with-hash-table-iterator` and the hash-table size readers;
+  `read-sequence`, `write-sequence`, `read-byte`, `write-byte`, `file-position`, `file-length`, `file-string-length`,
+  `with-open-stream`, `read-char-no-hang`, `read-preserving-whitespace`, `y-or-n-p`, `yes-or-no-p` and the other stream
+  functions; `*break-on-signals*` (honoured by `signal`), `//` and `///`, the printer and compiler variables, the
+  pretty-print dispatch table operators, and the environment functions (`machine-type`, `software-version`,
+  `get-internal-run-time`, `room`, `provide`, `require`, ...). The simplifications are listed in docs/COMPATIBILITY.md.
+  C: `%stream-kind`, `%file-position`, `%file-length`, `%read-byte`, `%write-byte` (src/stream.c, src/prims_io.c),
+  `%run-time` and `%uname` (src/prims_sys.c). Tests: `tests/lisp/ansi-additions-tests.lisp`.
+
 * **An `ansi-test` baseline.** `make ansi-test` fetches the ANSI test suite ([ansi-test](https://gitlab.common-lisp.net/ansi-test/ansi-test),
   pinned in the Makefile) into `build/ansi-test`, runs it, and writes `docs/ANSI-TEST.md`. The harness (`tests/ansi/run.lisp`,
   supervised by `tests/ansi/run.py`) loads the suite with its own loader, survives a form that fails to load, runs the tests one

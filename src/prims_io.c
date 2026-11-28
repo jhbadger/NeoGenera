@@ -131,6 +131,34 @@ PRIM(p_open) {
   int output = strcmp(d, "INPUT") != 0, append = strcmp(d, "APPEND") == 0;
   return open_file_stream(STR_C(path), output, append);
 }
+PRIM(p_stream_kind) {
+  /* (%stream-kind s): :input-file, :output-file, :string-input, :string-output, :terminal, :closed, or NIL */
+  UNUSED_ARGS;
+  if (!IS_TYPE(argv[0], T_STREAM)) return NIL;
+  switch (stream_kind(argv[0])) {
+  case SK_FILE_IN: return intern_kw("INPUT-FILE");
+  case SK_FILE_OUT: return intern_kw("OUTPUT-FILE");
+  case SK_STR_IN: return intern_kw("STRING-INPUT");
+  case SK_STR_OUT: return intern_kw("STRING-OUTPUT");
+  case SK_CLOSED: return intern_kw("CLOSED");
+  default: return intern_kw("TERMINAL");
+  }
+}
+PRIM(p_file_position) {
+  /* (%file-position s) -> position or NIL; (%file-position s pos) -> T if it was set */
+  if (!IS_TYPE(argv[0], T_STREAM)) return NIL;
+  if (argc > 1) return BOOL(stream_set_file_position(argv[0], (long)need_fix(argv[1])));
+  long p = stream_file_position(argv[0]);
+  return p < 0 ? NIL : FIX(p);
+}
+PRIM(p_file_length) {
+  UNUSED_ARGS;
+  if (!IS_TYPE(argv[0], T_STREAM)) return NIL;
+  long n = stream_file_length(argv[0]);
+  return n < 0 ? NIL : FIX(n);
+}
+PRIM(p_read_byte_raw) { UNUSED_ARGS; int b = stream_read_byte(argv[0]); return b < 0 ? NIL : FIX(b); }
+PRIM(p_write_byte_raw) { UNUSED_ARGS; stream_write_byte(argv[0], (int)need_fix(argv[1])); return argv[1]; }
 PRIM(p_close) { UNUSED_ARGS; if (IS_TYPE(argv[0], T_STREAM)) stream_close(argv[0]); return TT; }
 PRIM(p_probe_file) { UNUSED_ARGS; struct stat st; return stat(STR_C(need_str(argv[0])), &st) == 0 ? argv[0] : NIL; }
 PRIM(p_truename) {
@@ -174,6 +202,9 @@ void init_prims_io(void) {
   defprim("GET-OUTPUT-STREAM-STRING", p_get_output_stream_string, 1, 1);
   defprim("MAKE-STRING-INPUT-STREAM", p_make_string_input_stream, 1, 3);
   defprim("%OPEN", p_open, 3, 3); defprim("CLOSE", p_close, 1, 2);
+  defprim("%STREAM-KIND", p_stream_kind, 1, 1); defprim("%FILE-POSITION", p_file_position, 1, 2);
+  defprim("%FILE-LENGTH", p_file_length, 1, 1); defprim("%READ-BYTE", p_read_byte_raw, 1, 1);
+  defprim("%WRITE-BYTE", p_write_byte_raw, 2, 2);
   defprim("PROBE-FILE", p_probe_file, 1, 1); defprim("DELETE-FILE", p_delete_file, 1, 1);
   defprim("FILE-WRITE-DATE", p_file_write_date, 1, 1);
   /* the same, under names that stay primitive when lisp/core/64-pathnames.lisp redefines the public ones */

@@ -108,6 +108,9 @@
 (defun signal (datum &rest args)
   (let ((c (%coerce-condition datum args 'simple-condition))
         (clusters *handler-clusters*))
+    (when (and (boundp '*break-on-signals*) (symbol-value '*break-on-signals*)
+               (ignore-errors (typep c (symbol-value '*break-on-signals*))))
+      (break "~A (*BREAK-ON-SIGNALS* is ~S)" c (symbol-value '*break-on-signals*)))
     (block nil
       (tagbody top
          (when (null clusters) (return))

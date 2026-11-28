@@ -459,6 +459,12 @@ void  stream_flush(Obj s);
 long  stream_position(Obj s);
 extern long last_read_start;
 int   stream_close(Obj s);
+int   stream_kind(Obj s);
+long  stream_file_position(Obj s);                 /* -1 when the stream has no position */
+int   stream_set_file_position(Obj s, long pos);   /* 0 when it cannot be set */
+long  stream_file_length(Obj s);                   /* -1 for a stream that is not a file */
+int   stream_read_byte(Obj s);                     /* -1 at end of file */
+void  stream_write_byte(Obj s, int b);
 Obj   open_file_stream(const char *path, int output, int append);
 void  init_streams(void);
 

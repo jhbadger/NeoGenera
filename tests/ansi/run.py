@@ -156,8 +156,10 @@ def write_report(path, status, counts, ran, rate):
                 "standard view of COMMON-LISP; see the comment at its top for why.\n\n")
         mentioning, missing = missing_definitions()
         if missing:
-            o.write(f"## Missing standard definitions\n\n{mentioning} of the {counts['FAIL']} failing tests report an undefined function or "
-                    "variable, or an unknown type specifier (a test can report several).  The ones behind the most failures:\n\n"
+            o.write(f"## Undefined names in failing tests\n\n{mentioning} of the {counts['FAIL']} failing tests report an undefined function or "
+                    "variable, or an unknown type specifier (a test can report several).  A standard name here is missing from the "
+                    "system; a test's own name (a structure accessor, a local variable) points at a bug in the operator that should "
+                    "have defined or bound it.  The ones behind the most failures:\n\n"
                     "| Missing | Kind | Failing tests |\n|---|---|---|\n")
             for (kind, name), n in missing.most_common(40):
                 o.write(f"| `{name}` | {kind} | {n} |\n")

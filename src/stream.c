@@ -200,3 +200,64 @@ int stream_close(Obj s) {
   }
   return 0;
 }
+
+/* ---- positions, lengths and bytes (FILE-POSITION, FILE-LENGTH, READ-BYTE, WRITE-BYTE) ---------------------------- */
+int stream_kind(Obj s) { return kind_of(s); }
+
+static FILE *file_of(Obj s) {
+  int k = kind_of(s);
+  return (k == SK_FILE_IN || k == SK_FILE_OUT) ? files[UNFIX(SLOT(s, ST_FILE))] : NULL;
+}
+
+/* a file stream's position is its byte offset; a string stream's is its character index */
+long stream_file_position(Obj s) {
+  int k = kind_of(s);
+  if (k == SK_STR_IN) return (long)UNFIX(SLOT(s, ST_POS));
+  if (k == SK_STR_OUT) return (long)UNFIX(SLOT(s, ST_LEN));
+  FILE *f = file_of(s);
+  if (!f) return -1;
+  long p = ftell(f);
+  long pk = (long)UNFIX(SLOT(s, ST_PEEK));
+  if (p >= 0 && pk >= 0) p -= pk < 0x80 ? 1 : pk < 0x800 ? 2 : pk < 0x10000 ? 3 : 4;   /* the unread character */
+  return p;
+}
+
+int stream_set_file_position(Obj s, long pos) {
+  int k = kind_of(s);
+  if (k == SK_STR_IN) {
+    if (pos < 0 || pos > (long)UNFIX(SLOT(s, ST_LEN))) return 0;
+    SLOT(s, ST_POS) = FIX(pos);
+    return 1;
+  }
+  FILE *f = file_of(s);
+  if (!f || pos < 0) return 0;
+  if (k == SK_FILE_IN) { fseek(f, 0, SEEK_END); if (pos > ftell(f)) return 0; }
+  if (fseek(f, pos, SEEK_SET) != 0) return 0;
+  SLOT(s, ST_PEEK) = FIX(-1);
+  return 1;
+}
+
+long stream_file_length(Obj s) {
+  FILE *f = file_of(s);
+  if (!f) return -1;
+  fflush(f);
+  long here = ftell(f);
+  if (fseek(f, 0, SEEK_END) != 0) return -1;
+  long n = ftell(f);
+  fseek(f, here, SEEK_SET);
+  return n;
+}
+
+int stream_read_byte(Obj s) {
+  FILE *f = file_of(s);
+  if (!f || kind_of(s) != SK_FILE_IN) lisp_error("READ-BYTE: not an input file stream");
+  long pk = (long)UNFIX(SLOT(s, ST_PEEK));
+  if (pk >= 0) { SLOT(s, ST_PEEK) = FIX(-1); if (pk < 0x80) return (int)pk; }
+  return fgetc(f);
+}
+
+void stream_write_byte(Obj s, int b) {
+  FILE *f = file_of(s);
+  if (!f || kind_of(s) != SK_FILE_OUT) lisp_error("WRITE-BYTE: not an output file stream");
+  fputc(b & 0xFF, f);
+}

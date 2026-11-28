@@ -4,10 +4,9 @@ NeoGenera implements a large, practical subset of Common Lisp, written to be rea
 a drop-in replacement for SBCL or CCL. This document lists the deliberate deviations. `make conformance` runs
 `tests/conformance/cases.lisp` (about 600 cases written against the specification) and writes
 [`CONFORMANCE.md`](CONFORMANCE.md). `make ansi-test` runs the ANSI `ansi-test` suite and writes
-[`ANSI-TEST.md`](ANSI-TEST.md): 12,434 of 21,806 tests pass (57.0%) as of 2026-11-28. About half of the failing tests fail
-because a standard operator, variable or type is not defined (`formatter`, `constantp`, the `substitute`/`nsubstitute`
-family, `merge`, `make-sequence`, `read-sequence`, the `bit-*` functions, ...); `ANSI-TEST.md` lists them. The deviations
-below are the deliberate ones.
+[`ANSI-TEST.md`](ANSI-TEST.md): 15,779 of 21,838 tests pass (72.3%) as of 2026-11-28. Every standard symbol now has a
+definition; the remaining failures are operators that behave differently from the standard (`ANSI-TEST.md` ranks them
+by operator). The deviations below are the deliberate ones.
 
 ## What is implemented
 
@@ -140,6 +139,22 @@ a printer with `pprint`, a compiler to bytecode that compiles itself, an interac
   the next safe point after the collection, not during it. `eq` hash tables hash structure and CLOS instances to a
   single bucket (there are no address-based hashes in a moving collector), so a large `eq` table keyed by instances
   is slow, weak or not.
+
+**Operators added to complete the standard** (`lisp/core/66-ansi.lisp`): every one of the 978 standard symbols now has
+a definition. Some are simplified:
+* `define-compiler-macro` records the compiler macro and `compiler-macro-function` returns it, but the compiler does not
+  expand compiler macros (the standard allows this).
+* `define-symbol-macro` makes the symbol a special variable holding the expansion's value, read once, so an expansion
+  with side effects or one that is a place behaves differently.
+* The pretty-print dispatch table (`set-pprint-dispatch`, `pprint-dispatch`, `copy-pprint-dispatch`) can be built and
+  queried, but the printer does not consult it. `*print-readably*`, `*print-lines*` and `*read-base*` (only 10 is read)
+  exist but are not acted on; `*read-default-float-format*` is `single-float`, the same type as `double-float` here.
+* `no-next-method` is called with NIL for the generic function and the method, because a method body does not know them.
+* `stream-element-type` is always `character`; `read-byte`, `write-byte` and byte vectors with `read-sequence` and
+  `write-sequence` work on any file stream. `file-position` is a byte offset for files and a character index for
+  string streams. `file-author`, `machine-version` and the site names return NIL. `hash-table-size`,
+  `hash-table-rehash-size` and `hash-table-rehash-threshold` report fixed figures.
+* `upgraded-complex-part-type` is `double-float` for float types and `real` otherwise.
 
 ## Extensions
 

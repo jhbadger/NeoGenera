@@ -46,9 +46,9 @@ FORTRAN, Prolog and bytecode-assembler tool kits.
   characters, readtable case, `set-syntax-from-char`), but only for characters below 128.
 
 **Phase 4**
-* **`ansi-test` baseline:** 12,434 of 21,806 tests pass (57.0%, `make ansi-test`, `docs/ANSI-TEST.md`), against the
-  plan's target of 80% by Phase 6 and 90% by 1.0. About half of the failures are standard operators, variables and types
-  that are not defined at all; `docs/ANSI-TEST.md` ranks them.
+* **`ansi-test`:** 15,779 of 21,838 tests pass (72.3%, `make ansi-test`, `docs/ANSI-TEST.md`), against the plan's
+  target of 80% by Phase 6 and 90% by 1.0 (the first baseline was 57.0%, before the missing standard operators were
+  added). Every standard symbol is now defined; the remaining failures are operators that behave differently.
 * Numbers: one float type (double); no single/short/long-float distinction.
 * Conditions: `define-condition` slot options beyond the usual ones.
 * CLOS: generic functions are not instances (no `:generic-function-class`, no custom

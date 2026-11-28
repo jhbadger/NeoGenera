@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/time.h>
+#include <sys/utsname.h>
+#include <time.h>
 #include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -157,7 +159,20 @@ PRIM(p_profile_stop) {
   return s;
 }
 
+/* (%run-time): processor time used, in microseconds (INTERNAL-TIME-UNITS-PER-SECOND) */
+PRIM(p_run_time) { UNUSED_ARGS; return FIX((SObj)((double)clock() * 1000000.0 / CLOCKS_PER_SEC)); }
+/* (%uname): (sysname nodename release version machine) */
+PRIM(p_uname) {
+  UNUSED_ARGS;
+  struct utsname u;
+  if (uname(&u) != 0) return NIL;
+  Obj l = cons(make_cstring(u.machine), NIL);
+  l = cons(make_cstring(u.version), l); l = cons(make_cstring(u.release), l);
+  l = cons(make_cstring(u.nodename), l); return cons(make_cstring(u.sysname), l);
+}
+
 void init_prims_sys(void) {
+  defprim("%RUN-TIME", p_run_time, 0, 0); defprim("%UNAME", p_uname, 0, 0);
   add_root(&prof_samples); prof_samples = NIL;
   defprim("%DIRECTORY", p_directory, 1, 1); defprim("%FILE-ATTRS", p_file_attrs, 1, 1);
   defprim("%RENAME-FILE", p_rename_file, 2, 2); defprim("%MAKE-DIRECTORY", p_make_directory, 1, 1);

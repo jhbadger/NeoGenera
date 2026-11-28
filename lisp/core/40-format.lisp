@@ -95,7 +95,7 @@
                       ((eq dest t) *standard-output*)
                       ((stringp dest) (make-string-output-stream))
                       (t dest))))
-    (%format-run stream control args)
+    (if (functionp control) (apply control stream args) (%format-run stream control args))   ; FORMATTER functions
     (if (or (null dest) (stringp dest)) (get-output-stream-string stream) nil)))
 
 (defun %fmt-pad (stream s mincol padchar left)

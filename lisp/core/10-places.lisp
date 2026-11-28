@@ -44,6 +44,10 @@
            (list (append (car inner) (list (list k (caddr place))))
                  `(getf ,(cadr inner) ,k ,@(cdddr place))
                  (lambda (v) `(let ((,tmp ,v)) ,(funcall (caddr inner) `(%plist-put ,(cadr inner) ,k ,tmp)) ,tmp)))))
+        ((and (symbolp (car place)) (get (car place) '%setf-expander))   ; DEFINE-SETF-EXPANDER, long DEFSETF
+         (multiple-value-bind (vars vals stores writer reader) (funcall (get (car place) '%setf-expander) place nil)
+           (list (mapcar #'list vars vals) reader
+                 (lambda (v) `(let ((,(car stores) ,v)) ,writer)))))
         (t (let* ((head (car place))
                   (macro (and (symbolp head) (macro-function head)))
                   (setter (get head '%setf-fn)))
@@ -129,7 +133,20 @@
     `(let ,(nreverse bindings) ,@(nreverse sets) nil)))
 (defmacro remf (place key)
   `(%remf-place ,place ,key))
-(defmacro defsetf (accessor setter) `(%def-setf ',accessor ',setter))
+(defmacro defsetf (accessor &rest spec)
+  "Define how SETF stores into (ACCESSOR ...).  Short form: (defsetf accessor updater [doc]), where (updater args... new)
+stores.  Long form: (defsetf accessor lambda-list (store-variable) body...), whose BODY returns the storing form."
+  (if (or (null spec) (symbolp (car spec)))
+      `(%def-setf ',accessor ',(car spec))
+      (let ((lambda-list (car spec)) (stores (cadr spec)) (body (cddr spec)))
+        `(%put ',accessor '%setf-expander
+               (lambda (place env)
+                 (declare (ignore env))
+                 (let* ((temps (mapcar (lambda (a) (declare (ignore a)) (gensym)) (cdr place)))
+                        (store-vars (mapcar (lambda (s) (declare (ignore s)) (gensym)) ',stores)))
+                   (values temps (cdr place) store-vars
+                           (apply (lambda ,(append stores lambda-list) ,@body) (append store-vars temps))
+                           (cons ',accessor temps))))))))
 
 (defmacro check-type (place type &rest r)
   (declare (ignore r))
