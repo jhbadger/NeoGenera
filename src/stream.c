@@ -14,6 +14,7 @@ Obj make_stream(int kind, int file) {
   SLOT(s, ST_POS) = FIX(0);
   SLOT(s, ST_COL) = FIX(0);
   SLOT(s, ST_PEEK) = FIX(-1);
+  SLOT(s, ST_LASTOP) = FIX(0);
   return s;
 }
 
@@ -55,6 +56,31 @@ Obj open_file_stream(const char *path, int output, int append) {
   if (!f) return NIL;
   files[i] = f;
   return make_stream(output ? SK_FILE_OUT : SK_FILE_IN, i);
+}
+
+Obj open_file_stream_mode(const char *path, const char *mode) {
+  int i;
+  for (i = 3; i < MAX_FILES; i++) if (!files[i]) break;
+  if (i == MAX_FILES) lisp_error("too many open files");
+  FILE *f = fopen(path, mode);
+  if (!f) return NIL;
+  files[i] = f;
+  int kind = mode[1] == '+' ? SK_FILE_IO : mode[0] == 'r' ? SK_FILE_IN : SK_FILE_OUT;
+  return make_stream(kind, i);
+}
+
+/* A read-write file must be repositioned between a read and a write (C99 7.19.5.3). */
+static void io_switch(Obj s, int op) {
+  if ((int)UNFIX(SLOT(s, ST_KIND)) != SK_FILE_IO) return;
+  long last = (long)UNFIX(SLOT(s, ST_LASTOP));
+  if (last && last != op) {
+    FILE *f = files[UNFIX(SLOT(s, ST_FILE))];
+    long pk = (long)UNFIX(SLOT(s, ST_PEEK));
+    long back = pk < 0 ? 0 : pk < 0x80 ? 1 : pk < 0x800 ? 2 : pk < 0x10000 ? 3 : 4;   /* an unread character */
+    fseek(f, -back, SEEK_CUR);
+    SLOT(s, ST_PEEK) = FIX(-1);
+  }
+  SLOT(s, ST_LASTOP) = FIX(op);
 }
 
 Obj designate_out(Obj s) {
@@ -109,7 +135,8 @@ static void sout_put(Obj s, int c) {
 /* write UTF-8 text */
 void stream_write(Obj s, const char *buf, size_t n) {
   switch (kind_of(s)) {
-  case SK_STDOUT: case SK_STDERR: case SK_FILE_OUT:
+  case SK_STDOUT: case SK_STDERR: case SK_FILE_OUT: case SK_FILE_IO:
+    io_switch(s, 2);
     fwrite(buf, 1, n, files[UNFIX(SLOT(s, ST_FILE))]);
     update_col(s, buf, n);
     break;
@@ -141,7 +168,8 @@ void stream_write_str(Obj s, Obj str, size_t start, size_t end) {
 
 int stream_getc(Obj s) {
   switch (kind_of(s)) {
-  case SK_STDIN: case SK_FILE_IN: {
+  case SK_STDIN: case SK_FILE_IN: case SK_FILE_IO: {
+    io_switch(s, 1);
     long pk = (long)UNFIX(SLOT(s, ST_PEEK));
     if (pk >= 0) { SLOT(s, ST_PEEK) = FIX(-1); SLOT(s, ST_POS) = FIX(UNFIX(SLOT(s, ST_POS)) + 1); return (int)pk; }
     if (kind_of(s) == SK_STDIN) fflush(stdout);
@@ -185,14 +213,14 @@ int stream_peekc(Obj s) { int c = stream_getc(s); stream_ungetc(s, c); return c;
 
 void stream_flush(Obj s) {
   switch (kind_of(s)) {
-  case SK_STDOUT: case SK_STDERR: case SK_FILE_OUT: fflush(files[UNFIX(SLOT(s, ST_FILE))]); break;
+  case SK_STDOUT: case SK_STDERR: case SK_FILE_OUT: case SK_FILE_IO: fflush(files[UNFIX(SLOT(s, ST_FILE))]); break;
   default: break;
   }
 }
 
 int stream_close(Obj s) {
   int k = kind_of(s);
-  if (k == SK_FILE_IN || k == SK_FILE_OUT) {
+  if (k == SK_FILE_IN || k == SK_FILE_OUT || k == SK_FILE_IO) {
     long i = (long)UNFIX(SLOT(s, ST_FILE));
     if (i >= 3 && files[i]) { fclose(files[i]); files[i] = NULL; }
     SLOT(s, ST_KIND) = FIX(SK_CLOSED);
@@ -206,7 +234,7 @@ int stream_kind(Obj s) { return kind_of(s); }
 
 static FILE *file_of(Obj s) {
   int k = kind_of(s);
-  return (k == SK_FILE_IN || k == SK_FILE_OUT) ? files[UNFIX(SLOT(s, ST_FILE))] : NULL;
+  return (k == SK_FILE_IN || k == SK_FILE_OUT || k == SK_FILE_IO) ? files[UNFIX(SLOT(s, ST_FILE))] : NULL;
 }
 
 /* a file stream's position is its byte offset; a string stream's is its character index */
@@ -234,6 +262,7 @@ int stream_set_file_position(Obj s, long pos) {
   if (k == SK_FILE_IN) { fseek(f, 0, SEEK_END); if (pos > ftell(f)) return 0; }
   if (fseek(f, pos, SEEK_SET) != 0) return 0;
   SLOT(s, ST_PEEK) = FIX(-1);
+  SLOT(s, ST_LASTOP) = FIX(0);
   return 1;
 }
 
@@ -250,7 +279,8 @@ long stream_file_length(Obj s) {
 
 int stream_read_byte(Obj s) {
   FILE *f = file_of(s);
-  if (!f || kind_of(s) != SK_FILE_IN) lisp_error("READ-BYTE: not an input file stream");
+  if (!f || (kind_of(s) != SK_FILE_IN && kind_of(s) != SK_FILE_IO)) lisp_error("READ-BYTE: not an input file stream");
+  io_switch(s, 1);
   long pk = (long)UNFIX(SLOT(s, ST_PEEK));
   if (pk >= 0) { SLOT(s, ST_PEEK) = FIX(-1); if (pk < 0x80) return (int)pk; }
   return fgetc(f);
@@ -258,6 +288,7 @@ int stream_read_byte(Obj s) {
 
 void stream_write_byte(Obj s, int b) {
   FILE *f = file_of(s);
-  if (!f || kind_of(s) != SK_FILE_OUT) lisp_error("WRITE-BYTE: not an output file stream");
+  if (!f || (kind_of(s) != SK_FILE_OUT && kind_of(s) != SK_FILE_IO)) lisp_error("WRITE-BYTE: not an output file stream");
+  io_switch(s, 2);
   fputc(b & 0xFF, f);
 }

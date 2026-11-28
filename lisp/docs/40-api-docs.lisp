@@ -516,6 +516,9 @@
 (%doc-bulk '%doc-type
  '(floating-point-inexact "Condition: an inexact floating-point result." floating-point-invalid-operation "Condition: an invalid floating-point operation."
    floating-point-overflow "Condition: a floating-point result too large to represent." floating-point-underflow "Condition: a floating-point result too small to represent."
-   print-not-readable "Condition: an object that cannot be printed readably was printed with `*print-readably*` true."))
+   print-not-readable "Condition: an object that cannot be printed readably was printed with `*print-readably*` true."
+   simple-program-error "Condition: a `program-error` with a format control and arguments (LOOP signals it for syntax errors)."
+   simple-file-error "Condition: a `file-error` with a format control and arguments (OPEN signals it)."
+   simple-parse-error "Condition: a `parse-error` with a format control and arguments (PARSE-INTEGER signals it)."))
 (%doc-bulk '%doc-variable
  '(// "The Listener's previous list of values (before `/`)." /// "The Listener's list of values before `//`."))

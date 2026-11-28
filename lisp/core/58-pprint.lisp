@@ -234,10 +234,19 @@
                            (%pp-spaces out (- target col)))))))))))
     (%pp-out out (%ppblock-suffix b))))
 
+(defun %circular-list-p (x)
+  ;; whether the cdr chain of X comes back to itself
+  (let ((slow x) (fast x))
+    (loop (unless (and (consp fast) (consp (cdr fast))) (return nil))
+          (setq fast (cddr fast) slow (cdr slow))
+          (when (eq fast slow) (return t)))))
+
 (defun %pprint-logical-block (stream object prefix per-line-prefix suffix body)
   "Run BODY (a function of the pretty stream) as a logical block printing OBJECT."
   (let ((s (cond ((null stream) *standard-output*) ((eq stream t) *terminal-io*) (t stream))))
     (cond ((not (listp object)) (write object :stream s))
+          ((and *print-circle* (%circular-list-p object))   ; a circular list: the flat printer labels it
+           (let ((*print-pretty* nil)) (write object :stream s)))
           ((typep s '%pretty-stream)
            (let ((b (%make-ppblock prefix per-line-prefix suffix)))
              (%pps-add s b)

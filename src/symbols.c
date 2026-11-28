@@ -553,7 +553,7 @@ void init_symbols(void) {
   for (size_t i = 0; i < sizeof sf / sizeof sf[0]; i++) set_special_form(*sf[i].s, sf[i].id);
 
   Obj specials[] = { Q_package, Q_stdout, Q_stdin, Q_stderr, Q_features, Q_print_pkg, Q_read_eval, Q_in_signal, Q_readtable,
-                     Q_print_base, Q_print_radix, Q_print_pretty, Q_pkg_locks_off, Q_print_level, Q_print_length, Q_print_circle, Q_print_case, Q_read_suppress };
+                     Q_print_base, Q_print_radix, Q_print_pretty, Q_pkg_locks_off, Q_print_level, Q_print_length, Q_print_circle, Q_print_case, Q_read_suppress, Q_read_base, Q_print_array, Q_print_readably };
   for (size_t i = 0; i < sizeof specials / sizeof specials[0]; i++)
     SYM_FLAGS(specials[i]) = FIX(UNFIX(SYM_FLAGS(specials[i])) | SF_SPECIAL);
   SYM_VALUE(Q_pkg_locks_off) = NIL;
@@ -567,6 +567,9 @@ void init_symbols(void) {
   SYM_VALUE(Q_print_pkg) = NIL;
   SYM_VALUE(Q_read_eval) = TT;
   SYM_VALUE(Q_read_suppress) = NIL;
+  SYM_VALUE(Q_read_base) = FIX(10);
+  SYM_VALUE(Q_print_array) = TT;
+  SYM_VALUE(Q_print_readably) = NIL;
   SYM_VALUE(Q_readtable) = NIL;                 /* NIL: the built-in syntax only (until Lisp installs a readtable) */
   SYM_VALUE(Q_features) = list3(intern_kw("NEOGENERA"), intern_kw("COMMON-LISP"), intern_kw("BYTECODE"));
 }

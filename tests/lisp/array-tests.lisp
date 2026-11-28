@@ -164,7 +164,7 @@
   (is-equal "#*" (prin1-to-string #*))
   (is-equal "#*11111" (prin1-to-string (read-from-string "#5*111")))      ; the last bit is repeated
   (is-equal "#*10000" (prin1-to-string (read-from-string "#5*10")))
-  (is-equal "#*00000" (prin1-to-string (read-from-string "#5*")))
+  (signals-error (read-from-string "#5*"))                                 ; n > 0 with no bits is an error (CLHS 2.4.8.4)
   (is-equal "#*101" (prin1-to-string (make-array 3 :element-type 'bit :initial-contents '(1 0 1))))
   (is-equal '(1 1 1) (at-list (make-array 3 :element-type 'bit :initial-element 1)))
   (signals-error (read-from-string "#2*101")))

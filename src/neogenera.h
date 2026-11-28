@@ -103,8 +103,8 @@ enum { C_NAME, C_NREQ, C_NOPT, C_REST, C_INSTRS, C_CONSTS, C_ARGLIST, C_SLOTS };
 /* primitives */
 enum { PR_INDEX, PR_NAME, PR_MIN, PR_MAX, PR_SLOTS };
 /* streams */
-enum { ST_KIND, ST_FILE, ST_BUF, ST_LEN, ST_POS, ST_COL, ST_PEEK, ST_SLOTS };
-enum { SK_STDIN, SK_STDOUT, SK_STDERR, SK_FILE_IN, SK_FILE_OUT, SK_STR_IN, SK_STR_OUT, SK_CLOSED };
+enum { ST_KIND, ST_FILE, ST_BUF, ST_LEN, ST_POS, ST_COL, ST_PEEK, ST_LASTOP, ST_SLOTS };   /* ST_LASTOP: 1 read, 2 write (SK_FILE_IO) */
+enum { SK_STDIN, SK_STDOUT, SK_STDERR, SK_FILE_IN, SK_FILE_OUT, SK_STR_IN, SK_STR_OUT, SK_CLOSED, SK_FILE_IO };
 /* packages */
 enum { PK_NAME, PK_NICK, PK_INTERNAL, PK_EXTERNAL, PK_USES, PK_USEDBY, PK_SHADOW, PK_LOCK, PK_SLOTS };
 /* non-simple vectors: adjustable vectors, fill-pointer vectors, specialised vectors and displaced vectors.
@@ -272,7 +272,7 @@ Obj   fn_symbol(Obj name);                      /* (setf x) -> symbol       */
   X(readtable,"*READTABLE*") X(print_base,"*PRINT-BASE*") X(print_radix,"*PRINT-RADIX*") \
   X(print_pretty,"*PRINT-PRETTY*") X(pp_hook,"%PP-HOOK") X(pkg_locks_off,"*PACKAGE-LOCKS-DISABLED*") \
   X(print_level,"*PRINT-LEVEL*") X(print_length,"*PRINT-LENGTH*") X(print_circle,"*PRINT-CIRCLE*") X(print_case,"*PRINT-CASE*") \
-  X(read_suppress,"*READ-SUPPRESS*") \
+  X(read_suppress,"*READ-SUPPRESS*") X(read_base,"*READ-BASE*") X(print_array,"*PRINT-ARRAY*") X(print_readably,"*PRINT-READABLY*") \
   X(funcall_instance,"%FUNCALL-INSTANCE") X(funcallable_p,"%FUNCALLABLE-INSTANCE-P")
 #define X(id, str) extern Obj Q_##id;
 SYMBOL_LIST(X)
@@ -466,6 +466,8 @@ long  stream_file_length(Obj s);                   /* -1 for a stream that is no
 int   stream_read_byte(Obj s);                     /* -1 at end of file */
 void  stream_write_byte(Obj s, int b);
 Obj   open_file_stream(const char *path, int output, int append);
+extern Obj error_stream;   /* the stream a reader or end-of-file error is about (STREAM-ERROR-STREAM) */
+Obj   open_file_stream_mode(const char *path, const char *mode);   /* fopen MODE: rb wb ab r+b w+b */
 void  init_streams(void);
 
 Obj   read_form(Obj stream, int *eof);          /* sets *eof=1 at EOF       */

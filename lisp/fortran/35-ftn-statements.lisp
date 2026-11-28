@@ -238,7 +238,7 @@
        `(let* ((,o ,off) (,cur (svref ,vec ,o)))
           (setf (svref ,vec ,o) (%f7-deposit-bits ,(%fc-coerce value vkind :integer) (if (eq ,cur 'f77-undefined) 0 ,cur) ,lo ,hi)))))
     ((eq kind :character)
-     (unless (eq vkind :character) (%fc-error "~@(~A~) value cannot be assigned to a CHARACTER variable" (%fc-a-kind vkind)))
+     (unless (eq vkind :character) (%fc-error "~A value cannot be assigned to a CHARACTER variable" (%capitalize-first (%fc-a-kind vkind))))
      (let ((o (%fc-temp "O")) (r (%fc-temp "R")))
        (if substring
            `(let ((,o ,off) (,r ,value))

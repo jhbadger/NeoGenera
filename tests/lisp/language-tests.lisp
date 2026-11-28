@@ -639,7 +639,7 @@
   (is-equal "nil" (write-to-string nil :case :downcase))
   ;; names with lowercase letters are left alone, and still get bars under escaping
   (is-equal "|MixedCase|" (write-to-string '|MixedCase| :case :downcase))
-  (is-equal "MixedCase" (write-to-string '|MixedCase| :case :downcase :escape nil))
+  (is-equal "mixedcase" (write-to-string '|MixedCase| :case :downcase :escape nil))   ; CLHS 22.1.3.3.2: the uppercase letters follow *PRINT-CASE*
   ;; numbers and strings are unaffected
   (is-equal "(1 \"ABC\" #\\A)" (write-to-string (list 1 "ABC" #\A) :case :downcase))
   (is-equal "abc" (let ((*print-case* :downcase)) (princ-to-string 'abc)))

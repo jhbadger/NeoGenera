@@ -110,7 +110,7 @@ and the second always true; NAME is the function's name when it is known."
 ;;; The generator lives in C (a 64-bit xorshift, src/prims_num.c).  A RANDOM-STATE holds a copy of its state as two
 ;;; 32-bit halves; the state RANDOM last used owns the C generator, and its copy is brought up to date only when another
 ;;; state takes over or the state is copied, so RANDOM with the default state costs one comparison more than before.
-(defstruct (random-state (:constructor %make-random-state (hi lo)) (:copier nil))
+(defstruct (random-state (:constructor %make-random-state (hi lo)) (:constructor %random-state-from-slots) (:copier nil))
   "A state of the random number generator: the optional second argument of RANDOM, and the value of *RANDOM-STATE*."
   hi lo)
 

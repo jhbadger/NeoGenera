@@ -9,6 +9,7 @@
 ;;;;                was running when a run died as CRASH.
 ;;;;   NG_ANSI_OUT  the file the failure details are appended to
 ;;;;   NG_ANSI_LOAD the file the load errors are written to
+;;;;   NG_ANSI_ONLY when set, a comma-separated list of test-name prefixes: only those tests run (for working on one area)
 ;;;;
 ;;;; What the harness does differently from the suite's own doit.lsp, and why:
 ;;;; * Files are loaded by the harness's own loader (ANSI-LOAD), which merges names with *default-pathname-defaults*,
@@ -150,6 +151,16 @@ that the supervisor starts a fresh image."
          (eql (funcall (compile nil '(lambda (x) (+ x 1))) 1) 2)
          (eq (find-symbol "CAR" "COMMON-LISP") 'car))))
 
+(defun ansi-selected-p (name)
+  (let ((only (getenv "NG_ANSI_ONLY")))
+    (or (null only) (string= only "")
+        (let ((bare (string-trim "|" name)) (start 0))
+          (loop (let* ((comma (position #\, only :start start)) (prefix (subseq only start comma)))
+                  (when (and (plusp (length prefix)) (>= (length bare) (length prefix))
+                             (string-equal prefix bare :end2 (length prefix)))
+                    (return t))
+                  (if comma (setq start (+ comma 1)) (return nil))))))))
+
 (defun ansi-run-tests ()
   (let* ((log (getenv "NG_ANSI_LOG"))
          (done (ansi-done-tests log))
@@ -163,7 +174,7 @@ that the supervisor starts a fresh image."
       (with-open-file (res log :direction :output :if-exists :append :if-does-not-exist :create)
         (dolist (entry entries)
           (let ((name (let ((*package* cl-test)) (prin1-to-string (funcall entry-name entry)))))
-            (unless (gethash name done)
+            (unless (or (gethash name done) (not (ansi-selected-p name)))
               (if (funcall disabled entry)
                   (ansi-log res "DISABLED" name)
                   (progn

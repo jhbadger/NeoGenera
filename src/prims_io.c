@@ -60,7 +60,7 @@ PRIM(p_read) {
   Obj r = (argc > 3 && argv[3] != NIL) ? read_form_recursive(st, &eof) : read_form(st, &eof);
   if (eof) {
     if (argc > 1 && argv[1] == NIL) return argc > 2 ? argv[2] : NIL;
-    lisp_error("End of file while reading");
+    error_stream = st; lisp_error("End of file while reading");
   }
   return r;
 }
@@ -78,7 +78,7 @@ PRIM(p_read_from_string) {
 PRIM(p_read_char) {
   Obj st = in_arg(argc, argv, 0);
   int c = stream_getc(st);
-  if (c < 0) { if (argc > 1 && argv[1] == NIL) return argc > 2 ? argv[2] : NIL; lisp_error("End of file"); }
+  if (c < 0) { if (argc > 1 && argv[1] == NIL) return argc > 2 ? argv[2] : NIL; error_stream = st; lisp_error("End of file"); }
   return MK_CHAR(c);
 }
 PRIM(p_peek_char) {
@@ -88,7 +88,7 @@ PRIM(p_peek_char) {
   if (argc > 0 && argv[0] == TT) { while ((c = stream_getc(st)) >= 0 && reader_whitespace_p(c)) ; stream_ungetc(st, c); }
   else c = stream_peekc(st);
   c = stream_peekc(st);
-  if (c < 0) { if (argc > 2 && argv[2] == NIL) return argc > 3 ? argv[3] : NIL; lisp_error("End of file"); }
+  if (c < 0) { if (argc > 2 && argv[2] == NIL) return argc > 3 ? argv[3] : NIL; error_stream = st; lisp_error("End of file"); }
   return MK_CHAR(c);
 }
 PRIM(p_unread_char) { stream_ungetc(in_arg(argc, argv, 1), CHAR_CODE(argv[0])); return NIL; }
@@ -101,7 +101,7 @@ PRIM(p_read_line) {
     buf_free(&b);
     mv_vals[0] = (argc > 2) ? argv[2] : NIL; mv_vals[1] = TT; mv_count = 2;
     if (argc > 1 && argv[1] == NIL) return mv_vals[0];
-    lisp_error("End of file");
+    error_stream = st; lisp_error("End of file");
   }
   Obj s = make_string_utf8(b.buf ? b.buf : "", b.len);
   buf_free(&b);
@@ -124,13 +124,16 @@ PRIM(p_make_string_input_stream) {
   return s;
 }
 PRIM(p_open) {
-  /* (%open path direction if-exists) direction :input|:output|:append */
+  /* (%open path direction if-exists) direction :input|:output|:append; or (%open path "mode") with an fopen mode */
   UNUSED_ARGS;
   Obj path = need_str(argv[0]);
+  if (STRINGP(argv[1])) return open_file_stream_mode(STR_C(path), STR_C(argv[1]));
   const char *d = STR_C(SYM_NAME(argv[1]));
   int output = strcmp(d, "INPUT") != 0, append = strcmp(d, "APPEND") == 0;
   return open_file_stream(STR_C(path), output, append);
 }
+Obj error_stream;
+PRIM(p_error_stream) { UNUSED_ARGS; Obj s = error_stream; error_stream = NIL; return s; }
 PRIM(p_stream_kind) {
   /* (%stream-kind s): :input-file, :output-file, :string-input, :string-output, :terminal, :closed, or NIL */
   UNUSED_ARGS;
@@ -138,10 +141,12 @@ PRIM(p_stream_kind) {
   switch (stream_kind(argv[0])) {
   case SK_FILE_IN: return intern_kw("INPUT-FILE");
   case SK_FILE_OUT: return intern_kw("OUTPUT-FILE");
+  case SK_FILE_IO: return intern_kw("IO-FILE");
   case SK_STR_IN: return intern_kw("STRING-INPUT");
   case SK_STR_OUT: return intern_kw("STRING-OUTPUT");
   case SK_CLOSED: return intern_kw("CLOSED");
-  default: return intern_kw("TERMINAL");
+  case SK_STDIN: return intern_kw("TERMINAL-INPUT");
+  default: return intern_kw("TERMINAL-OUTPUT");
   }
 }
 PRIM(p_file_position) {
@@ -201,7 +206,9 @@ void init_prims_io(void) {
   defprim("MAKE-STRING-OUTPUT-STREAM", p_make_string_output_stream, 0, 0);
   defprim("GET-OUTPUT-STREAM-STRING", p_get_output_stream_string, 1, 1);
   defprim("MAKE-STRING-INPUT-STREAM", p_make_string_input_stream, 1, 3);
-  defprim("%OPEN", p_open, 3, 3); defprim("CLOSE", p_close, 1, 2);
+  defprim("%OPEN", p_open, 2, 3); defprim("CLOSE", p_close, 1, 2);
+  error_stream = NIL; add_root(&error_stream);
+  defprim("%ERROR-STREAM", p_error_stream, 0, 0);
   defprim("%STREAM-KIND", p_stream_kind, 1, 1); defprim("%FILE-POSITION", p_file_position, 1, 2);
   defprim("%FILE-LENGTH", p_file_length, 1, 1); defprim("%READ-BYTE", p_read_byte_raw, 1, 1);
   defprim("%WRITE-BYTE", p_write_byte_raw, 2, 2);

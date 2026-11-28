@@ -89,7 +89,10 @@
 
 (defun pathname (thing)
   "THING as a pathname: a pathname, a namestring, or a file stream's file."
-  (if (pathnamep thing) thing (values (parse-namestring thing))))
+  (cond ((pathnamep thing) thing)
+        ((and (streamp thing) (fboundp '%stream-info) (getf (funcall '%stream-info thing) :pathname)))
+        ((streamp thing) (error 'type-error :datum thing :expected-type '(or pathname string file-stream)))
+        (t (values (parse-namestring thing)))))
 
 (defun logical-pathname (thing)
   "THING (a logical namestring for a defined host) as a logical pathname."
@@ -303,6 +306,7 @@ of FROM matched."
   "The Unix path for the pathname designator X (logical pathnames translated)."
   (cond ((stringp x) (if (%logical-host-of x) (namestring (translate-logical-pathname (pathname x))) x))
         ((pathnamep x) (namestring (translate-logical-pathname x)))
+        ((and (streamp x) (fboundp '%stream-info) (getf (funcall '%stream-info x) :native)))
         ((streamp x) (error "~S is not a file name" x))
         (t (namestring (pathname x)))))
 
@@ -376,6 +380,9 @@ of FROM matched."
     (sort (remove-duplicates results :test #'equal) #'string< :key #'namestring)))
 
 ;;; #P"..." reads a pathname
-(set-dispatch-macro-character #\# #\P (lambda (stream c n) (declare (ignore c n)) (pathname (read stream t nil t))) %standard-readtable)
-(set-dispatch-macro-character #\# #\P (lambda (stream c n) (declare (ignore c n)) (pathname (read stream t nil t))) *readtable*)
+(defun %read-sharp-p (stream c n)
+  (declare (ignore c n))
+  (let ((x (read stream t nil t))) (if *read-suppress* nil (pathname x))))
+(set-dispatch-macro-character #\# #\P #'%read-sharp-p %standard-readtable)
+(set-dispatch-macro-character #\# #\P #'%read-sharp-p *readtable*)
 (setq *default-pathname-defaults* (%make-pathname nil nil nil nil nil nil))

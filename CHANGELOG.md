@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+* **ansi-test: FORMAT, LOOP, OPEN, SUBTYPEP, the reader, the printer, ADJUST-ARRAY and PARSE-INTEGER.** The pass rate goes from 72.3% to **87.0% (19,064 of 21,920)**; no test crashes the system any more and one hangs (a wild-pathname test).
+  * **A crash fixed:** `#(1 . 2)` made the reader walk a dotted list as a proper one (a segmentation fault); it is now a `reader-error`.
+  * **FORMAT** is rewritten: the control string is parsed into a tree of directives, run over an argument state that `~:*` and `~@*`
+    can move back in. `~^` (with 0 to 3 parameters) leaves the innermost `~{` step, `~<` or the whole call, `~:^` the whole `~:{`;
+    `~(` converts the text printed before a `~^`; `~@(` capitalizes the first word only; `~{~}` takes its control (a string or a
+    `formatter` function) from the arguments; `~@?` shares the arguments; `~:C` names characters; `~nF` without digits prints
+    `N.0`; `~F` prints the shortest digits; `~:D` with a letter comma; justification puts the extra padding on the right and
+    `minpad` only between segments; `~:T` outside a logical block, `~0|`, dotted lists in `~{`, and the errors the standard asks for
+    (`~<...~:;...~>` with pretty-printing directives, directives in a logical block's prefix). `string-capitalize` treats digits
+    as part of a word; `char-name` names every non-graphic character as the printer does (`Nul`, `U1`, ...).
+  * **LOOP** is rewritten (CLHS 6.1): one clause model for `for`/`as`/`repeat` (parallel stepping for `and`), type specifiers
+    (`of-type`, `fixnum` ...), destructuring everywhere, `being the symbols / present-symbols / external-symbols of`, hash `using`,
+    `it`, `loop-finish`, typed accumulation defaults, an arithmetic variable that is not stepped past its limit, and `program-error`
+    for duplicate variables and invalid clause combinations.
+  * **OPEN** is complete: `:direction :io` and `:probe`, every `:if-exists` and `:if-does-not-exist` value, `:external-format`, integer
+    element types of any width (`read-byte`/`write-byte` with `(unsigned-byte 16)`, `(signed-byte 32)`, ...), `file-position` and
+    `file-length` in elements, `file-error`s, `pathname`/`truename` of a stream, `close :abort`, and `input-stream-p`,
+    `output-stream-p` and `open-stream-p` that report the real direction and state.
+  * **SUBTYPEP** is a real type algebra: integer, ratio and float ranges with exclusive bounds, unions, intersections and
+    negations (with coverage of unions by sweeping intervals), `member`/`eql`, cons and array types, upgraded complex parts, and
+    named types such as `keyword` and `file-stream`.
+  * **The reader:** `*read-base*`, `#r`, `#n=`/`#n#` (circular structure), `#S`, `#n(`, `*read-suppress*` for every syntax (without
+    leaking state when an error interrupts a skipped form), `end-of-file` for an object cut off by the end of input,
+    `stream-error-stream` on reader errors, and `reader-error` for a lone dot, `#:a:b`, `#1*`, `1/0`, Rubout and Backspace.
+  * **The printer:** `*print-readably*` and `*print-array*`; symbols follow `*print-case*` together with the readtable case
+    (CLHS 22.1.3.3.2), for `princ` too; `#\ ` for Space.
+  * **Arrays:** `make-array :adjustable t` keeps its contents, `array-total-size` is the dimension, `aref` ignores fill pointers (and
+    `elt` respects them), multi-dimensional arrays can be adjustable, `adjust-array` follows the standard, and `vector-push-extend`
+    on an empty vector works.
+  * **PARSE-INTEGER** follows the standard (whitespace, the second value, `parse-error`, junk); `make-string` takes `:element-type`;
+    `endp` checks its argument; `last` accepts dotted lists; `find`/`find-if`/`count`/`count-if` take `:start` and `:end`;
+    `string=` and `string-equal` take the `:start`/`:end` keywords.
+  * **Compiler bugs found by the suite:** a non-local `return-from` dropped all but the first value unless the value was a literal
+    `values` form; a required or optional parameter naming a special variable was bound lexically in compiled code; and compiled
+    keyword parsing ignored a true `:allow-other-keys` argument (and signalled `simple-error` rather than `program-error`).
+  * **CLOS:** a method added to a standard operator that is an ordinary function here (`class-name`, ...) no longer replaces it:
+    the function becomes the default method.
+  * New conditions `simple-program-error`, `simple-file-error`, `simple-parse-error`.
+
 * **Every standard Common Lisp symbol is now defined.** `make ansi-test` found 206 of the 978 missing; they are added in
   `lisp/core/66-ansi.lisp`, and the ansi-test pass rate goes from 57.0% to **72.3% (15,779 of 21,838)**. Among them:
   `formatter` (and `format` accepts the function it makes), `constantp`; `substitute` with all its keywords and

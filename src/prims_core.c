@@ -128,8 +128,12 @@ PRIM(p_nthcdr) {
 PRIM(p_last) {
   SObj n = argc > 1 ? need_fix(argv[1]) : 1;
   Obj l = argv[0];
-  long len = list_length(l);
-  if (len < 0) type_error("PROPER-LIST", l);
+  if (n < 0) type_error("(INTEGER 0 *)", argv[1]);
+  long len = 0;                                   /* the number of conses: a dotted list is allowed, a circular one not */
+  for (Obj slow = l, fast = l; CONSP(fast); len++) {
+    fast = CDR(fast);
+    if (len & 1) { slow = CDR(slow); if (slow == fast && CONSP(fast)) type_error("LIST", argv[0]); }
+  }
   for (long i = 0; i < len - n; i++) l = CDR(l);
   return l;
 }

@@ -11,19 +11,29 @@
 #include <math.h>
 
 static int qq_depth;
+static long token_end = -2;                        /* where the last token ended, when a whitespace character ended it */
 
 static Obj rd(Obj s);
 
 /* *READ-SUPPRESS*: when true, tokens read as NIL without being interned or parsed (so a package prefix in a form that
- * #+ or #- skips need not name a package), and the standard # syntaxes read their argument and return NIL.  #+/#-
- * bind it to T while they read a skipped form; SUPPRESS_DEPTH counts those bindings so that a read that ends in an
- * error inside one can be undone by the next top-level READ (see read_form). */
+ * #+ or #- skips need not name a package), and the standard # syntaxes read their argument and return NIL.  While #+ or
+ * #- reads a skipped form, SUPPRESS_DEPTH is positive and the reader behaves the same way; the variable itself is set
+ * to T only around calls of reader macro functions written in Lisp (FORCED_SUPPRESS says so, so that the next
+ * top-level READ can undo it if such a call was left by an error). */
 static int suppress_depth;
-static int suppress_saved;                         /* the value outside the outermost binding, as a flag */
-static int suppressing(void) { return SYM_VALUE(Q_read_suppress) != NIL; }
+static int forced_suppress;
+static int suppressing(void) { return suppress_depth > 0 || SYM_VALUE(Q_read_suppress) != NIL; }
 
 static void reader_error(const char *msg) __attribute__((noreturn));
-static void reader_error(const char *msg) { lisp_error("READ error: %s", msg); }
+static Obj current_read_stream(void);
+static void reader_error(const char *msg) { error_stream = current_read_stream(); lisp_error("READ error: %s", msg); }
+static void eof_error(const char *msg) __attribute__((noreturn));
+static void eof_error(const char *msg) { error_stream = current_read_stream(); lisp_error("End of file: %s", msg); }   /* END-OF-FILE */
+
+/* #n= and #n# labels of the current top-level READ: an alist (n . (placeholder . value)), a GC root */
+static Obj read_labels;
+static Obj reading_stream;                         /* the stream of the READ in progress (a GC root) */
+static Obj current_read_stream(void) { return reading_stream; }
 
 static int builtin_ws(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == 11; }
 /* ---- the current readtable ------------------------------------------------------------------------------
@@ -65,10 +75,13 @@ static int is_term(int c) {
 
 /* Call a reader macro function: GC is inhibited, as the reader holds raw objects in C locals. */
 static Obj call_reader_fn(Obj fn, Obj s, Obj a, Obj b, int nargs, int *nvalues) {
+  int force = suppress_depth > 0 && SYM_VALUE(Q_read_suppress) == NIL;
+  if (force) { SYM_VALUE(Q_read_suppress) = TT; forced_suppress = 1; }
   gc_inhibit++;
   mv_count = 1;
   Obj r = nargs == 2 ? call2(fn, s, a) : call3(fn, s, a, b);
   gc_inhibit--;
+  if (force) { SYM_VALUE(Q_read_suppress) = NIL; forced_suppress = 0; }
   *nvalues = mv_count;
   return r;
 }
@@ -87,18 +100,49 @@ static int skip_ws(Obj s) {
 }
 
 /* ---- numbers ---------------------------------------------------------- */
+static int read_base(void) {
+  Obj b = SYM_VALUE(Q_read_base);
+  return (FIXP(b) && UNFIX(b) >= 2 && UNFIX(b) <= 36) ? (int)UNFIX(b) : 10;
+}
+static int digit_in(int c, int base) {
+  int v = isdigit(c) ? c - '0' : isalpha(c) ? toupper(c) - 'A' + 10 : 99;
+  return v < base;
+}
+/* an integer or ratio in BASE: [sign] digits [/ digits] */
+static int parse_radix_rational(const char *tok, int base, Obj *out) {
+  const char *p = tok;
+  if (*p == '+' || *p == '-') p++;
+  const char *d = p;
+  while (*p && digit_in((unsigned char)*p, base)) p++;
+  if (p == d) return 0;
+  if (*p == 0) { Obj v = int_parse(tok, strlen(tok), base); if (v == UNBOUND) return 0; *out = v; return 1; }
+  if (*p != '/') return 0;
+  const char *den = p + 1, *q = den;
+  while (*q && digit_in((unsigned char)*q, base)) q++;
+  if (*q != 0 || q == den) return 0;
+  Obj n = int_parse(tok, (size_t)(p - tok), base), dv = int_parse(den, strlen(den), base);
+  if (n == UNBOUND || dv == UNBOUND) return 0;
+  if (int_sign(dv) == 0) reader_error("division by zero in a ratio");
+  *out = make_ratio(n, dv);
+  return 1;
+}
+
 static int parse_number(const char *tok, Obj *out) {
+  int base = read_base();
+  if (base != 10 && parse_radix_rational(tok, base, out)) return 1;   /* the decimal syntaxes below still apply */
   const char *p = tok;
   if (*p == '+' || *p == '-') p++;
   const char *digits = p;
   while (isdigit((unsigned char)*p)) p++;
   size_t nd = (size_t)(p - digits);
-  if (*p == 0 && nd > 0) { *out = int_parse(tok, strlen(tok), 10); return 1; }
+  if (*p == 0 && nd > 0) { if (base != 10) return 0; *out = int_parse(tok, strlen(tok), 10); return 1; }
   if (*p == '/' && nd > 0) {                              /* ratio */
+    if (base != 10) return 0;
     const char *den = p + 1, *q = den;
     while (isdigit((unsigned char)*q)) q++;
     if (*q == 0 && q > den) {
       Obj n = int_parse(tok, (size_t)(p - tok), 10), d = int_parse(den, strlen(den), 10);
+      if (int_sign(d) == 0) reader_error("division by zero in a ratio");
       *out = make_ratio(n, d);
       return 1;
     }
@@ -127,8 +171,13 @@ static int parse_number(const char *tok, Obj *out) {
 }
 
 /* ---- tokens ------------------------------------------------------------ */
+static int read_uninterned;                        /* #: is reading the token: make an uninterned symbol */
 static Obj make_symbol_from_token(const char *buf, size_t len, int *colons, int ncolons, int escaped) {
   (void)escaped;
+  if (read_uninterned) {
+    if (ncolons) reader_error("#: followed by a token with a package marker");
+    return make_symbol_obj(make_string_utf8(buf, len));
+  }
   if (ncolons == 0) {
     int st; Obj str = make_string_utf8(buf, len);
     return intern_obj(str, current_package(), &st);
@@ -205,32 +254,38 @@ static Obj read_atom(Obj s, int first, int *was_dot) {
   if (was_dot) *was_dot = 0;
   for (;;) {
     if (c == '\\') {
-      int n = stream_getc(s); if (n < 0) reader_error("EOF after backslash");
+      int n = stream_getc(s); if (n < 0) eof_error("after a backslash");
       tok_put(&b, &esc, n, 1); escaped = 1;
     } else if (c == '|') {
       escaped = 1;
       for (;;) {
         int n = stream_getc(s);
-        if (n < 0) reader_error("EOF inside |...|");
+        if (n < 0) eof_error("inside |...|");
         if (n == '|') break;
-        if (n == '\\') { n = stream_getc(s); if (n < 0) reader_error("EOF"); }
+        if (n == '\\') { n = stream_getc(s); if (n < 0) eof_error("inside |...|"); }
         tok_put(&b, &esc, n, 1);
       }
     } else {
+      if ((c == 8 || c == 127) && !suppressing()) reader_error("an invalid character (Backspace or Rubout) in a token");
       if (c == ':' ) { if (ncolons < 4) colons[ncolons] = (int)b.len; ncolons++; buf_putc(&b, ':'); buf_putc(&esc, 1); }
       else tok_put(&b, &esc, c, 0);
     }
     c = stream_getc(s);
-    if (is_delim(c)) { stream_ungetc(s, c); break; }
+    if (is_delim(c)) { stream_ungetc(s, c); token_end = is_ws(c) ? stream_position(s) : -2; break; }
   }
   if (ncolons > 4) reader_error("too many colons");
   apply_case(b.buf, esc.buf, b.len, rt_case());
   buf_free(&esc);
   buf_putc(&b, 0); b.len--;
   Obj result;
-  if (!escaped && b.len == 1 && b.buf[0] == '.') { if (was_dot) *was_dot = 1; buf_free(&b); return NIL; }
+  if (!escaped && b.len == 1 && b.buf[0] == '.') {
+    if (!was_dot && !suppressing()) { buf_free(&b); reader_error("a dot outside a list"); }
+    if (was_dot) *was_dot = 1;
+    buf_free(&b); return NIL;
+  }
+  if (!escaped && b.len > 1 && strspn(b.buf, ".") == b.len && !suppressing()) { buf_free(&b); reader_error("a token of dots only"); }
   if (suppressing()) { buf_free(&b); return NIL; }
-  if (!escaped && ncolons == 0 && parse_number(b.buf, &result)) { buf_free(&b); return result; }
+  if (!escaped && ncolons == 0 && !read_uninterned && parse_number(b.buf, &result)) { buf_free(&b); return result; }
   result = make_symbol_from_token(b.buf, b.len, colons, ncolons > 4 ? 4 : ncolons, escaped);
   buf_free(&b);
   return result;
@@ -343,7 +398,7 @@ static Obj read_list(Obj s, int close) {
   Obj head = NIL, tail = NIL;
   for (;;) {
     int c = skip_ws(s);
-    if (c < 0) reader_error("EOF inside list");
+    if (c < 0) eof_error("inside a list");
     if (c == close) { stream_getc(s); return head; }
     if (c == ')' && builtin_syntax_p(')') && rt_vec(cur_rt(), 2, ')') == NIL) reader_error("mismatched close parenthesis");
     if (c == '.' && rt_vec(cur_rt(), 2, '.') == NIL) {
@@ -373,7 +428,7 @@ static Obj read_list(Obj s, int close) {
 
 static Obj read_char_literal(Obj s) {
   int c = stream_getc(s);
-  if (c < 0) reader_error("EOF after #\\");
+  if (c < 0) eof_error("after #\\");
   Buf b; buf_init(&b);
   buf_put_cp(&b, c);
   int count = 1;
@@ -408,12 +463,73 @@ static Obj read_char_literal(Obj s) {
 }
 
 static Obj read_hash_builtin(Obj s, int c);
+static long hash_arg = -1;                          /* the numeric argument of the # syntax being read */
+
+/* Replace PLACEHOLDER by VALUE in the conses and vectors of X (after #n= read the object labelled n).  The structure
+ * may already be circular (other labels), so each cons and vector is visited once: VISITED is an open-addressing set
+ * of object addresses (no allocation of Lisp objects happens meanwhile, so they do not move). */
+typedef struct { Obj *slots; size_t cap, n; } VisitSet;
+static int visit(VisitSet *v, Obj o) {
+  if (v->n * 2 >= v->cap) {
+    size_t ncap = v->cap ? v->cap * 2 : 64;
+    Obj *ns = calloc(ncap, sizeof(Obj));
+    for (size_t i = 0; i < v->cap; i++) if (v->slots[i]) {
+      size_t h = ((size_t)v->slots[i] >> 3) & (ncap - 1);
+      while (ns[h]) h = (h + 1) & (ncap - 1);
+      ns[h] = v->slots[i];
+    }
+    free(v->slots); v->slots = ns; v->cap = ncap;
+  }
+  size_t h = ((size_t)o >> 3) & (v->cap - 1);
+  while (v->slots[h]) { if (v->slots[h] == o) return 0; h = (h + 1) & (v->cap - 1); }
+  v->slots[h] = o; v->n++;
+  return 1;
+}
+static void patch_walk(Obj x, Obj placeholder, Obj value, VisitSet *seen) {
+  while (CONSP(x) || VECTORP(x)) {
+    if (!visit(seen, x)) return;
+    if (VECTORP(x)) {
+      for (size_t i = 0; i < OBJ_NWORDS(x); i++) {
+        if (SLOT(x, i) == placeholder) { SLOT(x, i) = value; WB(x, value); } else patch_walk(SLOT(x, i), placeholder, value, seen);
+      }
+      return;
+    }
+    if (CAR(x) == placeholder) { CAR(x) = value; WB(x, value); } else patch_walk(CAR(x), placeholder, value, seen);
+    if (CDR(x) == placeholder) { CDR(x) = value; WB(x, value); return; }
+    x = CDR(x);                                     /* the cdr chain iteratively: long lists do not recurse */
+  }
+}
+static void patch_labels(Obj x, Obj placeholder, Obj value, int depth) {
+  (void)depth;
+  VisitSet seen = { NULL, 0, 0 };
+  patch_walk(x, placeholder, value, &seen);
+  free(seen.slots);
+}
 
 static Obj read_hash(Obj s) {
   int c = stream_getc(s);
-  if (c < 0) reader_error("EOF after #");
+  if (c < 0) eof_error("after #");
   long arg = -1;
   while (isdigit(c)) { arg = (arg < 0 ? 0 : arg) * 10 + (c - '0'); if (arg > 100000000) arg = 100000000; c = stream_getc(s); }
+  hash_arg = arg;
+  if (c == '=' || c == '#') {                       /* #n= and #n#: labels, built in */
+    if (suppressing()) { if (c == '=') rd(s); return NIL; }
+    if (arg < 0) reader_error("#= and ## need a number");
+    Obj cell = NIL;
+    for (Obj l = read_labels; CONSP(l); l = CDR(l)) if (UNFIX(CAR(CAR(l))) == arg) { cell = CDR(CAR(l)); break; }
+    if (c == '#') {
+      if (cell == NIL) reader_error("## refers to a label that is not defined");
+      return CDR(cell) == UNBOUND ? CAR(cell) : CDR(cell);
+    }
+    if (cell != NIL) reader_error("#= defines a label twice");
+    cell = cons(cons(NIL, NIL), UNBOUND);           /* (placeholder . value) */
+    read_labels = cons(cons(FIX(arg), cell), read_labels);
+    Obj v = rd(s);
+    if (v == CAR(cell)) reader_error("#n= #n# refers only to itself");
+    CDR(cell) = v; WB(cell, v);
+    patch_labels(v, CAR(cell), v, 0);
+    return v;
+  }
   Obj table = rt_vec(cur_rt(), 4, '#');
   if (IS_TYPE(table, T_VECTOR) && OBJ_NWORDS(table) >= 128 && c >= 0 && c < 128) {
     Obj fn = SLOT(table, toupper(c));
@@ -428,30 +544,41 @@ static Obj read_hash(Obj s) {
 
 static Obj read_hash_builtin(Obj s, int c) {
   switch (c) {
-  case '\'': return list2(Q_function, rd(s));
+  case '\'': { Obj f = rd(s); return suppressing() ? NIL : list2(Q_function, f); }
   case '(': {
+    long count = hash_arg;                          /* before the contents: they may hold #n( too */
     Obj l = read_list(s, ')');
-    long n = list_length(l);
-    Obj v = make_vector((size_t)n, NIL);
-    for (long i = 0; i < n; i++, l = CDR(l)) SLOT(v, i) = CAR(l);
+    if (suppressing()) return NIL;
+    for (Obj t = l; t != NIL; t = CDR(t)) if (!CONSP(t)) reader_error("a dot is not allowed in #( )");
+    long n = list_length(l), size = n;
+    if (count >= 0) {                               /* #n(...): the last element fills the rest */
+      if (n > count) reader_error("#n( ) has more elements than n");
+      if (n == 0 && count > 0) reader_error("#n( ) with n > 0 needs an element");
+      size = count;
+    }
+    Obj v = make_vector((size_t)size, NIL);
+    Obj last = NIL;
+    for (long i = 0; i < size; i++) { if (i < n) { last = CAR(l); l = CDR(l); } SLOT(v, i) = last; }
     return v;
   }
   case '\\': return read_char_literal(s);
-  case ':': {
+  case ':': {                                       /* #:token, with the usual escapes and case conversion */
     int first = stream_getc(s);
-    if (is_delim(first)) reader_error("bad #: syntax");
-    Buf b; buf_init(&b);
-    buf_put_cp(&b, first < 128 ? toupper(first) : first);
-    for (;;) { int n = stream_getc(s); if (is_delim(n)) { stream_ungetc(s, n); break; } buf_put_cp(&b, n < 128 ? toupper(n) : n); }
-    Obj sym = make_symbol_obj(make_string_utf8(b.buf, b.len));
-    buf_free(&b);
-    return sym;
+    if (first < 0) eof_error("after #:");
+    if (is_delim(first)) return make_symbol_obj(make_string_utf8("", 0));
+    read_uninterned = 1;
+    Obj sym;
+    int saved_line = read_uninterned;
+    (void)saved_line;
+    sym = read_atom(s, first, NULL);
+    read_uninterned = 0;
+    return suppressing() ? NIL : sym;
   }
   case '|': {
     int depth = 1, prev = 0;
     while (depth > 0) {
       int n = stream_getc(s);
-      if (n < 0) reader_error("EOF in #| comment");
+      if (n < 0) eof_error("inside a #| comment");
       if (prev == '|' && n == '#') { depth--; prev = 0; continue; }
       if (prev == '#' && n == '|') { depth++; prev = 0; continue; }
       prev = n;
@@ -466,22 +593,20 @@ static Obj read_hash_builtin(Obj s, int c) {
     int ok = !suppressing() && feature_test(feat);   /* inside a skipped form the expression is all NILs: skip */
     if (c == '-' && !suppressing()) ok = !ok;
     if (ok) return rd(s);
-    int was = suppressing();                       /* a flag, not an Obj: rd may move objects */
-    if (suppress_depth++ == 0) suppress_saved = was;
-    SYM_VALUE(Q_read_suppress) = TT;
+    suppress_depth++;
     rd(s);
-    SYM_VALUE(Q_read_suppress) = was ? TT : NIL;
     suppress_depth--;
     return NOVALUE;
   }
-  case 'x': case 'X': case 'b': case 'B': case 'o': case 'O': {
-    int base = (c == 'x' || c == 'X') ? 16 : (c == 'b' || c == 'B') ? 2 : 8;
+  case 'r': case 'R': case 'x': case 'X': case 'b': case 'B': case 'o': case 'O': {
+    int base = (c == 'x' || c == 'X') ? 16 : (c == 'b' || c == 'B') ? 2 : (c == 'o' || c == 'O') ? 8 : (int)hash_arg;
+    if ((c == 'r' || c == 'R') && !suppressing() && (hash_arg < 2 || hash_arg > 36)) reader_error("#r needs a radix from 2 to 36");
     Buf b; buf_init(&b);
     for (;;) { int n = stream_getc(s); if (is_delim(n)) { stream_ungetc(s, n); break; } buf_put_cp(&b, n); }
     buf_putc(&b, 0);
     if (suppressing()) { buf_free(&b); return NIL; }
-    Obj v = int_parse(b.buf, b.len - 1, base);
-    if (v == UNBOUND) reader_error("bad radix integer");
+    Obj v;
+    if (!parse_radix_rational(b.buf, base, &v)) { buf_free(&b); reader_error("bad radix number"); }
     buf_free(&b);
     return v;
   }
@@ -513,7 +638,7 @@ static Obj rd_builtin(Obj s, int c);
 static Obj rd1(Obj s) {
   STACK_CHECK();
   int c = skip_ws(s);
-  if (c < 0) { reader_error("unexpected EOF"); }
+  if (c < 0) { eof_error("in the middle of an object"); }
   c = stream_getc(s);
   Obj fn = rt_vec(cur_rt(), 2, c);
   if (fn != NIL) {
@@ -531,7 +656,7 @@ static Obj rd(Obj s) {
 
 static Obj rd_builtin(Obj s, int c) {
   switch (c) {
-  case '(': return read_list(s, ')');
+  case '(': { Obj l = read_list(s, ')'); return suppressing() ? NIL : l; }
   case ')': reader_error("unmatched close parenthesis");
   case '\'': return list2(Q_quote, rd(s));
   case '`': {
@@ -551,9 +676,9 @@ static Obj rd_builtin(Obj s, int c) {
     Buf b; buf_init(&b);
     for (;;) {
       int n = stream_getc(s);
-      if (n < 0) reader_error("EOF inside string");
+      if (n < 0) eof_error("inside a string");
       if (n == '"') break;
-      if (n == '\\') { n = stream_getc(s); if (n < 0) reader_error("EOF inside string"); }
+      if (n == '\\') { n = stream_getc(s); if (n < 0) eof_error("inside a string"); }
       buf_put_cp(&b, n);
     }
     Obj str = make_string_utf8(b.buf, b.len);
@@ -568,22 +693,28 @@ static Obj rd_builtin(Obj s, int c) {
 long last_read_start;
 
 Obj read_form(Obj stream, int *eof) {
+  reading_stream = stream;
+  read_uninterned = 0;
   qq_depth = 0;
-  if (suppress_depth) {                             /* an earlier read was abandoned inside a skipped form */
-    SYM_VALUE(Q_read_suppress) = suppress_saved ? TT : NIL;
-    suppress_depth = 0;
-  }
+  read_labels = NIL;
+  suppress_depth = 0;                               /* an earlier read may have been abandoned inside a skipped form */
+  if (forced_suppress) { SYM_VALUE(Q_read_suppress) = NIL; forced_suppress = 0; }
   for (;;) {
     int c = skip_ws(stream);
     if (c < 0) { *eof = 1; return NIL; }
     last_read_start = stream_position(stream);
     *eof = 0;
+    token_end = -2;
     Obj x = rd1(stream);
-    if (x != NOVALUE) return x;
+    if (x != NOVALUE) {
+      if (token_end >= 0 && token_end == stream_position(stream)) { int w = stream_getc(stream); if (!is_ws(w)) stream_ungetc(stream, w); }
+      return x;
+    }
   }
 }
 
 Obj read_form_recursive(Obj stream, int *eof) {
+  reading_stream = stream;
   int c = skip_ws(stream);
   if (c < 0) { *eof = 1; return NIL; }
   *eof = 0;
@@ -606,6 +737,7 @@ PRIM(p_read_standard_dispatch) {
   /* (%read-standard-dispatch stream sub-char arg): the built-in # syntax for SUB-CHAR */
   UNUSED_ARGS;
   if (!CHARP(argv[1])) type_error("CHARACTER", argv[1]);
+  hash_arg = FIXP(argv[2]) ? (long)UNFIX(argv[2]) : -1;
   Obj x = read_hash_builtin(argv[0], CHAR_CODE(argv[1]));
   if (x == NOVALUE) { mv_count = 0; return NIL; }
   return x;
@@ -619,6 +751,8 @@ PRIM(p_read_delimited_list) {
 }
 
 void init_reader_prims(void) {
+  read_labels = NIL; add_root(&read_labels);
+  reading_stream = NIL; add_root(&reading_stream);
   defprim_mv("%READ-STANDARD-MACRO", p_read_standard_macro, 2, 2);
   defprim_mv("%READ-STANDARD-DISPATCH", p_read_standard_dispatch, 3, 3);
   defprim("%READ-DELIMITED-LIST", p_read_delimited_list, 2, 2);

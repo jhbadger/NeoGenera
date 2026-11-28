@@ -4,7 +4,7 @@ NeoGenera implements a large, practical subset of Common Lisp, written to be rea
 a drop-in replacement for SBCL or CCL. This document lists the deliberate deviations. `make conformance` runs
 `tests/conformance/cases.lisp` (about 600 cases written against the specification) and writes
 [`CONFORMANCE.md`](CONFORMANCE.md). `make ansi-test` runs the ANSI `ansi-test` suite and writes
-[`ANSI-TEST.md`](ANSI-TEST.md): 15,779 of 21,838 tests pass (72.3%) as of 2026-11-28. Every standard symbol now has a
+[`ANSI-TEST.md`](ANSI-TEST.md): 19,064 of 21,920 tests pass (87.0%) as of 2026-11-28. Every standard symbol now has a
 definition; the remaining failures are operators that behave differently from the standard (`ANSI-TEST.md` ranks them
 by operator). The deviations below are the deliberate ones.
 
@@ -52,10 +52,11 @@ a printer with `pprint`, a compiler to bytecode that compiles itself, an interac
   the target (CL's default of `t` would make displacing to a specialised array an error), and giving a different one is an error; a
   displaced vector with a fill pointer cannot be extended with `vector-push-extend`; a displaced array shares the target's *current*
   length when the target has a fill pointer.
-* `adjust-array` changes an adjustable vector (one made `:adjustable t` or with a fill pointer, and possibly displaced) in place and
-  returns it, including to displace it with `:displaced-to`; any other array (a simple vector, a string, a multi-dimensional array) is
-  not changed, and a new array with the elements that fit is returned. The rank cannot change. Multi-dimensional arrays are never adjustable
-  in place.
+* `adjust-array` changes an actually adjustable array (one made `:adjustable t`, of any rank, or a vector with a fill pointer) in
+  place and returns it, keeping the elements whose subscripts are valid in both shapes, or displacing it with `:displaced-to`; any other
+  array is not changed and a new one is returned. The rank cannot change. When `:fill-pointer` is not given, an old fill pointer beyond
+  the new size is clipped to it. `aref` ignores fill pointers (it is bounded by the dimension); `elt`, `length` and the sequence
+  functions respect them.
 
 **Evaluation and the compiler**
 * There is one lexical environment model. `compile-file` writes a binary `.nfasl` (`:format :text` writes the older text one); the file format is
@@ -65,10 +66,7 @@ a printer with `pprint`, a compiler to bytecode that compiles itself, an interac
   At `safety` 1-3 declared types are checked and a violation signals a `type-error`; at `safety` 0 they are trusted, and a false
   declaration is undefined behaviour. Types outside the compiler's lattice (`string`, `vector`, user `deftype`s, `member`, ...) are
   accepted and ignored, not checked. A checked `the` returns only the primary value of a multiple-value form.
-  `loop` has no `of-type`. See docs/design/compiler.md.
-* `(make-array n :adjustable t)` without `:fill-pointer` and without a specialised element type gives a vector of fill pointer 0, and
-  ignores `:initial-element` and `:initial-contents` (use `:fill-pointer t` or `vector-push-extend`). With a specialised element type
-  it is a vector of length n without a fill pointer.
+  See docs/design/compiler.md.
 * Redefinition of a function replaces it everywhere at once, including calls inside already-compiled code, because calls go through the symbol.
 * `defmacro` expansion is memoised in place by the evaluator, so macros with side effects at expansion time run once per source form.
 
@@ -126,7 +124,7 @@ a printer with `pprint`, a compiler to bytecode that compiles itself, an interac
   error). `peek-char t` skips what the current readtable calls whitespace. `#C`, `#P`, `#A` and `#*` read.
 * `pprint` is a line-filling printer for code; `pprint-logical-block`, `pprint-newline`, `pprint-indent`, `pprint-tab` and `pprint-fill`/`-linear`/`-tabular`
   lay out logical blocks. `*print-pretty*` makes `prin1`/`princ`/`print`/`write` lay out lists with the `pprint` algorithm (not the logical-block machinery, and not `print-object` methods or vectors); it is off by default.
-* `*print-length*`, `*print-level*`, `*print-circle*` and `*print-case*` are honoured by `prin1`/`princ`/`print`/`write` for conses, vectors and structures (`write` takes `:length :level :circle :case`). `*print-circle*` labels shared as well as circular conses, vectors and structures (`#1=`/`#1#`); strings and atoms are never labelled. When `*print-pretty*` is also true, `*print-level*` or `*print-circle*` makes the list print flat rather than through the pretty printer. `*print-case*` changes only all-uppercase symbol names (and package prefixes); a name with lowercase letters is left alone. `*print-lines*` and `*print-readably*` are not implemented.
+* `*print-length*`, `*print-level*`, `*print-circle*` and `*print-case*` are honoured by `prin1`/`princ`/`print`/`write` for conses, vectors and structures (`write` takes `:length :level :circle :case`). `*print-circle*` labels shared as well as circular conses, vectors and structures (`#1=`/`#1#`); strings and atoms are never labelled. When `*print-pretty*` is also true, `*print-level*` or `*print-circle*` makes the list print flat rather than through the pretty printer. `*print-case*` and the readtable case together decide how a symbol prints (CLHS 22.1.3.3.2), for `princ` as well as `prin1`. `*print-readably*` turns escaping on, overrides `*print-length*` and `*print-level*`, and signals `print-not-readable` for an object that cannot be read back (functions, streams, packages, specialised arrays, multi-dimensional arrays with a zero dimension); `*print-array*` false prints arrays as `#<...>`. `*print-lines*` is not implemented.
 
 **System interface**
 * Pathnames are Unix paths with Common Lisp components; logical pathnames translate through `logical-pathname-translations`. `directory`
@@ -147,8 +145,8 @@ a definition. Some are simplified:
 * `define-symbol-macro` makes the symbol a special variable holding the expansion's value, read once, so an expansion
   with side effects or one that is a place behaves differently.
 * The pretty-print dispatch table (`set-pprint-dispatch`, `pprint-dispatch`, `copy-pprint-dispatch`) can be built and
-  queried, but the printer does not consult it. `*print-readably*`, `*print-lines*` and `*read-base*` (only 10 is read)
-  exist but are not acted on; `*read-default-float-format*` is `single-float`, the same type as `double-float` here.
+  queried, but the printer does not consult it. `*print-lines*` exists but is not acted on; `*read-default-float-format*` is
+  `single-float`, the same type as `double-float` here.
 * `no-next-method` is called with NIL for the generic function and the method, because a method body does not know them.
 * `stream-element-type` is always `character`; `read-byte`, `write-byte` and byte vectors with `read-sequence` and
   `write-sequence` work on any file stream. `file-position` is a byte offset for files and a character index for

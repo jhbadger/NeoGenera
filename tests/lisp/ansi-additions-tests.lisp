@@ -162,11 +162,11 @@
   (let ((path (aa-temp "b.bin")))
     (unwind-protect
          (progn
-           (is-equal 3 (with-open-file (s path :direction :output :if-exists :supersede)
+           (is-equal 3 (with-open-file (s path :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
                          (write-sequence (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(1 2 255)) s)
                          (is (typep s 'file-stream))
                          (file-position s)))
-           (with-open-file (s path)
+           (with-open-file (s path :element-type '(unsigned-byte 8))
              (let ((v (make-array 3 :element-type '(unsigned-byte 8))))
                (is-equal 3 (read-sequence v s))
                (is-equalp #(1 2 255) v)

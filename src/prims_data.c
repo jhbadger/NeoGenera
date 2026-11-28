@@ -177,7 +177,7 @@ static long av_dim(Obj v) {                      /* the dimension: capacity of t
 long arr_total(Obj a) {
   if (VECTORP(a)) return (long)OBJ_NWORDS(a);
   if (STRINGP(a)) return (long)str_len(a);
-  if (IS_TYPE(a, T_ADVEC)) return SLOT(a, AV_DISP) != NIL ? (long)UNFIX(SLOT(a, AV_DIM)) : av_length(a);
+  if (IS_TYPE(a, T_ADVEC)) return av_dim(a);         /* the dimension: a fill pointer does not limit it */
   if (IS_TYPE(a, T_MDARRAY)) {
     long n = 1;
     for (Obj d = SLOT(a, AR_DIMS); CONSP(d); d = CDR(d)) { n *= (long)UNFIX(CAR(d)); if (n > (1L << 40)) lisp_error("array too large"); }
@@ -255,9 +255,9 @@ PRIM(p_aref) {
   SObj i = need_fix(argv[1]);
   if (VECTORP(x)) { if (i < 0 || (size_t)i >= OBJ_NWORDS(x)) lisp_error("Index %ld out of bounds for vector of length %zu", (long)i, OBJ_NWORDS(x)); return SLOT(x, i); }
   if (STRINGP(x)) { size_t n = str_len(x); if (i < 0 || (size_t)i >= n) lisp_error("Index %ld out of bounds for string of length %zu", (long)i, n); return MK_CHAR(str_ref(x, (size_t)i)); }
-  if (IS_TYPE(x, T_ADVEC)) {
-    long f = av_length(x);
-    if (i < 0 || i >= f) lisp_error("Index %ld out of bounds (fill pointer %ld)", (long)i, f);
+  if (IS_TYPE(x, T_ADVEC)) {                         /* AREF ignores a fill pointer (CLHS): the dimension bounds it */
+    long d = av_dim(x);
+    if (i < 0 || i >= d) lisp_error("Index %ld out of bounds for a vector of dimension %ld", (long)i, d);
     return arr_rm_ref(x, i);
   }
   type_error("ARRAY", x);
@@ -271,8 +271,8 @@ PRIM(p_aset) {
   if (VECTORP(x)) { if (i < 0 || (size_t)i >= OBJ_NWORDS(x)) lisp_error("Index %ld out of bounds", (long)i); SLOT(x, i) = v; WB(x, v); return v; }
   if (STRINGP(x)) { if (i < 0 || (size_t)i >= str_len(x)) lisp_error("Index %ld out of bounds", (long)i); str_set(x, (size_t)i, need_char(v)); return v; }
   if (IS_TYPE(x, T_ADVEC)) {
-    long f = av_length(x);
-    if (i < 0 || i >= f) lisp_error("Index %ld out of bounds", (long)i);
+    long d = av_dim(x);
+    if (i < 0 || i >= d) lisp_error("Index %ld out of bounds for a vector of dimension %ld", (long)i, d);
     arr_rm_set(x, i, v);
     return v;
   }
@@ -336,7 +336,9 @@ PRIM(p_vector_push_extend) {
   Obj d = SLOT(v, AV_DATA); long f = (long)UNFIX(SLOT(v, AV_FILL));
   size_t cap = STRINGP(d) ? str_len(d) : OBJ_NWORDS(d);
   if ((size_t)f >= cap) {
-    size_t ncap = cap * 2;
+    size_t ext = argc > 2 && FIXP(argv[2]) && UNFIX(argv[2]) > 0 ? (size_t)UNFIX(argv[2]) : 0;
+    size_t ncap = cap * 2 > cap + ext ? cap * 2 : cap + ext;
+    if (ncap < 4) ncap = 4;                          /* a vector of capacity 0 must grow too */
     Obj nd = STRINGP(d) ? (str_wide_p(d) ? make_wstring(ncap) : make_string(NULL, ncap)) : make_vector(ncap, NIL);
     d = SLOT(v, AV_DATA);
     if (STRINGP(d)) for (long i = 0; i < f; i++) str_set(nd, (size_t)i, str_ref(d, (size_t)i));
@@ -498,9 +500,9 @@ void init_prims_data(void) {
   defprim("UPPER-CASE-P", p_upper_case_p, 1, 1); defprim("LOWER-CASE-P", p_lower_case_p, 1, 1);
   defprim("DIGIT-CHAR-P", p_digit_char_p, 1, 2); defprim("DIGIT-CHAR", p_digit_char, 1, 2);
   defprim("STRING", p_string, 1, 1); defprim("%STRING-COMPARE", p_string_compare, 3, 3);
-  defprim("STRING=", p_string_eq, 2, 2);
+  defprim("STRING=", p_string_eq, 2, 2); defprim("%STRING=", p_string_eq, 2, 2);
   defprim("STRING-UPCASE", p_string_upcase, 1, 1); defprim("STRING-DOWNCASE", p_string_downcase, 1, 1);
-  defprim("%STRING-CONCAT", p_string_concat, 0, -1); defprim("MAKE-STRING", p_make_string, 1, 2);
+  defprim("%STRING-CONCAT", p_string_concat, 0, -1); defprim("MAKE-STRING", p_make_string, 1, 2); defprim("%MAKE-STRING", p_make_string, 1, 2);
   defprim("%STRING-SEARCH", p_string_search, 3, 3); defprim("%STRING-POSITION-CHAR", p_string_position_char, 3, 3);
   defprim("%LIST-TO-VECTOR", p_list_to_vector, 1, 1); defprim("VECTOR", p_vector, 0, -1);
   defprim("%MAKE-VECTOR", p_make_vector, 2, 2); defprim("%VECTOR-TO-LIST", p_vector_to_list, 1, 1);

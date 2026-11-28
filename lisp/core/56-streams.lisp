@@ -76,9 +76,25 @@
 (defun %to-simple-string (s) (if (stringp s) s (coerce s 'string)))
 
 (defun streamp (x) (or (%native-stream-p x) (typep x 'fundamental-stream)))
-(defun input-stream-p (x) (or (%native-stream-p x) (typep x 'fundamental-input-stream)))
-(defun output-stream-p (x) (or (%native-stream-p x) (typep x 'fundamental-output-stream)))
-(defun open-stream-p (x) (declare (ignore x)) t)
+(defun %native-direction (x)
+  ;; :input, :output, :io or NIL (closed) for a native stream; a closed file stream keeps the direction it was opened with
+  (case (%stream-kind x)
+    ((:input-file :string-input :terminal-input) :input)
+    ((:output-file :string-output :terminal-output) :output)
+    (:io-file :io)
+    (t (and (fboundp '%stream-info) (getf (funcall '%stream-info x) :direction)))))
+(defun input-stream-p (x)
+  "True when X is a stream that can be read from."
+  (check-type x stream)
+  (if (%native-stream-p x) (if (member (%native-direction x) '(:input :io)) t nil) (typep x 'fundamental-input-stream)))
+(defun output-stream-p (x)
+  "True when X is a stream that can be written to."
+  (check-type x stream)
+  (if (%native-stream-p x) (if (member (%native-direction x) '(:output :io)) t nil) (typep x 'fundamental-output-stream)))
+(defun open-stream-p (x)
+  "True when the stream X has not been closed."
+  (check-type x stream)
+  (if (%native-stream-p x) (not (eq (%stream-kind x) :closed)) (if (and (fboundp 'gray-stream-open-p) (funcall 'gray-stream-open-p x)) t t)))
 
 (defun write-string (string &optional stream start end)
   (let ((s (%out stream)))

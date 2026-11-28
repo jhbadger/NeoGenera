@@ -189,12 +189,15 @@ NOTINLINE to the policy."
     (values (nreverse req) (nreverse opt) rest (nreverse keys) (nreverse aux) allow)))
 
 (defun %check-keys (rest allowed allow-other)
-  (unless allow-other
+  ;; a true :ALLOW-OTHER-KEYS argument (the leftmost one counts) also allows other keywords
+  (unless (or allow-other
+              (do ((l rest (cddr l))) ((or (null l) (null (cdr l))) nil)
+                (when (eq (car l) :allow-other-keys) (return (cadr l)))))
     (do-list-tails (l rest)
       (let ((k (car l)))
         (unless (or (memq k allowed) (eq k :allow-other-keys) (null (cdr l)))
-          (error "Unknown &KEY argument: ~S" k))
-        (when (null (cdr l)) (error "Odd number of keyword arguments")))
+          (error 'simple-program-error :format-control "Unknown &KEY argument: ~S" :format-arguments (list k)))
+        (when (null (cdr l)) (error 'simple-program-error :format-control "Odd number of keyword arguments" :format-arguments nil)))
       (setq l (cdr l)))))
 
 (defun type-decls-for (specs vars)
@@ -270,12 +273,36 @@ NOTINLINE to the policy."
         ((symbolp x) (if (symbol-package x) t nil))
         (t (or (numberp x) (stringp x) (characterp x)))))
 
+(defun %special-params (ll specials)
+  ;; LL with each required, optional and rest variable that is special replaced by a fresh variable:
+  ;; (values new-ll ((special-var fresh-var) ...))
+  (let ((pairs nil) (mode :req))
+    (flet ((fresh (v) (if (and (symbolp v) v (not (%constant-p v)) (or (%special-p v) (memq v specials)))
+                          (let ((g (gensym (symbol-name v)))) (push (list v g) pairs) g)
+                          v)))
+      (values (mapcar (lambda (x)
+                        (cond ((member x '(&optional &rest &body &key &aux &allow-other-keys))
+                               (setq mode (case x (&optional :opt) ((&rest &body) :rest) (t :other))) x)
+                              ((eq mode :req) (fresh x))
+                              ((eq mode :rest) (fresh x))
+                              ((and (eq mode :opt) (consp x)) (cons (fresh (car x)) (cdr x)))
+                              ((eq mode :opt) (fresh x))
+                              (t x)))
+                      ll)
+              (nreverse pairs)))))
+
 (defun an-lambda (name ll body env)
   (let* ((lam (make-clam name *lam*)))
     (multiple-value-bind (specs forms) (parse-declarations body)
      (let ((specials (decl-specials specs)))
       (when specials                       ; keep special declarations visible to the body (as LOCALLY would)
         (setq forms (list (list* 'locally (list 'declare (cons 'special specials)) forms))))
+      ;; a required, optional or rest parameter that is a special variable is bound dynamically: the function takes
+      ;; the argument in a fresh variable and binds the special one to it around the body
+      (multiple-value-bind (new-ll pairs) (%special-params ll specials)
+        (when pairs
+          (setq ll new-ll
+                forms (list (list* 'let pairs (list 'declare (cons 'special (mapcar #'car pairs))) forms)))))
       (setf (clam-policy lam) (parse-policy-delta specs))
     (multiple-value-bind (params nreq nopt restp wrapped) (expand-lambda-list ll forms specs)
       (let* ((*lam* lam) (env2 (copy-aenv env)) (cvars nil) (i 0))
@@ -394,9 +421,10 @@ NOTINLINE to the policy."
                (list :return-from entry (an value env))
                (throw entry :nonlocal)))
           (t (let ((tok (cadr entry)))
-               (if (and (consp value) (eq (car value) 'values))
-                   (an (list '%return-from-mv tok (list 'multiple-value-list value)) env)
-                   (an (list '%return-from tok value) env)))))))
+               ;; a non-local exit keeps every value, unless the form can only give one
+               (if (or (atom value) (eq (car value) 'quote) (eq (car value) 'function))
+                   (an (list '%return-from tok value) env)
+                   (an (list '%return-from-mv tok (list 'multiple-value-list value)) env)))))))
 
 ;;; ---- TAGBODY / GO --------------------------------------------------------------------
 

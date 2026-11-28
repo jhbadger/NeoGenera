@@ -95,7 +95,7 @@
   (cond
     ((eq from to) form)
     ((and (eq from :character) (not (eq to :character))) (%fc-error "A CHARACTER value cannot be converted to ~A" (%fc-a-kind to)))
-    ((and (eq to :character) (not (eq from :character))) (%fc-error "~@(~A~) value cannot be converted to CHARACTER" (%fc-a-kind from)))
+    ((and (eq to :character) (not (eq from :character))) (%fc-error "~A value cannot be converted to CHARACTER" (%capitalize-first (%fc-a-kind from))))
     ((eq from :logical) (%fc-coerce `(%f7-ltoi ,form) :integer to))
     (t
      (ecase to
@@ -121,7 +121,7 @@
                     (t form)))
        (:logical (case from
                    ((:integer) `(/= ,form 0))
-                   (t (%fc-error "~@(~A~) value cannot be converted to LOGICAL" (%fc-a-kind from)))))))))
+                   (t (%fc-error "~A value cannot be converted to LOGICAL" (%capitalize-first (%fc-a-kind from))))))))))
 
 (defun %fc-convert-constant (value kind len)
   "The compile-time VALUE (a Lisp number, string or boolean) converted to KIND for a variable of LEN characters."

@@ -173,12 +173,19 @@ constituent.  TO-CHAR must be below 128."
 ;;; #*0101: a bit vector (#n* repeats the last bit, or pads with 0)
 (defun %read-sharp-star (stream c n)
   (declare (ignore c))
+  (when *read-suppress*                               ; the token is read and ignored
+    (loop (let ((ch (peek-char nil stream nil nil))) (if (and ch (or (alphanumericp ch) (find ch "+-*/._"))) (read-char stream) (return))))
+    (return-from %read-sharp-star nil))
   (let ((bits nil))
     (loop (let ((ch (peek-char nil stream nil nil)))
             (if (and ch (or (char= ch #\0) (char= ch #\1)))
                 (progn (read-char stream) (setq bits (cons (if (char= ch #\1) 1 0) bits)))
                 (return))))
     (setq bits (nreverse bits))
+    (when (and n (> n 0) (null bits)) (error 'reader-error :stream stream))    ; #n* with n > 0 needs a bit
+    (let ((next (peek-char nil stream nil nil)))
+      (when (and next (not (member next '(#\Space #\Tab #\Newline #\Return #\Page #\( #\) #\" #\' #\; #\`  #\,))))
+        (error 'reader-error :stream stream)))                                ; #*012: a token that is not all bits
     (let* ((len (or n (length bits))) (v (make-array len :element-type 'bit)) (last 0) (i 0))
       (when (> (length bits) len) (error "READ error: #*~D has ~D bits" len (length bits)))
       (dolist (b bits) (setq last b) (%aset v i b) (setq i (+ i 1)))

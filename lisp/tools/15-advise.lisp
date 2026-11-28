@@ -95,7 +95,7 @@ the function (and the inner advice) and returns its values."
     (when *dribble-saved-output* (setq *standard-output* *dribble-saved-output*))
     (setq *dribble-stream* nil *dribble-pane* nil *dribble-saved-output* nil))
   (when path
-    (let ((s (open (%native-namestring path) :direction :output :if-exists :append)))
+    (let ((s (open (%native-namestring path) :direction :output :if-exists :append :if-does-not-exist :create)))
       (format s ";;; Dribble of NeoGenera ~A started ~A~%" *ng-version* (%date-string (get-universal-time)))
       (setq *dribble-stream* s)
       (if (and (boundp '*current-listener*) *current-listener*)

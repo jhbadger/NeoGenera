@@ -65,13 +65,21 @@ static int looks_numeric(const char *s, size_t n) {
   return digit;
 }
 
+/* the readtable case of *READTABLE*: 0 :UPCASE, 1 :DOWNCASE, 2 :PRESERVE, 3 :INVERT */
+static int printer_rt_case(void) {
+  Obj rt = SYM_VALUE(Q_readtable);
+  return (rt == NIL || !IS_TYPE(rt, T_STRUCT) || !FIXP(SLOT(rt, 1))) ? 0 : (int)UNFIX(SLOT(rt, 1));
+}
+
 static int needs_bars(const char *s, size_t n) {
   if (n == 0) return 1;
   if (n == 1 && s[0] == '.') return 1;
   if (looks_numeric(s, n)) return 1;
+  int rc = printer_rt_case();
   for (size_t i = 0; i < n; i++) {
     unsigned char c = (unsigned char)s[i];
-    if (islower(c) || c <= ' ' || strchr("()'\";,`|\\:#", c)) { if (c == '#' && i > 0) continue; return 1; }
+    if ((rc == 0 && islower(c)) || (rc == 1 && isupper(c))) return 1;   /* a letter READ would change */
+    if (c <= ' ' || strchr("()'\";,`|\\:#", c)) { if (c == '#' && i > 0) continue; return 1; }
   }
   return 0;
 }
@@ -81,17 +89,33 @@ static int needs_bars(const char *s, size_t n) {
 static int pr_case = 0;                         /* *PRINT-CASE*: 0 :UPCASE, 1 :DOWNCASE, 2 :CAPITALIZE */
 static long pr_level = -1, pr_length = -1;      /* *PRINT-LEVEL*, *PRINT-LENGTH*; -1 for no limit */
 
-/* NAME with *PRINT-CASE* applied.  Only all-uppercase names change: a name with lowercase letters is already
-   distinctive (it is printed with bars under escaping). */
+/* NAME as the readtable case and *PRINT-CASE* print it (CLHS 22.1.3.3.2).  With readtable case :UPCASE the uppercase
+   letters follow *PRINT-CASE* (:CAPITALIZE: the first letter of each word of letters and digits in uppercase, the rest
+   in lowercase); with :DOWNCASE the lowercase letters do; :PRESERVE prints the name as it is; :INVERT inverts a name
+   whose letters all have one case. */
 static void put_cased(Buf *b, const char *s, size_t n) {
-  if (pr_case == 0) { buf_put(b, s, n); return; }
-  for (size_t i = 0; i < n; i++) if (s[i] >= 'a' && s[i] <= 'z') { buf_put(b, s, n); return; }
+  int rc = printer_rt_case();
+  if (rc == 2 || (rc == 0 && pr_case == 0)) { buf_put(b, s, n); return; }
+  if (rc == 3) {
+    int up = 0, low = 0;
+    for (size_t i = 0; i < n; i++) { if (isupper((unsigned char)s[i])) up = 1; else if (islower((unsigned char)s[i])) low = 1; }
+    for (size_t i = 0; i < n; i++) {
+      unsigned char c = (unsigned char)s[i];
+      if (up != low) c = (unsigned char)(isupper(c) ? tolower(c) : islower(c) ? toupper(c) : c);
+      buf_putc(b, c);
+    }
+    return;
+  }
   int in_word = 0;
   for (size_t i = 0; i < n; i++) {
     unsigned char c = (unsigned char)s[i];
-    int alnum = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-    if (c >= 'A' && c <= 'Z' && (pr_case == 1 || in_word)) c = (unsigned char)(c + 32);
-    in_word = alnum;
+    int affected = rc == 0 ? isupper(c) : islower(c);
+    if (affected) {
+      if (pr_case == 0) c = (unsigned char)toupper(c);
+      else if (pr_case == 1) c = (unsigned char)tolower(c);
+      else c = (unsigned char)(in_word ? tolower(c) : toupper(c));
+    }
+    in_word = isalnum(c) != 0;
     buf_putc(b, c);
   }
 }
@@ -140,7 +164,7 @@ static void print_char(Buf *b, int c, int escape) {
   if (!escape) { buf_put_cp(b, c); return; }
   buf_puts(b, "#\\");
   switch (c) {
-  case ' ': buf_puts(b, "Space"); return;
+  case ' ': buf_putc(b, ' '); return;                /* a graphic character prints as itself */
   case '\n': buf_puts(b, "Newline"); return;
   case '\t': buf_puts(b, "Tab"); return;
   case '\r': buf_puts(b, "Return"); return;
@@ -151,11 +175,22 @@ static void print_char(Buf *b, int c, int escape) {
   case 27: buf_puts(b, "Escape"); return;
   default: break;
   }
-  if (c < 32) { char t[16]; snprintf(t, sizeof t, "U%X", c); buf_puts(b, t); return; }
+  if (c < 32 || (c >= 128 && c < 160)) { char t[16]; snprintf(t, sizeof t, "U%X", c); buf_puts(b, t); return; }
   buf_put_cp(b, c);
 }
 
 static void print_rec(Buf *b, Obj o, int escape, int readable, int depth);
+
+/* *PRINT-READABLY* and *PRINT-ARRAY* as read when the outermost print started */
+static int pr_readably = 0, pr_array = 1;
+static void not_readable(void) __attribute__((noreturn));
+static void not_readable(void) { lisp_error("The object cannot be printed readably (*PRINT-READABLY* is true)"); }
+/* an array printed without its contents (*PRINT-ARRAY* false) */
+static void print_array_unreadably(Buf *b, const char *kind, Obj dims) {
+  buf_puts(b, "#<"); buf_puts(b, kind);
+  for (Obj d = dims; CONSP(d); d = CDR(d)) { char t[32]; snprintf(t, sizeof t, " %ld", (long)UNFIX(CAR(d))); buf_puts(b, t); }
+  buf_putc(b, '>');
+}
 
 /* *PRINT-BASE* / *PRINT-RADIX* as read when the outermost print started (saved and restored around nested prints,
    because a PRINT-OBJECT method may rebind them). */
@@ -313,6 +348,7 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
   case T_BIGNUM: case T_RATIO: print_rational(b, o); return;
   case T_COMPLEX: number_print(b, o, pr_base); return;
   case T_VECTOR: {
+    if (!pr_array && !pr_readably) { print_array_unreadably(b, "SIMPLE-VECTOR", cons(FIX((SObj)OBJ_NWORDS(o)), NIL)); return; }
     buf_puts(b, "#(");
     for (size_t i = 0; i < OBJ_NWORDS(o); i++) {
       if (i) buf_putc(b, ' ');
@@ -324,6 +360,12 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
   }
   case T_MDARRAY: {
     Obj dims = SLOT(o, AR_DIMS); long rank = list_length(dims);
+    if (!pr_array && !pr_readably) { print_array_unreadably(b, "ARRAY", dims); return; }
+    if (pr_readably) {                                /* #nA cannot give a specialised array, or (0 3) dimensions */
+      if (SLOT(o, AR_ETYPE) != NIL) not_readable();
+      int zero = 0; for (Obj d = dims; CONSP(d); d = CDR(d)) { if (UNFIX(CAR(d)) == 0) zero = 1; else if (zero) not_readable(); }
+      if (zero && rank > 1) for (Obj d = dims; CONSP(d); d = CDR(d)) if (UNFIX(CAR(d)) != 0) not_readable();
+    }
     char hdr[32]; snprintf(hdr, sizeof hdr, "#%ldA", rank); buf_puts(b, hdr);
     print_md(b, o, dims, 0, escape, readable, depth);
     return;
@@ -332,6 +374,8 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
     long fill = av_length(o);
     if (av_char_p(o)) { print_string(b, av_to_string(o), escape); return; }
     int bits = SLOT(o, AV_ETYPE) == FIX(AE_BIT);
+    if (!pr_array && !pr_readably) { print_array_unreadably(b, bits ? "BIT-VECTOR" : "VECTOR", cons(FIX(fill), NIL)); return; }
+    if (pr_readably && !bits && SLOT(o, AV_ETYPE) != NIL) not_readable();
     buf_puts(b, bits ? "#*" : "#(");
     for (long i = 0; i < fill; i++) {
       if (bits) { buf_putc(b, UNFIX(av_ref(o, i)) ? '1' : '0'); continue; }
@@ -342,12 +386,13 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
     if (!bits) buf_putc(b, ')');
     return;
   }
-  case T_EVALFN: buf_puts(b, "#<FUNCTION "); print_rec(b, SLOT(o, EF_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
-  case T_CLOSURE: buf_puts(b, "#<COMPILED-FUNCTION "); print_rec(b, SLOT(SLOT(o, 0), C_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
-  case T_CODE: buf_puts(b, "#<CODE "); print_rec(b, SLOT(o, C_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
-  case T_PRIM: buf_puts(b, "#<PRIMITIVE "); print_rec(b, SLOT(o, PR_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
-  case T_STREAM: buf_puts(b, "#<STREAM>"); return;
+  case T_EVALFN: if (pr_readably) not_readable(); buf_puts(b, "#<FUNCTION "); print_rec(b, SLOT(o, EF_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
+  case T_CLOSURE: if (pr_readably) not_readable(); buf_puts(b, "#<COMPILED-FUNCTION "); print_rec(b, SLOT(SLOT(o, 0), C_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
+  case T_CODE: if (pr_readably) not_readable(); buf_puts(b, "#<CODE "); print_rec(b, SLOT(o, C_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
+  case T_PRIM: if (pr_readably) not_readable(); buf_puts(b, "#<PRIMITIVE "); print_rec(b, SLOT(o, PR_NAME), 1, 0, depth + 1); buf_putc(b, '>'); return;
+  case T_STREAM: if (pr_readably) not_readable(); buf_puts(b, "#<STREAM>"); return;
   case T_PACKAGE:
+    if (pr_readably) not_readable();
     if (SLOT(o, PK_NAME) == NIL) { buf_puts(b, "#<PACKAGE (deleted)>"); return; }
     buf_puts(b, "#<PACKAGE "); print_string(b, SLOT(o, PK_NAME), 0); buf_putc(b, '>'); return;
   case T_STRUCT: {
@@ -359,7 +404,7 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
       if (STRINGP(r)) { buf_put_str(b, r); return; }
     }
     Obj type = SLOT(o, 0);
-    if (IS_TYPE(type, T_STRUCT)) { buf_puts(b, "#<INSTANCE>"); return; }
+    if (IS_TYPE(type, T_STRUCT)) { if (pr_readably) not_readable(); buf_puts(b, "#<INSTANCE>"); return; }
     buf_puts(b, "#S(");
     Obj name = CONSP(type) ? CAR(type) : type;
     print_rec(b, name, escape, readable, depth + 1);
@@ -385,12 +430,15 @@ static void print_rec(Buf *b, Obj o, int escape, int readable, int depth) {
 }
 
 void print_to_buf(Buf *b, Obj o, int escape, int readable) {
-  int sb = pr_base, sr = pr_radix, sc = pr_case;
+  int sb = pr_base, sr = pr_radix, sc = pr_case, srd = pr_readably, sa = pr_array;
+  pr_readably = SYM_VALUE(Q_print_readably) != NIL; pr_array = SYM_VALUE(Q_print_array) != NIL;
+  if (pr_readably) escape = 1;
   long slv = pr_level, sln = pr_length, snext = pr_next_label;
   CTab *scirc = pr_circ;
   pr_base = current_print_base(); pr_radix = SYM_VALUE(Q_print_radix) != NIL;
   Obj v = SYM_VALUE(Q_print_level);  pr_level  = (FIXP(v) && UNFIX(v) >= 0) ? (long)UNFIX(v) : -1;
   v = SYM_VALUE(Q_print_length);     pr_length = (FIXP(v) && UNFIX(v) >= 0) ? (long)UNFIX(v) : -1;
+  if (pr_readably) { pr_level = -1; pr_length = -1; }    /* *PRINT-READABLY* overrides them */
   v = SYM_VALUE(Q_print_case);
   pr_case = 0;
   if (SYMBOLP(v) && v != NIL) {
@@ -402,6 +450,7 @@ void print_to_buf(Buf *b, Obj o, int escape, int readable) {
   print_rec(b, o, escape, readable, 0);
   ct_free(pr_circ);
   pr_base = sb; pr_radix = sr; pr_case = sc; pr_level = slv; pr_length = sln; pr_circ = scirc; pr_next_label = snext;
+  pr_readably = srd; pr_array = sa;
 }
 
 /* *PRINT-PRETTY* true: a list is laid out by the Lisp function %PP-HOOK (object escape stream -> string, or NIL to

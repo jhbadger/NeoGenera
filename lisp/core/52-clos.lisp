@@ -594,6 +594,8 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
           (%set-symbol-function (%fn-symbol name) (gf-fn gf)))
         gf)
       (let* ((sym (%fn-symbol name))
+             (old (and (fboundp sym) (not (macro-function sym)) (eq (symbol-package sym) (find-package "COMMON-LISP"))
+                       (symbol-function sym)))
              (gf (%make-gf :name name :cache (make-hash-table :test 'eql) :nreq nreq :lambda-list lambda-list))
              (fn (lambda (&rest args) (%call-gf gf args))))
         (setf (gf-fn gf) fn)
@@ -601,6 +603,10 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
         (%put sym '%gf gf)
         (%set-symbol-function sym fn)
         (setq *generic-functions* (cons gf *generic-functions*))
+        ;; a standard operator that is an ordinary function here (CLASS-NAME, ...) keeps its behaviour as the default
+        ;; method when a program adds methods to it
+        (when old
+          (%add-method name nil (make-list nreq :initial-element t) (lambda (%args %next) (declare (ignore %next)) (apply old %args))))
         gf)))
 
 (defun ensure-generic-function (name &key lambda-list &allow-other-keys)

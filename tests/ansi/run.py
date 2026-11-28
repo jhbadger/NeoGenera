@@ -12,14 +12,15 @@ This supervisor restarts it until every test has a result:
 The program runs in the suite's sandbox/ directory, because the tests that create files name them relative to
 *default-pathname-defaults* and this system's file functions resolve relative names against the working directory.
 A restarted program skips the tests that already have a result.
+NG_ANSI_ONLY (see run.lisp), NG_ANSI_RESULTS and NG_ANSI_HANG_SECONDS run a subset into its own directory.
 """
 import argparse, collections, os, re, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ANSI = os.path.join(ROOT, "build", "ansi-test")
-OUT = os.path.join(ROOT, "build", "ansi-results")
+OUT = os.environ.get("NG_ANSI_RESULTS") or os.path.join(ROOT, "build", "ansi-results")   # another directory for a subset
 RESULTS = os.path.join(OUT, "results.tsv")
-HANG_SECONDS = 120
+HANG_SECONDS = int(os.environ.get("NG_ANSI_HANG_SECONDS") or 120)
 MAX_RUNS = 500
 
 

@@ -70,10 +70,13 @@
 (defun char<= (a b) (<= (char-code a) (char-code b)))
 (defun char>= (a b) (>= (char-code a) (char-code b)))
 (defun char-equal (a b) (eql (char-downcase a) (char-downcase b)))
-(defun graphic-char-p (c) (and (>= (char-code c) 32) (< (char-code c) 127)))
+(defun graphic-char-p (c) "True for a character that prints as itself: not a control character." (let ((n (char-code c))) (or (<= 32 n 126) (>= n 160))))
 (defun whitespace-char-p (c) (member (char-code c) '(32 9 10 13 12 11)))
 (defun char-name (c)
-  (case (char-code c) (32 "Space") (10 "Newline") (9 "Tab") (13 "Return") (127 "Rubout") (t nil)))
+  "The name of the character C, as #\\ prints it (Space, Newline, U1 for code 1, ...), or NIL for a graphic character."
+  (let ((code (char-code c)))
+    (case code (32 "Space") (10 "Newline") (9 "Tab") (13 "Return") (12 "Page") (127 "Rubout") (8 "Backspace") (0 "Nul") (27 "Escape")
+      (t (if (or (< code 32) (<= 128 code 159)) (%string-concat "U" (%number-to-string code 16)) nil)))))
 
 ;;; ---- strings --------------------------------------------------------------
 
@@ -104,7 +107,12 @@ difference (NIL when equal) and ORDER is -1, 0 or 1.  CI compares ignoring case.
 (defun string<= (a b &rest keys) "The mismatch index in A if A sorts before or equal to B, else NIL." (%string-order a b nil keys (lambda (o) (<= o 0))))
 (defun string>= (a b &rest keys) "The mismatch index in A if A sorts after or equal to B, else NIL." (%string-order a b nil keys (lambda (o) (>= o 0))))
 (defun string/= (a b &rest keys) "The mismatch index in A if the strings differ, else NIL." (%string-order a b nil keys (lambda (o) (/= o 0))))
-(defun string-equal (a b) (= (%string-compare a b t) 0))
+(defun string= (a b &rest keys)
+  "True when the strings (between :START1/:END1 and :START2/:END2) are equal."
+  (if keys (if (%string-order a b nil keys (lambda (o) (= o 0))) t nil) (%string= a b)))
+(defun string-equal (a b &rest keys)
+  "True when the strings (between :START1/:END1 and :START2/:END2) are equal, ignoring case."
+  (if keys (if (%string-order a b t keys (lambda (o) (= o 0))) t nil) (= (%string-compare a b t) 0)))
 (defun string-lessp (a b &rest keys) "Like STRING< ignoring case." (%string-order a b t keys (lambda (o) (< o 0))))
 (defun string-greaterp (a b &rest keys) "Like STRING> ignoring case." (%string-order a b t keys (lambda (o) (> o 0))))
 (defun string-not-equal (a b &rest keys) "Like STRING/= ignoring case." (%string-order a b t keys (lambda (o) (/= o 0))))
@@ -131,7 +139,7 @@ difference (NIL when equal) and ORDER is -1, 0 or 1.  CI compares ignoring case.
   (let* ((s (copy-seq (string s))) (start t))
     (dotimes (i (length s))
       (let ((c (char s i)))
-        (if (alpha-char-p c)
+        (if (alphanumericp c)                          ; a word is a run of letters and digits
             (progn (%aset s i (if start (char-upcase c) (char-downcase c))) (setq start nil))
             (setq start t))))
     s))
@@ -168,19 +176,29 @@ difference (NIL when equal) and ORDER is -1, 0 or 1.  CI compares ignoring case.
   (let ((n (length prefix)))
     (and (>= (length s) n) (string= (subseq s 0 n) prefix))))
 
-(defun parse-integer (s &key (start 0) end (radix 10) junk-allowed)
-  "Parse an integer from S[START, END).  With JUNK-ALLOWED the longest numeric prefix is parsed (NIL when there is none)
-instead of signalling an error."
-  (let ((v (%parse-integer s start end radix)))
-    (cond (v v)
-          (junk-allowed
-           (let* ((e (or end (length s))) (i start) (neg nil) (n 0) (digits 0))
-             (loop while (and (< i e) (member (char s i) '(#\Space #\Tab #\Newline))) do (setq i (+ i 1)))
-             (when (and (< i e) (member (char s i) '(#\+ #\-))) (setq neg (char= (char s i) #\-) i (+ i 1)))
-             (loop while (and (< i e) (digit-char-p (char s i) radix))
-                   do (setq n (+ (* n radix) (digit-char-p (char s i) radix)) digits (+ digits 1) i (+ i 1)))
-             (and (> digits 0) (if neg (- n) n))))
-          (t (error "Not an integer: ~S" s)))))
+(defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
+  "The integer written in STRING from START to END in RADIX, optionally signed and surrounded by whitespace: (values
+integer index-where-parsing-stopped).  Anything else signals PARSE-ERROR; with JUNK-ALLOWED parsing stops at the first
+character that does not fit, and the integer is NIL when there are no digits."
+  (let* ((e (or end (length string))) (i start) (neg nil) (n 0) (digits 0))
+    (unless junk-allowed                                ; the common case, in C
+      (let ((v (and (stringp string) (%parse-integer string start end radix))))
+        (when v (return-from parse-integer (values v e)))))
+    (flet ((ws-p (c) (member (char-code c) '(32 9 10 12 13)))
+           (fail () (error 'simple-parse-error :format-control "~S is not an integer in radix ~D"
+                                               :format-arguments (list (subseq string start e) radix))))
+      (block nil
+        (tagbody ws1 (when (and (< i e) (ws-p (char string i))) (setq i (+ i 1)) (go ws1)))
+        (when (and (< i e) (member (char string i) '(#\+ #\-))) (setq neg (char= (char string i) #\-) i (+ i 1)))
+        (tagbody dig
+           (when (< i e)
+             (let ((d (digit-char-p (char string i) radix)))
+               (when d (setq n (+ (* n radix) d) digits (+ digits 1) i (+ i 1)) (go dig)))))
+        (when junk-allowed (return (values (and (> digits 0) (if neg (- n) n)) i)))
+        (when (= digits 0) (fail))
+        (tagbody ws2 (when (and (< i e) (ws-p (char string i))) (setq i (+ i 1)) (go ws2)))
+        (when (< i e) (fail))
+        (values (if neg (- n) n) i)))))
 
 (defun string-to-list (s) (%vector-to-list s))
 (defun %split-string (s ch)
@@ -201,14 +219,22 @@ instead of signalling an error."
 
 ;;; ---- generic sequence operations ------------------------------------------
 
-(defun elt (s i) (if (listp s) (car (nthcdr i s)) (aref s i)))
+(defun elt (s i)
+  "Element I of the sequence S (a vector's fill pointer limits it)."
+  (cond ((listp s) (let ((tail (nthcdr i s))) (if (consp tail) (car tail) (error 'type-error :datum i :expected-type `(integer 0 (,(length s)))))))
+        ((and (integerp i) (< -1 i (length s))) (aref s i))
+        (t (error 'type-error :datum i :expected-type `(integer 0 (,(length s)))))))
 
-(let ((%make-string-prim #'make-string))
-  (defun make-string (n &rest args)
-    "A string of N characters; the fill character is the optional second argument or the :INITIAL-ELEMENT keyword."
-    (if (and args (eq (car args) :initial-element))
-        (funcall %make-string-prim n (cadr args))
-        (apply %make-string-prim n args))))
+(defun make-string (n &rest args)
+  "A string of N characters, each :INITIAL-ELEMENT (a space by default); :ELEMENT-TYPE must be a character type.  As
+an extension the fill character may also be given as a second positional argument."
+  (cond ((null args) (%make-string n))
+        ((characterp (car args)) (%make-string n (car args)))
+        (t (let ((ie (getf args :initial-element :none)))
+             (do ((l args (cddr l))) ((null l))
+               (unless (member (car l) '(:initial-element :element-type :allow-other-keys))
+                 (error "Unknown &KEY argument: ~S" (car l))))
+             (if (eq ie :none) (%make-string n) (%make-string n ie))))))
 
 (defun %flatten-contents (contents rank)
   "The elements of the nested sequence CONTENTS (RANK levels deep) in row-major order."
@@ -311,7 +337,9 @@ type then defaults to the one of that array."
                         (logior (if fill-pointer 0 1) (if adjustable 0 2)) code
                         displaced-to displaced-index-offset total)
            (%make-md-array displaced-to (copy-list dl) displaced-index-offset code)))
-      ((not vector-p) (%make-md-array-of dl initial-element initial-contents (%etype-from-code code)))
+      ((not vector-p) (let ((a (%make-md-array-of dl initial-element initial-contents (%etype-from-code code))))
+                        (when adjustable (%note-adjustable a))
+                        a))
       ((and code (not chars))
        (let* ((n total)
               (data (%make-vector n (%etype-default code)))
@@ -329,18 +357,16 @@ type then defaults to the one of that array."
       (t
        (let ((n (car dl)) (stringp chars))
          (cond ((or fill-pointer adjustable)
-                (let ((v (%make-adjustable (max n 4) stringp)))
-                  (when fill-pointer
-                    ;; fill the whole dimension, then set the fill pointer (the contents may extend past it)
-                    (%set-fill-pointer v n)
-                    (when (and initial-contents (/= (length initial-contents) n))
-                      (error "Initial contents do not match the dimension ~S" n))
-                    (when initial-element (dotimes (i n) (%aset v i initial-element)))
-                    (when initial-contents
-                      (let ((i 0)) (dolist (x (%elt-list initial-contents)) (%aset v i x) (setq i (+ i 1)))))
-                    (unless (eq fill-pointer t)
-                      (when (> fill-pointer n) (error "Fill pointer ~S is larger than the dimension ~S" fill-pointer n))
-                      (%set-fill-pointer v fill-pointer)))
+                ;; a non-simple vector of dimension N: filled over the whole dimension, then the fill pointer is set
+                (let* ((data (if stringp (if ie-p (make-string n :initial-element initial-element) (make-string n))
+                                 (%make-vector n initial-element)))
+                       (v (%make-advec data n (logior (if fill-pointer 0 1) (if adjustable 0 2)) (if stringp code nil) nil 0 n)))
+                  (when initial-contents
+                    (unless (= (length initial-contents) n) (error "Initial contents do not match the dimension ~S" n))
+                    (let ((i 0)) (dolist (x (%elt-list initial-contents)) (%aset v i x) (setq i (+ i 1)))))
+                  (when (and fill-pointer (not (eq fill-pointer t)))
+                    (unless (<= 0 fill-pointer n) (error "Fill pointer ~S is larger than the dimension ~S" fill-pointer n))
+                    (%set-fill-pointer v fill-pointer))
                   v))
                (stringp (let ((s (make-string n (or initial-element #\Space))))
                           (when initial-contents (let ((i 0)) (dolist (c (%elt-list initial-contents)) (%aset s i c) (setq i (+ i 1)))))
@@ -379,9 +405,16 @@ type then defaults to the one of that array."
 (defun array-displacement (a)
   "Two values: the array A is displaced to (or NIL) and the index offset into it (0 when not displaced)."
   (let ((to (%array-displaced-to a))) (if to (values to (%array-displacement-offset a)) (values nil 0))))
+(defvar %adjustable-arrays nil "The multi-dimensional arrays made :ADJUSTABLE (a weak table, made when first needed).")
+(defun %note-adjustable (a)
+  (unless %adjustable-arrays (setq %adjustable-arrays (make-hash-table :test 'eq :weakness :key)))
+  (setf (gethash a %adjustable-arrays) t))
 (defun adjustable-array-p (a)
-  "True for an array made :ADJUSTABLE (or with a fill pointer): adjustable vectors."
-  (and (%advec-p a) (zerop (logand 2 (%advec-flags a)))))
+  "True for an actually adjustable array: one made :ADJUSTABLE (or a vector with a fill pointer), which ADJUST-ARRAY changes in place."
+  (unless (arrayp a) (error 'type-error :datum a :expected-type 'array))
+  (if (%advec-p a)
+      (zerop (logand 2 (%advec-flags a)))
+      (and %adjustable-arrays (gethash a %adjustable-arrays) t)))
 (defun bit (bit-array &rest subscripts) "The element of the bit array BIT-ARRAY at SUBSCRIPTS." (apply #'aref bit-array subscripts))
 (defun sbit (bit-array &rest subscripts) "The element of the simple bit array BIT-ARRAY at SUBSCRIPTS." (apply #'aref bit-array subscripts))
 (defun bit-vector-p (x) "True when X is a vector whose elements are bits." (and (vectorp x) (eq (array-element-type x) 'bit)))

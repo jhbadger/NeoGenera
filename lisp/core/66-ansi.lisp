@@ -22,7 +22,8 @@
 (deftype file-stream () '(satisfies %file-stream-p))
 (deftype string-stream () '(satisfies %string-stream-p))
 
-(defun %file-stream-p (x) (if (member (%stream-kind x) '(:input-file :output-file)) t nil))
+(defun %file-stream-p (x)
+  (if (or (member (%stream-kind x) '(:input-file :output-file :io-file)) (and (eq (%stream-kind x) :closed) (%stream-info x))) t nil))
 (defun %string-stream-p (x) (if (member (%stream-kind x) '(:string-input :string-output)) t nil))
 
 (defun simple-string-p (x)
@@ -606,11 +607,11 @@ the end.  The entries are those of the table when the iteration starts."
        (macrolet ((,name () '(if ,entries (let ((,e (pop ,entries))) (values t (car ,e) (cdr ,e))) nil)))
          ,@body))))
 
-(defvar *print-readably* nil "When true, printing an object that cannot be read back signals PRINT-NOT-READABLE.  Not acted on here.")
+(defvar *print-readably* nil "When true, objects print so that READ gives a similar object (escaping on, *PRINT-LENGTH* and *PRINT-LEVEL* ignored), or PRINT-NOT-READABLE is signalled.")
 (defvar *print-lines* nil "When true, the most lines the pretty printer prints.  Not acted on here.")
 (defvar *print-array* t "When true, arrays print their contents.")
 (defvar *print-gensym* t "When true, uninterned symbols print with #: in front.")
-(defvar *read-base* 10 "The radix the reader reads integers in.  Only 10 is supported.")
+(defvar *read-base* 10 "The radix the reader reads integers and ratios in (2 to 36).")
 (defvar *read-default-float-format* 'single-float "The float format that reads without an exponent marker.  All floats are doubles here.")
 
 (define-condition print-not-readable (error)
@@ -707,21 +708,6 @@ initializes it.  There is no default method for structures and standard objects;
        ,@decls
        (unwind-protect (progn ,@forms) (when ,var (close ,var))))))
 
-(defun read-byte (stream &optional (eof-error-p t) eof-value)
-  "The next byte of the file STREAM, or EOF-VALUE at the end when EOF-ERROR-P is false."
-  (let ((b (%read-byte stream)))
-    (cond (b b)
-          (eof-error-p (error 'end-of-file :stream stream))
-          (t eof-value))))
-(defun write-byte (byte stream)
-  "Write BYTE (an integer from 0 to 255) to the file STREAM, and return it."
-  (%write-byte stream byte))
-
-(defun %bytes-p (sequence stream)
-  ;; whether READ-/WRITE-SEQUENCE moves bytes rather than characters
-  (and (%file-stream-p stream) (not (stringp sequence))
-       (let ((et (array-element-type sequence))) (and (not (eq et 'character)) (not (eq et 't))))))
-
 (defun read-sequence (sequence stream &key (start 0) end)
   "Read elements of STREAM into SEQUENCE from START to END; return the index of the first element not filled."
   (let ((end (or end (length sequence))) (bytes (and (vectorp sequence) (%bytes-p sequence stream))) (i start))
@@ -740,7 +726,7 @@ initializes it.  There is no default method for structures and standard objects;
 (defun read-char-no-hang (&optional (stream *standard-input*) (eof-error-p t) eof-value recursive-p)
   "Like READ-CHAR, but NIL instead of waiting when no character is available yet."
   (declare (ignore recursive-p))
-  (if (and (eq (%stream-kind stream) :terminal) (not (listen stream)))
+  (if (and (eq (%stream-kind stream) :terminal-input) (not (listen stream)))
       nil
       (read-char stream eof-error-p eof-value)))
 (defun read-preserving-whitespace (&optional (stream *standard-input*) (eof-error-p t) eof-value recursive-p)
@@ -750,27 +736,14 @@ initializes it.  There is no default method for structures and standard objects;
 (defun clear-input (&optional stream) "Discard input that is buffered for STREAM (nothing is, here)." (declare (ignore stream)) nil)
 (defun clear-output (&optional stream) "Discard output that is buffered for STREAM (here: it is sent instead)." (finish-output (or stream *standard-output*)) nil)
 
-(defun %need-file-stream (stream)
-  (unless (%file-stream-p stream) (error 'type-error :datum stream :expected-type 'file-stream)))
-(defun file-length (stream) "The length in bytes of the file STREAM is open on." (%need-file-stream stream) (%file-length stream))
-(defun file-position (stream &optional (position nil position-p))
-  "The position of STREAM (a byte offset for a file, a character index for a string stream), or NIL; with POSITION
-(an index, :START or :END), move there and return whether that worked."
-  (if position-p
-      (%file-position stream (case position (:start 0) (:end (or (%file-length stream) (%file-position stream))) (t position)))
-      (%file-position stream)))
 (defun file-string-length (stream object)
   "The number of bytes writing OBJECT (a string or character) to STREAM would take."
   (declare (ignore stream))
   (utf8-length (if (characterp object) (string object) object)))
 (defun file-author (pathspec) "The author of the file PATHSPEC names: not known here, so NIL." (declare (ignore pathspec)) nil)
 
-(defun stream-element-type (stream)
-  "The type of the elements STREAM reads or writes: CHARACTER (file streams also move bytes with READ-BYTE and WRITE-BYTE)."
-  (declare (ignore stream))
-  'character)
 (defun stream-external-format (stream) "The external format of STREAM: :UTF-8." (declare (ignore stream)) :utf-8)
-(defun interactive-stream-p (stream) "True when STREAM is the terminal." (eq (%stream-kind stream) :terminal))
+(defun interactive-stream-p (stream) "True when STREAM is the terminal." (check-type stream stream) (if (member (%stream-kind stream) '(:terminal-input :terminal-output)) t nil))
 (defun echo-stream-input-stream (echo-stream) "The stream ECHO-STREAM reads from." (two-way-stream-input-stream echo-stream))
 (defun echo-stream-output-stream (echo-stream) "The stream ECHO-STREAM echoes to." (two-way-stream-output-stream echo-stream))
 
@@ -788,6 +761,702 @@ initializes it.  There is no default method for structures and standard objects;
 (defun yes-or-no-p (&optional control &rest arguments)
   "Ask the question CONTROL (a FORMAT string with ARGUMENTS) on *QUERY-IO* until the answer is yes or no; true for yes."
   (%ask control arguments '(("yes" . t) ("no" . nil))))
+
+;;; ---- file streams: OPEN, element types, bytes, positions -----------------------------------------------------------
+;;; What OPEN knows about a file stream (its pathname, direction and element type) is kept in a weak table, so that
+;;; PATHNAME, TRUENAME, STREAM-ELEMENT-TYPE and the byte functions can use it.  An integer element type is stored in
+;;; WIDTH bytes, least significant first (two's complement for a signed type); FILE-POSITION and FILE-LENGTH count elements.
+
+(defvar %stream-table (make-hash-table :test 'eq :weakness :key))
+(defun %stream-info (stream) (and (%native-stream-p stream) (gethash stream %stream-table)))
+
+(defun %element-type-info (type)
+  "(values type kind width signed) for an element type: KIND is :CHARACTER or :INTEGER, WIDTH the bytes per element."
+  (let ((type (if (eq type :default) 'character type)))
+    (flet ((ints (lo hi)
+             (let* ((signed (< lo 0))
+                    (bits (if signed (+ 1 (max (integer-length lo) (integer-length hi))) (max 1 (integer-length hi)))))
+               (values type :integer (max 1 (ceiling bits 8)) signed))))
+      (cond ((member type '(character base-char standard-char extended-char)) (values type :character 1 nil))
+            ((eq type 'bit) (ints 0 1))
+            ((eq type 'unsigned-byte) (values '(unsigned-byte 8) :integer 1 nil))
+            ((eq type 'signed-byte) (values '(signed-byte 8) :integer 1 t))
+            ((and (consp type) (eq (car type) 'unsigned-byte) (integerp (cadr type))) (ints 0 (- (expt 2 (cadr type)) 1)))
+            ((and (consp type) (eq (car type) 'signed-byte) (integerp (cadr type)))
+             (ints (- (expt 2 (- (cadr type) 1))) (- (expt 2 (- (cadr type) 1)) 1)))
+            ((and (consp type) (eq (car type) 'mod) (integerp (cadr type))) (ints 0 (- (cadr type) 1)))
+            ((and (consp type) (eq (car type) 'integer) (integerp (cadr type)) (integerp (caddr type))) (ints (cadr type) (caddr type)))
+            ((and (consp type) (eq (car type) 'integer)) (values type :integer 8 t))   ; an unbounded integer type: 64 bits
+            ((ignore-errors (subtypep type 'character)) (values type :character 1 nil))
+            (t (error "OPEN: the element type ~S is not supported (use a character or integer type)" type))))))
+
+(defun %file-error (pathname fmt &rest args)
+  (error 'simple-file-error :pathname pathname :format-control fmt :format-arguments args))
+
+(defun open (filespec &key (direction :input) (element-type 'character) (if-exists nil if-exists-p)
+                           (if-does-not-exist nil if-does-not-exist-p) (external-format :default))
+  "Open the file FILESPEC (merged with *DEFAULT-PATHNAME-DEFAULTS*) and return a stream on it, or NIL as
+:IF-EXISTS NIL or :IF-DOES-NOT-EXIST NIL ask.  DIRECTION is :INPUT, :OUTPUT, :IO or :PROBE (which returns a closed
+stream).  ELEMENT-TYPE is a character type or an integer type such as (UNSIGNED-BYTE 16).  IF-EXISTS is :ERROR,
+:NEW-VERSION or :SUPERSEDE (replace it: the default, as files have no versions), :RENAME or :RENAME-AND-DELETE (keep
+the old file as NAME.bak), :OVERWRITE, :APPEND or NIL.  IF-DOES-NOT-EXIST is :ERROR, :CREATE or NIL.  The only
+external format is UTF-8."
+  (declare (ignore external-format))
+  (unless (member direction '(:input :output :io :probe))
+    (error 'type-error :datum direction :expected-type '(member :input :output :io :probe)))
+  (let* ((pn (merge-pathnames (pathname filespec))))
+    (when (wild-pathname-p pn) (%file-error pn "OPEN: ~A is a wild pathname" pn))
+    (multiple-value-bind (etype kind width signed) (%element-type-info element-type)
+      (let* ((native (%native-namestring pn))
+             (exists (and (%c-probe-file native) t))
+             (if-exists (if if-exists-p if-exists :new-version))
+             (if-does-not-exist
+               (if if-does-not-exist-p if-does-not-exist
+                   (cond ((eq direction :input) :error) ((eq direction :probe) nil)
+                         ((member if-exists '(:overwrite :append)) :error) (t :create))))
+             (out (member direction '(:output :io)))
+             (mode nil) (created nil))
+        (unless (member if-exists '(:error :new-version :rename :rename-and-delete :overwrite :append :supersede nil))
+          (error 'type-error :datum if-exists :expected-type '(member :error :new-version :rename :rename-and-delete :overwrite :append :supersede nil)))
+        (unless (member if-does-not-exist '(:error :create nil))
+          (error 'type-error :datum if-does-not-exist :expected-type '(member :error :create nil)))
+        (cond ((not exists)
+               (case if-does-not-exist
+                 (:error (%file-error pn "OPEN: the file ~A does not exist" native))
+                 ((nil) (return-from open nil)))
+               (setq created t mode (case direction (:io "w+b") (:output "wb") (t "rb")))
+               (when (member direction '(:input :probe))        ; create the empty file, then read it
+                 (let ((s (%open native "wb"))) (unless s (%file-error pn "OPEN: cannot create ~A" native)) (close s))))
+              ((not out) (setq mode "rb"))
+              (t (case if-exists
+                   (:error (%file-error pn "OPEN: the file ~A already exists" native))
+                   ((nil) (return-from open nil))
+                   ((:rename :rename-and-delete)
+                    (let ((backup (%string-concat native ".bak")))
+                      (%rename-file native backup)
+                      (when (eq if-exists :rename-and-delete) (%c-delete-file backup)))
+                    (setq mode (if (eq direction :io) "w+b" "wb")))
+                   (:overwrite (setq mode "r+b"))
+                   (:append (setq mode (if (eq direction :io) "a+b" "ab")))
+                   (t (setq mode (if (eq direction :io) "w+b" "wb"))))))
+        (let ((s (%open native mode)))
+          (unless s (%file-error pn "OPEN: cannot open ~A" native))
+          (setf (gethash s %stream-table)
+                (list :pathname pn :direction (if (eq direction :probe) :input direction) :element-type etype
+                      :kind kind :width width :signed signed :created created :native native))
+          (when (eq direction :probe) (close s))
+          s)))))
+
+(defmacro with-open-file ((stream filespec &rest options) &body body)
+  "Open FILESPEC with OPTIONS (as OPEN takes them), bind STREAM to the stream, run BODY and close the stream however BODY
+is left (aborting when BODY is left by a non-local exit).  When OPEN returns NIL, BODY runs with STREAM bound to NIL."
+  (multiple-value-bind (decls forms) (%body-declarations body)
+    (let ((ok (gensym "OK")))
+      `(let ((,stream (open ,filespec ,@options)) (,ok nil))
+         ,@decls
+         (unwind-protect (multiple-value-prog1 (progn ,@forms) (setq ,ok t))
+           (when ,stream (close ,stream :abort (not ,ok))))))))
+
+(defun close (stream &key abort)
+  "Close STREAM.  With ABORT true, a file that OPEN created for this stream is deleted."
+  (check-type stream stream)
+  (if (%native-stream-p stream)
+      (let ((info (%stream-info stream)))
+        (%c-close stream)
+        (when (and abort info (getf info :created) (member (getf info :direction) '(:output :io)))
+          (ignore-errors (%c-delete-file (getf info :native)))))
+      (stream-close stream))
+  t)
+
+(defun stream-element-type (stream)
+  "The element type of STREAM: what OPEN was given for a file stream, CHARACTER otherwise."
+  (check-type stream stream)
+  (or (getf (%stream-info stream) :element-type) 'character))
+
+(defun %need-file-stream (stream)
+  (unless (%file-stream-p stream) (error 'type-error :datum stream :expected-type 'file-stream)))
+
+(defun %bytes-p (sequence stream)
+  ;; whether READ-/WRITE-SEQUENCE moves integers rather than characters: the stream's element type decides
+  (declare (ignore sequence))
+  (and (%file-stream-p stream) (eq (getf (%stream-info stream) :kind) :integer)))
+
+(defun read-byte (stream &optional (eof-error-p t) eof-value)
+  "The next element of the binary file STREAM, or EOF-VALUE at the end when EOF-ERROR-P is false."
+  (check-type stream stream)
+  (let* ((info (%stream-info stream)) (width (or (getf info :width) 1)) (v 0))
+    (unless (and (%file-stream-p stream) (member (%native-direction stream) '(:input :io)))
+      (error 'type-error :datum stream :expected-type '(satisfies input-stream-p)))
+    (dotimes (i width)
+      (let ((b (%read-byte stream)))
+        (unless b (return-from read-byte (if eof-error-p (error 'end-of-file :stream stream) eof-value)))
+        (setq v (logior v (ash b (* 8 i))))))
+    (if (and (getf info :signed) (logbitp (- (* 8 width) 1) v)) (- v (ash 1 (* 8 width))) v)))
+
+(defun write-byte (byte stream)
+  "Write BYTE (an integer of the stream's element type) to the binary file STREAM, and return it."
+  (check-type stream stream)
+  (let* ((info (%stream-info stream)) (width (or (getf info :width) 1)) (type (getf info :element-type)))
+    (unless (and (%file-stream-p stream) (member (%native-direction stream) '(:output :io)))
+      (error 'type-error :datum stream :expected-type '(satisfies output-stream-p)))
+    (unless (and (integerp byte) (or (null type) (not (eq (getf info :kind) :integer)) (typep byte type)))
+      (error 'type-error :datum byte :expected-type (or type '(unsigned-byte 8))))
+    (dotimes (i width) (%write-byte stream (ldb (byte 8 (* 8 i)) byte)))
+    byte))
+
+(defun file-length (stream)
+  "The length of the file STREAM is open on, in elements of its element type."
+  (%need-file-stream stream)
+  (let ((n (%file-length stream)) (w (or (getf (%stream-info stream) :width) 1)))
+    (and n (floor n w))))
+
+(defun file-position (stream &optional (position nil position-p))
+  "The position of STREAM (in elements for a file, characters for a string stream), or NIL; with POSITION (an index,
+:START or :END), move there and return whether that worked."
+  (check-type stream stream)
+  (let ((w (if (%file-stream-p stream) (or (getf (%stream-info stream) :width) 1) 1)))
+    (if position-p
+        (let ((p (case position (:start 0) (:end (if (%file-stream-p stream) (file-length stream) (%file-position stream))) (t position))))
+          (unless (and (integerp p) (>= p 0)) (error 'type-error :datum position :expected-type '(or (integer 0) (member :start :end))))
+          (%file-position stream (* p w)))
+        (let ((p (%file-position stream))) (and p (floor p w))))))
+
+;;; ---- SUBTYPEP (CLHS 4.2.3) -----------------------------------------------------------------------------------------
+;;; A type specifier is normalized to T, NIL, (OR ...), (AND ...), (NOT ...) over these atoms:
+;;;   (:INT lo hi)               integers from LO to HI (NIL: unbounded)
+;;;   (:RATIO lo lox hi hix)     ratios in a real interval (LOX/HIX: the bound is excluded)
+;;;   (:FLOAT lo lox hi hix)     floats in a real interval (all float types are the same here)
+;;;   (:COMPLEX part)            complex numbers whose parts are of the normalized type PART
+;;;   (:MEMBER objects...)       a finite set
+;;;   (:CLASS class)             the instances of a class that is not one of the types above
+;;;   (:CONS car cdr)            conses
+;;;   (:ARRAY etype dims simple) arrays: ETYPE upgraded or *, DIMS * or a list of dimensions or *
+;;;   (:NAMED name parent)       a named type known only to be a subtype of PARENT (KEYWORD, FILE-STREAM, ...)
+;;;   (:UNKNOWN spec)            anything else (SATISFIES, FUNCTION types, ...): decided only by EQUAL
+;;; and the questions are answered on that form: (values subtype-p certain-p).
+
+(defparameter %named-types
+  '((keyword . symbol) (file-stream . stream) (string-stream . stream) (standard-char . character)
+    (compiled-function . function) (generic-function . function)))
+
+(defun %tbound (b) (cond ((or (null b) (eq b '*)) (values nil nil)) ((consp b) (values (car b) t)) (t (values b nil))))
+
+(defun %tnum (kind lo hi)
+  ;; the normalized form of (KIND lo hi) for a numeric KIND
+  (multiple-value-bind (l lx) (%tbound lo)
+    (multiple-value-bind (h hx) (%tbound hi)
+      (flet ((int () (let ((il (and l (if lx (+ (floor l) 1) (ceiling l))))
+                           (ih (and h (if hx (- (ceiling h) 1) (floor h)))))
+                       (if (and il ih (> il ih)) nil (list :int il ih))))
+             (cont (k) (if (and l h (or (> l h) (and (= l h) (or lx hx)))) nil (list k l lx h hx))))
+        (let ((parts (case kind
+                       (integer (list (int)))
+                       (ratio (list (cont :ratio)))
+                       (rational (list (int) (cont :ratio)))
+                       ((float short-float single-float double-float long-float) (list (cont :float)))
+                       (real (list (int) (cont :ratio) (cont :float)))
+                       (number (list (int) (cont :ratio) (cont :float) (list :complex (%tor (list (list :int nil nil) (list :ratio nil nil nil nil) (list :float nil nil nil nil)))))))))
+          (%tor (remove nil parts)))))))
+
+(defun %teql (a b)
+  ;; normalized types compared structurally, the elements of a :MEMBER by EQL
+  (cond ((eql a b) t)
+        ((and (consp a) (consp b) (eq (car a) :member) (eq (car b) :member))
+         (and (= (length a) (length b)) (every (lambda (x) (member x (cdr b))) (cdr a))))
+        ((and (consp a) (consp b)) (and (%teql (car a) (car b)) (%teql (cdr a) (cdr b))))
+        (t nil)))
+
+(defun %tor (parts) (cond ((null parts) nil) ((null (cdr parts)) (car parts)) (t (cons 'or parts))))
+(defun %tand-l (parts) (cond ((null parts) t) ((null (cdr parts)) (car parts)) (t (cons 'and parts))))
+
+(defun %tcomplex-part (type)
+  ;; the normalized upgraded part type: complex numbers hold any real, or floats
+  (cond ((eq type '*) (%tnum 'real '* '*))
+        ((values (subtypep type 'float)) (%tnum 'float '* '*))
+        (t (%tnum 'real '* '*))))
+
+(defun %tarray (etype dims simple)
+  (list :array (if (eq etype '*) '* (upgraded-array-element-type etype))
+        (cond ((eq dims '*) '*) ((integerp dims) (make-list dims :initial-element '*)) (t dims))
+        simple))
+
+(defun %texpand (type)
+  ;; one step of DEFTYPE expansion, or NIL when TYPE is not a DEFTYPE (or is one handled directly)
+  (let* ((h (if (consp type) (car type) type)) (d (and (symbolp h) (not (assoc h %named-types)) (get h '%deftype))))
+    (and d (apply d (if (consp type) (cdr type) nil)))))
+
+(defun %tand-simplify (parts)
+  ;; (AND parts...): distributed over OR (when small), MEMBERs filtered by the other parts, numeric parts intersected,
+  ;; cons and array parts merged, and NIL when two parts are certainly disjoint
+  (when (some (lambda (p) (eq (%tkind p) :cons)) parts)            ; (not (cons a b)) within conses
+    (setq parts (mapcar (lambda (p) (if (and (eq (%tkind p) 'not) (eq (%tkind (cadr p)) :cons))
+                                        (let ((c (cadr p)))
+                                          (%tor (remove nil (list (list 'not (list :cons t t))
+                                                                  (%tcons (%tnot (cadr c)) t) (%tcons t (%tnot (caddr c)))))))
+                                        p))
+                        parts)))
+  (let ((ors (remove-if-not (lambda (p) (eq (%tkind p) 'or)) parts)))
+    (when (and ors (<= (reduce #'* (mapcar (lambda (o) (length (cdr o))) ors)) 64)
+               (not (every (lambda (p) (or (%tnum-p p) (and (eq (%tkind p) 'or) (every #'%tnum-p (cdr p))))) parts)))
+      (let ((others (set-difference parts ors :test #'eq)) (combos (list nil)))
+        (dolist (o ors) (setq combos (mapcan (lambda (c) (mapcar (lambda (x) (cons x c)) (cdr o))) combos)))
+        (return-from %tand-simplify
+          (%tor (remove nil (mapcar (lambda (c) (%tand-simplify-l (append others c))) combos)))))))
+  (let ((mem (find-if (lambda (p) (eq (%tkind p) :member)) parts)))
+    (when mem
+      (let ((rest (remove mem parts :test #'eq)) (keep nil))
+        (dolist (x (cdr mem))
+          (multiple-value-bind (r c) (%tv-every (lambda (p) (%ntypep x p)) rest)
+            (unless c (return-from %tand-simplify (%tand-l parts)))   ; cannot decide: leave it alone
+            (when r (push x keep))))
+        (return-from %tand-simplify (if keep (cons :member (nreverse keep)) nil)))))
+  (let ((arrays (remove-if-not (lambda (p) (eq (%tkind p) :array)) parts)))
+    (when (cdr arrays)
+      (let ((m (reduce #'%tarray-intersect arrays)))
+        (setq parts (cons m (set-difference parts arrays :test #'eq)))
+        (when (null m) (return-from %tand-simplify nil)))))
+  (let ((nums (remove-if-not (lambda (p) (or (%tnum-p p) (and (eq (%tkind p) 'or) (every #'%tnum-p (cdr p))))) parts))
+        (conses (remove-if-not (lambda (p) (eq (%tkind p) :cons)) parts)))
+    (when (cdr nums)
+      (let ((i (%num-intersect-all nums)))
+        (setq parts (cons i (set-difference parts nums :test #'eq)))
+        (when (null i) (return-from %tand-simplify nil))))
+    (when (cdr conses)
+      (let ((a (%tand-simplify-l (mapcar #'cadr conses))) (d (%tand-simplify-l (mapcar #'caddr conses))))
+        (setq parts (cons (if (or (null a) (null d)) nil (list :cons a d)) (set-difference parts conses :test #'eq)))))
+    (setq parts (remove t parts))
+    (cond ((member nil parts) nil)
+          ((let ((atoms (remove-if (lambda (p) (member (%tkind p) '(not and or :unknown))) parts))
+                 (negs (mapcar #'cadr (remove-if-not (lambda (p) (eq (%tkind p) 'not)) parts))))
+             (or (do ((l atoms (cdr l))) ((null l) nil)
+                   (when (some (lambda (q) (multiple-value-bind (r c) (%disjoint (car l) q) (and r c))) (cdr l)) (return t)))
+                 (some (lambda (q) (some (lambda (p) (multiple-value-bind (r c) (%sub p q) (and r c))) atoms)) negs)))
+           nil)
+          (t (%tand-l parts)))))
+(defun %tnot (x) (cond ((eq x t) nil) ((null x) t) ((eq (%tkind x) 'not) (cadr x)) (t (list 'not x))))
+(defun %tcons (a d) (if (or (null a) (null d)) nil (list :cons a d)))
+(defun %tarray-intersect (a b)
+  (when (and a b)
+    (destructuring-bind (ea da sa) (cdr a)
+      (destructuring-bind (eb db sb) (cdr b)
+        (let ((et (cond ((eq ea '*) eb) ((eq eb '*) ea) ((equal ea eb) ea) (t :none)))
+              (dims (cond ((eq da '*) db) ((eq db '*) da)
+                          ((/= (length da) (length db)) :none)
+                          (t (let ((r nil))
+                               (loop for x in da for y in db
+                                     do (cond ((eq x '*) (push y r)) ((or (eq y '*) (eql x y)) (push x r)) (t (return-from %tarray-intersect nil))))
+                               (nreverse r))))))
+          (if (or (eq et :none) (eq dims :none)) nil (list :array et dims (or sa sb))))))))
+(defun %tand-simplify-l (parts) (let ((p (remove t parts))) (if (member nil p) nil (%tand-simplify p))))
+
+(defun %tnorm (type)
+  (cond
+    ((eq type t) t)
+    ((null type) nil)
+    ((classp type)
+     (let ((n (class-name type))) (if (and n (eq (find-class n nil) type)) (%tnorm n) (list :class type))))
+    ((symbolp type)
+     (case type
+       ((integer ratio rational float short-float single-float double-float long-float real number) (%tnum type '* '*))
+       (fixnum (%tnum 'integer most-negative-fixnum most-positive-fixnum))
+       (bignum (%tor (list (list :int nil (- most-negative-fixnum 1)) (list :int (+ most-positive-fixnum 1) nil))))
+       (complex (list :complex (%tcomplex-part '*)))
+       (null (list :member nil))
+       (cons (list :cons t t))
+       (list (list 'or (list :member nil) (list :cons t t)))
+       (atom (list 'not (list :cons t t)))
+       (sequence (list 'or (list :member nil) (list :cons t t) (%tarray '* '(*) nil)))
+       (array (%tarray '* '* nil)) (simple-array (%tarray '* '* t))
+       (vector (%tarray '* '(*) nil)) (simple-vector (%tarray t '(*) t))
+       ((string base-string) (%tarray 'character '(*) nil)) ((simple-string simple-base-string) (%tarray 'character '(*) t))
+       (bit-vector (%tarray 'bit '(*) nil)) (simple-bit-vector (%tarray 'bit '(*) t))
+       (t (let ((named (assoc type %named-types)) (e (%texpand type)))
+            (cond (named (list :named type (%tnorm (cdr named))))
+                  (e (%tnorm e))
+                  ((find-class type nil) (list :class (find-class type)))
+                  (t (list :unknown type)))))))
+    ((consp type)
+     (let ((h (car type)) (args (cdr type)))
+       (case h
+         (or (%tor (remove nil (mapcar #'%tnorm args))))
+         (and (let ((parts (remove t (mapcan (lambda (a) (let ((n (%tnorm a))) (if (eq (%tkind n) 'and) (copy-list (cdr n)) (list n)))) args))))
+                (if (member nil parts) nil (%tand-simplify parts))))
+         (not (let ((x (%tnorm (car args)))) (cond ((eq x t) nil) ((null x) t) ((and (consp x) (eq (car x) 'not)) (cadr x)) (t (list 'not x)))))
+         (member (if args (cons :member (remove-duplicates args :test #'eql)) nil))
+         (eql (list :member (car args)))
+         ((integer ratio rational float short-float single-float double-float long-float real number)
+          (%tnum h (if args (car args) '*) (if (cdr args) (cadr args) '*)))
+         (complex (list :complex (%tcomplex-part (if args (car args) '*))))
+         (cons (let ((a (if (or (null args) (eq (car args) '*)) t (%tnorm (car args))))
+                     (d (if (or (null (cdr args)) (eq (cadr args) '*)) t (%tnorm (cadr args)))))
+                 (if (or (null a) (null d)) nil (list :cons a d))))
+         ((array simple-array) (%tarray (if args (car args) '*) (if (cdr args) (cadr args) '*) (eq h 'simple-array)))
+         (vector (%tarray (if args (car args) '*) (list (if (cdr args) (cadr args) '*)) nil))
+         (simple-vector (%tarray t (list (if args (car args) '*)) t))
+         ((string base-string) (%tarray 'character (list (if args (car args) '*)) nil))
+         ((simple-string simple-base-string) (%tarray 'character (list (if args (car args) '*)) t))
+         (bit-vector (%tarray 'bit (list (if args (car args) '*)) nil))
+         (simple-bit-vector (%tarray 'bit (list (if args (car args) '*)) t))
+         (t (let ((e (%texpand type))) (if e (%tnorm e) (list :unknown type)))))))
+    (t (list :unknown type))))
+
+;;; ---- three-valued helpers: (values result certain) ----
+(defmacro %tv-and (&rest forms)
+  ;; all true: T T; some certainly false: NIL T; otherwise NIL NIL
+  (let ((r (gensym)) (c (gensym)) (unsure (gensym)))
+    `(let ((,unsure nil))
+       (block tv
+         ,@(mapcar (lambda (f) `(multiple-value-bind (,r ,c) ,f (cond ((and (not ,r) ,c) (return-from tv (values nil t))) ((not ,r) (setq ,unsure t)))))
+                   forms)
+         (if ,unsure (values nil nil) (values t t))))))
+(defun %tv-every (fn list)
+  (let ((unsure nil))
+    (dolist (x list (if unsure (values nil nil) (values t t)))
+      (multiple-value-bind (r c) (funcall fn x)
+        (cond ((and (not r) c) (return (values nil t))) ((not r) (setq unsure t)))))))
+(defun %tv-some (fn list)
+  ;; some true: T T; all certainly false: NIL T; otherwise NIL NIL
+  (let ((unsure nil))
+    (dolist (x list (values nil (not unsure)))
+      (multiple-value-bind (r c) (funcall fn x)
+        (cond (r (return (values t t))) ((not c) (setq unsure t)))))))
+
+(defun %tkind (x) (if (consp x) (car x) x))
+(defun %tnum-p (x) (member (%tkind x) '(:int :ratio :float :complex)))
+(defun %tatom-p (x) (keywordp (%tkind x)))
+
+;;; ---- membership in a normalized type ----
+(defun %ntypep (obj type)
+  ;; (values member-p certain)
+  (case (%tkind type)
+    ((t) (values t t))
+    ((nil) (values nil t))
+    (or (%tv-some (lambda (x) (%ntypep obj x)) (cdr type)))
+    (and (%tv-every (lambda (x) (%ntypep obj x)) (cdr type)))
+    (not (multiple-value-bind (r c) (%ntypep obj (cadr type)) (values (and c (not r)) c)))
+    (:int (values (and (integerp obj) (or (null (cadr type)) (>= obj (cadr type))) (or (null (caddr type)) (<= obj (caddr type)))) t))
+    ((:ratio :float)
+     (destructuring-bind (lo lox hi hix) (cdr type)
+       (values (and (if (eq (car type) :ratio) (typep obj 'ratio) (floatp obj))
+                    (or (null lo) (if lox (> obj lo) (>= obj lo))) (or (null hi) (if hix (< obj hi) (<= obj hi))))
+               t)))
+    (:complex (if (complexp obj)
+                  (%tv-and (%ntypep (realpart obj) (cadr type)) (%ntypep (imagpart obj) (cadr type)))
+                  (values nil t)))
+    (:member (values (and (member obj (cdr type) :test #'eql) t) t))
+    (:class (values (typep obj (cadr type)) t))
+    (:cons (if (consp obj) (%tv-and (%ntypep (car obj) (cadr type)) (%ntypep (cdr obj) (caddr type))) (values nil t)))
+    (:array (values (and (arrayp obj)
+                         (or (eq (cadr type) '*) (equal (cadr type) (array-element-type obj)))
+                         (let ((dims (caddr type)))
+                           (or (eq dims '*) (and (= (length dims) (array-rank obj))
+                                                 (every (lambda (d a) (or (eq d '*) (eql d a))) dims (array-dimensions obj)))))
+                         (or (not (cadddr type)) (typep obj 'simple-array)))
+                    t))
+    (:named (values (typep obj (cadr type)) t))
+    (t (handler-case (values (typep obj (cadr type)) t) (error () (values nil nil))))))
+
+;;; ---- intervals ----
+(defun %tiv (a)
+  ;; a real interval (lo lox hi hix) for a numeric atom
+  (if (eq (car a) :int) (list (cadr a) nil (caddr a) nil) (cdr a)))
+
+(defun %iv-sub (j i)
+  ;; J within I (both (lo lox hi hix))
+  (destructuring-bind (jl jlx jh jhx) j
+    (destructuring-bind (il ilx ih ihx) i
+      (and (or (null il) (and jl (or (< il jl) (and (= il jl) (or (not ilx) jlx)))))
+           (or (null ih) (and jh (or (> ih jh) (and (= ih jh) (or (not ihx) jhx)))))))))
+
+(defun %iv-overlap (j i)
+  (destructuring-bind (jl jlx jh jhx) j
+    (destructuring-bind (il ilx ih ihx) i
+      (and (or (null jh) (null il) (> jh il) (and (= jh il) (not jhx) (not ilx)))
+           (or (null ih) (null jl) (> ih jl) (and (= ih jl) (not ihx) (not jlx)))))))
+
+(defun %iv-covered (piece ivs)
+  ;; whether the union of the intervals IVS covers PIECE (all (lo lox hi hix), reals)
+  (destructuring-bind (pl plx ph phx) piece
+    (let ((pos pl) (pc (or plx (null pl))) (start t))
+      (loop
+        (when (and (not start) (null pos)) (return t))               ; reached +infinity
+        (when (and ph pos (or (> pos ph) (and (= pos ph) (or pc phx)))) (return t))
+        (let ((best nil))
+          (dolist (iv ivs)
+            (destructuring-bind (il ilx ih ihx) iv
+              (when (and (if (and start (null pos))
+                             (null il)
+                             (or (null il) (< il pos) (and (= il pos) (or pc (not ilx)))))
+                         (or (null ih) (and pos (or (> ih pos) (and (= ih pos) (not pc) (not ihx))))))
+                (when (or (null best) (null ih) (and (caddr best) (or (> ih (caddr best)) (and (= ih (caddr best)) (cadddr best) (not ihx)))))
+                  (setq best iv)))))
+          (unless best (return nil))
+          (when (null (caddr best)) (return t))
+          (setq pos (caddr best) pc (not (cadddr best)) start nil))))))
+
+(defun %int-covered (lo hi ivs)
+  ;; whether the integers from LO to HI are all in the union of IVS
+  (let ((pos lo) (start t))
+    (loop
+      (when (and hi pos (> pos hi)) (return t))
+      (let ((best nil) (best-hi nil))
+        (dolist (iv ivs)
+          (destructuring-bind (il ilx ih ihx) iv
+            (let ((l (and il (if ilx (+ (floor il) 1) (ceiling il)))) (h (and ih (if ihx (- (ceiling ih) 1) (floor ih)))))
+              (when (and (if (and start (null pos)) (null l) (or (null l) (<= l pos))) (or (null h) (null pos) (>= h pos)))
+                (when (or (null best) (null h) (and best-hi (> h best-hi))) (setq best iv best-hi h))))))
+        (unless best (return nil))
+        (when (null best-hi) (return t))
+        (setq pos (+ best-hi 1) start nil)))))
+
+(defun %member-points (objs)
+  ;; the real numbers among OBJS, as point atoms
+  (mapcan (lambda (x) (cond ((integerp x) (list (list :int x x)))
+                            ((typep x 'ratio) (list (list :ratio x nil x nil)))
+                            ((and (floatp x) (or (/= x 0) (and (member 0.0 objs) (member -0.0 objs))))   ; a zero needs both signs
+                             (list (list :float x nil x nil)))))
+          objs))
+
+(defun %num-covered (a parts)
+  ;; whether the numeric atom A is in the union of the numeric atoms PARTS
+  (case (car a)
+    (:int (%int-covered (cadr a) (caddr a) (mapcar #'%tiv (remove-if-not (lambda (p) (member (car p) '(:int :ratio))) parts))))
+    (:ratio (%iv-covered (%tiv a) (mapcar #'%tiv (remove-if-not (lambda (p) (eq (car p) :ratio)) parts))))
+    (:float (%iv-covered (%tiv a) (mapcar #'%tiv (remove-if-not (lambda (p) (eq (car p) :float)) parts))))
+    (:complex (some (lambda (p) (and (eq (car p) :complex) (values (%sub (cadr a) (cadr p))))) parts))))
+
+;;; ---- subtype, emptiness, disjointness, covering T ----
+(defun %sub (a b)
+  (cond ((eq b t) (values t t))
+        ((null a) (values t t))
+        ((%teql a b) (values t t))
+        ((eq (%tkind a) 'or) (%tv-every (lambda (x) (%sub x b)) (cdr a)))
+        ((eq (%tkind b) 'and) (%tv-every (lambda (x) (%sub a x)) (cdr b)))
+        ((eq (%tkind a) 'and) (%sub-and a b))
+        ((eq (%tkind a) 'not) (%cover-all (list 'or b (cadr a))))
+        ((eq (%tkind b) 'not) (%disjoint a (cadr b)))
+        ((eq a t) (%cover-all b))
+        ((null b) (if (%tatom-p a) (if (eq (car a) :unknown) (values nil nil) (values nil t)) (values nil nil)))
+        ((eq (%tkind b) 'or) (%sub-or a b))
+        (t (%sub-atom a b))))
+
+(defun %sub-and (a b)
+  (let ((parts (cdr a)))
+    (cond ((every (lambda (p) (or (%tnum-p p) (and (eq (%tkind p) 'or) (every #'%tnum-p (cdr p))))) parts)
+           (%sub (%num-intersect-all parts) b))
+          (t (let ((pos (remove-if (lambda (p) (eq (%tkind p) 'not)) parts))
+                   (neg (mapcar #'cadr (remove-if-not (lambda (p) (eq (%tkind p) 'not)) parts))))
+               (multiple-value-bind (r c) (%tv-some (lambda (p) (%sub p (%tor (cons b neg)))) (or pos (list t)))
+                 (cond (r (values t t))
+                       ((%pairwise-disjoint pos) (values t t))
+                       (t (values nil (and c (null neg) (= (length pos) 1)))))))))))
+
+(defun %pairwise-disjoint (parts)
+  (do ((l parts (cdr l))) ((null l) nil)
+    (dolist (q (cdr l)) (when (values (%disjoint (car l) q)) (return-from %pairwise-disjoint t)))))
+
+(defun %num-intersect-all (parts)
+  ;; the intersection of numeric unions, as a numeric union
+  (let ((acc (%num-atoms (car parts))))
+    (dolist (p (cdr parts) (%tor acc))
+      (setq acc (remove nil (mapcan (lambda (x) (mapcar (lambda (y) (%num-intersect x y)) (%num-atoms p))) acc))))))
+(defun %num-atoms (x) (if (eq (%tkind x) 'or) (cdr x) (list x)))
+(defun %num-intersect (x y)
+  (cond ((not (eq (car x) (car y))) nil)
+        ((eq (car x) :complex) (list :complex (%tand-l (list (cadr x) (cadr y)))))
+        ((eq (car x) :int)
+         (let ((lo (if (and (cadr x) (cadr y)) (max (cadr x) (cadr y)) (or (cadr x) (cadr y))))
+               (hi (if (and (caddr x) (caddr y)) (min (caddr x) (caddr y)) (or (caddr x) (caddr y)))))
+           (if (and lo hi (> lo hi)) nil (list :int lo hi))))
+        (t (destructuring-bind (al alx ah ahx) (cdr x)
+             (destructuring-bind (bl blx bh bhx) (cdr y)
+               (multiple-value-bind (lo lox)
+                   (cond ((null al) (values bl blx)) ((null bl) (values al alx))
+                         ((> al bl) (values al alx)) ((< al bl) (values bl blx)) (t (values al (or alx blx))))
+                 (multiple-value-bind (hi hix)
+                     (cond ((null ah) (values bh bhx)) ((null bh) (values ah ahx))
+                           ((< ah bh) (values ah ahx)) ((> ah bh) (values bh bhx)) (t (values ah (or ahx bhx))))
+                   (if (and lo hi (or (> lo hi) (and (= lo hi) (or lox hix)))) nil (list (car x) lo lox hi hix)))))))))
+
+(defun %sub-or (a b)
+  (let ((parts (cdr b)))
+    (let ((neg (find-if (lambda (p) (eq (%tkind p) 'not)) parts)))
+      (when neg                                       ; A <= (or X (not Y))  iff  (and A Y) <= X
+        (return-from %sub-or (%sub (%tand-simplify-l (list a (cadr neg))) (%tor (remove neg parts))))))
+    (cond ((%tnum-p a)
+           (let ((nums (append (mapcan (lambda (p) (copy-list (%num-atoms p))) (remove-if-not (lambda (p) (or (%tnum-p p) (and (eq (%tkind p) 'or) (every #'%tnum-p (cdr p))))) parts))
+                               (mapcan (lambda (p) (and (eq (%tkind p) :member) (%member-points (cdr p)))) parts))))
+             (if (%num-covered a nums) (values t t)
+                 (%tv-some (lambda (p) (%sub a p)) parts))))
+          ((eq (car a) :member) (%tv-every (lambda (x) (%ntypep x b)) (cdr a)))
+          (t (multiple-value-bind (r c) (%tv-some (lambda (p) (%sub a p)) parts)
+               (values r (and c (notany (lambda (p) (eq (%tkind p) :unknown)) parts))))))))
+
+(defun %class-of-array (a)
+  (let ((dims (caddr a)) (et (cadr a)))
+    (cond ((and (consp dims) (= (length dims) 1))
+           (find-class (cond ((eq et 'character) 'string) ((eq et 'bit) 'bit-vector) (t 'vector)) nil))
+          (t (find-class 'array)))))
+
+(defun %sub-atom (a b)
+  (let ((ka (car a)) (kb (car b)))
+    (cond
+      ((or (eq ka :unknown) (eq kb :unknown)) (values nil nil))
+      ((eq ka :member) (%tv-every (lambda (x) (%ntypep x b)) (cdr a)))
+      ((eq kb :member)
+       (if (and (eq ka :int) (cadr a) (caddr a) (<= (- (caddr a) (cadr a)) 1000))
+           (values (loop for i from (cadr a) to (caddr a) always (member i (cdr b))) t)
+           (values nil t)))
+      ((and (%tnum-p a) (%tnum-p b))
+       (cond ((not (eq ka kb)) (values nil t))
+             ((eq ka :complex) (%sub (cadr a) (cadr b)))
+             (t (values (%iv-sub (%tiv a) (%tiv b)) t))))
+      ((or (%tnum-p a) (%tnum-p b)) (values nil t))
+      ((eq ka :named)
+       (cond ((and (eq kb :named) (eq (cadr a) (cadr b))) (values t t))
+             ((values (%sub (caddr a) b)) (values t t))
+             ((values (%disjoint (caddr a) b)) (values nil t))
+             ((eq kb :named) (values nil t))
+             (t (values nil (eq kb :class)))))
+      ((eq kb :named) (values nil t))
+      ((and (eq ka :class) (eq kb :class)) (values (and (%subtypep-classes (cadr a) (cadr b)) t) t))
+      ((eq ka :cons)
+       (case kb
+         (:cons (if (or (null (cadr a)) (null (caddr a))) (values t t) (%tv-and (%sub (cadr a) (cadr b)) (%sub (caddr a) (caddr b)))))
+         (:class (values (%subtypep-classes (find-class 'cons) (cadr b)) t))
+         (t (values nil t))))
+      ((eq ka :array)
+       (case kb
+         (:array (destructuring-bind (ea da sa) (cdr a)
+                   (destructuring-bind (eb db sb) (cdr b)
+                     (values (and (or (eq eb '*) (and (not (eq ea '*)) (equal ea eb)))
+                                  (or (eq db '*) (and (listp da) (= (length da) (length db))
+                                                      (every (lambda (x y) (or (eq y '*) (eql x y))) da db)))
+                                  (or (not sb) sa))
+                             t))))
+         (:class (values (%subtypep-classes (%class-of-array a) (cadr b)) t))
+         (t (values nil t))))
+      (t (values nil t)))))
+
+(defun %subtypep-classes (c d) (and c d (%subclass-p c d)))
+
+(defun %builtin-class-p (c) (eq (%cls-kind c) :builtin))
+
+(defun %disjoint (a b)
+  ;; (values disjoint-p certain)
+  (cond ((or (null a) (null b)) (values t t))
+        ((or (eq a t) (eq b t)) (values nil t))
+        ((eq (%tkind a) 'or) (%tv-every (lambda (x) (%disjoint x b)) (cdr a)))
+        ((eq (%tkind b) 'or) (%tv-every (lambda (x) (%disjoint a x)) (cdr b)))
+        ((eq (%tkind a) 'not) (%sub b (cadr a)))
+        ((eq (%tkind b) 'not) (%sub a (cadr b)))
+        ((eq (%tkind a) 'and) (multiple-value-bind (r c) (%tv-some (lambda (x) (%disjoint x b)) (cdr a)) (if r (values t t) (values nil (and c nil)))))
+        ((eq (%tkind b) 'and) (%disjoint b a))
+        ((eq (car a) :member) (multiple-value-bind (r c) (%tv-some (lambda (x) (%ntypep x b)) (cdr a)) (values (not r) c)))
+        ((eq (car b) :member) (%disjoint b a))
+        ((or (eq (car a) :unknown) (eq (car b) :unknown)) (values nil nil))
+        ((and (%tnum-p a) (%tnum-p b))
+         (cond ((not (eq (car a) (car b))) (values t t))
+               ((eq (car a) :complex) (%disjoint (cadr a) (cadr b)))
+               (t (values (not (%iv-overlap (%tiv a) (%tiv b))) t))))
+        ((or (%tnum-p a) (%tnum-p b)) (values t t))
+        ((eq (car a) :named) (if (values (%disjoint (caddr a) b)) (values t t) (values nil (eq (car b) :named))))
+        ((eq (car b) :named) (%disjoint b a))
+        (t (let ((ca (%atom-class a)) (cb (%atom-class b)))
+             (cond ((and (eq (car a) :cons) (eq (car b) :cons))
+                    (let ((d1 (%disjoint (cadr a) (cadr b))) (d2 (%disjoint (caddr a) (caddr b))))
+                      (values (or d1 d2) t)))
+                   ((and (eq (car a) :array) (eq (car b) :array))
+                    (destructuring-bind (ea da sa) (cdr a)
+                      (declare (ignore sa))
+                      (destructuring-bind (eb db sb) (cdr b)
+                        (declare (ignore sb))
+                        (values (or (and (not (eq ea '*)) (not (eq eb '*)) (not (equal ea eb)))
+                                    (and (listp da) (listp db) (or (/= (length da) (length db))
+                                                                   (some (lambda (x y) (and (integerp x) (integerp y) (/= x y))) da db))))
+                                t))))
+                   ((or (%subtypep-classes ca cb) (%subtypep-classes cb ca)) (values nil t))
+                   ((and ca cb (%builtin-class-p ca) (%builtin-class-p cb)) (values t t))
+                   (t (values nil nil)))))))
+
+(defun %atom-class (a)
+  (case (car a) (:class (cadr a)) (:cons (find-class 'cons)) (:array (%class-of-array a)) (t nil)))
+
+(defun %cover-all (b)
+  ;; whether T is a subtype of B
+  (cond ((eq b t) (values t t))
+        ((null b) (values nil t))
+        ((eq (%tkind b) 'not) (if (null (cadr b)) (values t t) (values nil (%tatom-p (cadr b)))))
+        ((eq (%tkind b) 'or)
+         (let ((parts (cdr b)))
+           (if (member t parts) (values t t)
+               (let ((negs (remove-if-not (lambda (p) (eq (%tkind p) 'not)) parts)))
+                 (dolist (n negs (values nil (notany (lambda (p) (or (eq (%tkind p) :unknown) (eq (%tkind p) 'and))) parts)))
+                   (when (values (%sub (cadr n) (%tor (remove n parts)))) (return (values t t))))))))
+        (t (values nil (not (eq (%tkind b) :unknown))))))
+
+(defun subtypep (type-1 type-2 &optional environment)
+  "Two values: whether TYPE-1 is a subtype of TYPE-2, and whether that answer is certain."
+  (declare (ignore environment))
+  (handler-case
+      (if (eq type-1 type-2) (values t t) (%sub (%tnorm type-1) (%tnorm type-2)))
+    (error () (values nil nil))))
+
+;;; ---- #S: structures -----------------------------------------------------------------------------------------------
+
+(defun %read-sharp-s (stream c n)
+  "#S(name slot value ...): a structure made by NAME's keyword constructor."
+  (declare (ignore c n))
+  (let ((form (read stream t nil t)))
+    (cond (*read-suppress* nil)
+          ((not (and (consp form) (symbolp (car form)))) (error 'reader-error :stream stream))
+          (t (let ((ctor (get (car form) '%struct-keyword-constructor)))
+               (unless ctor (error 'reader-error :stream stream))
+               (apply ctor (loop for (k v) on (cdr form) by #'cddr
+                                 collect (intern (string k) "KEYWORD") collect v)))))))
+(set-dispatch-macro-character #\# #\S #'%read-sharp-s %standard-readtable)
+(set-dispatch-macro-character #\# #\S #'%read-sharp-s *readtable*)
+
+;;; ---- ADJUST-ARRAY (CLHS 15) ---------------------------------------------------------------------------------------
+
+(defun adjust-array (array new-dimensions &key (element-type nil et-p) (initial-element nil ie-p)
+                                               (initial-contents nil ic-p) fill-pointer displaced-to displaced-index-offset)
+  "ARRAY with the dimensions NEW-DIMENSIONS.  The elements whose subscripts are valid in both the old and the new
+dimensions are kept (unless INITIAL-CONTENTS or DISPLACED-TO is given); new elements are INITIAL-ELEMENT.  FILL-POINTER
+is T (the new size), an index, or NIL (keep the old one).  An actually adjustable array is changed and returned;
+another array is left alone and a new one returned."
+  (let* ((dims (if (listp new-dimensions) new-dimensions (list new-dimensions)))
+         (et (array-element-type array)))
+    (unless (= (length dims) (array-rank array))
+      (error "ADJUST-ARRAY: ~S has rank ~D, not ~D" array (array-rank array) (length dims)))
+    (when (and et-p (not (equal (upgraded-array-element-type element-type) et)))
+      (error "ADJUST-ARRAY: the element type ~S does not match the array's ~S" element-type et))
+    (when (and fill-pointer (not (array-has-fill-pointer-p array)))
+      (error "ADJUST-ARRAY: ~S has no fill pointer" array))
+    (when (and ic-p displaced-to) (error "ADJUST-ARRAY: :INITIAL-CONTENTS and :DISPLACED-TO together"))
+    (let* ((size (reduce #'* dims))
+           (fp (and (array-has-fill-pointer-p array)
+                    (cond ((eq fill-pointer t) size)
+                          (fill-pointer fill-pointer)
+                          (t (min (fill-pointer array) size)))))   ; the old fill pointer, clipped to the new size
+           (new (apply #'make-array dims :element-type et
+                       (append (and fp (list :fill-pointer fp))
+                               (and (adjustable-array-p array) (list :adjustable t))
+                               (and displaced-to (list :displaced-to displaced-to :displaced-index-offset (or displaced-index-offset 0)))
+                               (and ic-p (list :initial-contents initial-contents))
+                               (and ie-p (not displaced-to) (list :initial-element initial-element))))))
+      (unless (or ic-p displaced-to)                    ; keep the elements both shapes have
+        (let ((old-dims (array-dimensions array)))
+          (dotimes (i size)
+            (let ((subs nil) (r i))
+              (dolist (d (reverse dims)) (multiple-value-bind (q m) (floor r d) (push m subs) (setq r q)))
+              (when (every #'< subs old-dims)
+                (setf (row-major-aref new i) (apply #'aref array subs)))))))
+      (if (adjustable-array-p array)
+          (progn (%array-become array new)
+                 (when (and (not (%advec-p array)) (not (%advec-p new))) (%note-adjustable array))
+                 array)
+          new))))
 
 ;;; ---- the environment (CLHS 25) -----------------------------------------------------------------------------------
 

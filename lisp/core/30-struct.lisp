@@ -64,8 +64,9 @@
                                      (%make-struct (get ',name '%struct-desc)
                                                    ,@(mapcar (lambda (s) (if (member (car s) vars) (car s) (cadr s))) all)))
                                   forms)))
-              (setq forms (cons `(defun ,(cadr c) (&key ,@(mapcar (lambda (s) (list (car s) (cadr s))) all))
-                                   (%make-struct (get ',name '%struct-desc) ,@names))
+              (setq forms (cons `(progn (%put ',name '%struct-keyword-constructor ',(cadr c))   ; for #S
+                                        (defun ,(cadr c) (&key ,@(mapcar (lambda (s) (list (car s) (cadr s))) all))
+                                          (%make-struct (get ',name '%struct-desc) ,@names)))
                                 forms))))))
     (when predicate
       (setq forms (cons `(defun ,predicate (x) (%struct-typep x ',name)) forms)))

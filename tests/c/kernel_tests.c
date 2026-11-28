@@ -46,7 +46,7 @@ static void test_reader_printer(void) {
   CHECK(prints_as(rd("'x"), "'X"));
   CHECK(prints_as(rd("\"a\\\"b\""), "\"a\\\"b\""));
   CHECK(prints_as(rd("#\\a"), "#\\a"));
-  CHECK(prints_as(rd("#\\Space"), "#\\Space"));
+  CHECK(prints_as(rd("#\\Space"), "#\\ "));
   CHECK(prints_as(rd("1.5"), "1.5"));
   CHECK(prints_as(rd("-42"), "-42"));
   CHECK(prints_as(rd("1e10"), "1.0e10"));
