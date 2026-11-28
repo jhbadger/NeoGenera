@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+* **An `ansi-test` baseline.** `make ansi-test` fetches the ANSI test suite ([ansi-test](https://gitlab.common-lisp.net/ansi-test/ansi-test),
+  pinned in the Makefile) into `build/ansi-test`, runs it, and writes `docs/ANSI-TEST.md`. The harness (`tests/ansi/run.lisp`,
+  supervised by `tests/ansi/run.py`) loads the suite with its own loader, survives a form that fails to load, runs the tests one
+  at a time, and restarts the system after a test that crashes it, hangs, or leaves it damaged. The suite's packages see
+  only the 978 standard `COMMON-LISP` symbols, because this `COMMON-LISP` exports several thousand more and the suite
+  would otherwise redefine system functions such as `exit`. **Baseline: 12,434 of 21,806 tests pass (57.0%)**; about half of the failures are standard operators, variables and types that are not defined (`formatter`, `constantp`, the `substitute` family, `merge`, `make-sequence`, `read-sequence`, `bit-and`, ...), ranked in `docs/ANSI-TEST.md`. Two tests crash the system (`SYNTAX.DOT-ERROR.7` with a segmentation fault) and four hang.
+  Fixed or added on the way, because they stopped the suite's own support files from loading:
+  * `*read-suppress*`. `#+`/`#-` bind it while they skip a form, so a skipped form can name a package that does not
+    exist (`#+sbcl (sb-ext:...)` used to be a read error), and the standard `#` syntaxes return NIL under it.
+  * `random-state` objects: `*random-state*`, `make-random-state` (copy, or `t` for a fresh seed), `random-state-p`, and the
+    state argument of `random`, which was ignored.
+  * `(setf subseq)`, `array-rank-limit` (1024) and `array-total-size-limit`, and the 32 float limit constants
+    (`most-positive-single-float`, `double-float-epsilon`, ...), all with the IEEE double values since there is one float type.
+  * `coerce` to `base-string`, `simple-base-string`, `short-float` and `long-float`.
+  * `make-array` with `:fill-pointer` and `:initial-contents` or `:initial-element` filled only up to the fill pointer (and
+    rejected longer contents); the whole dimension is now filled.
+
 * **The Prolog Tool Kit**: Prolog integrated into the Lisp system, as Pascal and FORTRAN are. An Edinburgh/ISO Prolog whose terms are Lisp
   objects (integers of any size, doubles, strings, atoms as symbols of the package `PL-ATOMS`) and whose solver is an iterative machine
   in Lisp: the continuation and the choicepoint stack are heap data, so recursion depth is limited by memory and not by the Lisp stack;

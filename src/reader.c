@@ -14,6 +14,14 @@ static int qq_depth;
 
 static Obj rd(Obj s);
 
+/* *READ-SUPPRESS*: when true, tokens read as NIL without being interned or parsed (so a package prefix in a form that
+ * #+ or #- skips need not name a package), and the standard # syntaxes read their argument and return NIL.  #+/#-
+ * bind it to T while they read a skipped form; SUPPRESS_DEPTH counts those bindings so that a read that ends in an
+ * error inside one can be undone by the next top-level READ (see read_form). */
+static int suppress_depth;
+static int suppress_saved;                         /* the value outside the outermost binding, as a flag */
+static int suppressing(void) { return SYM_VALUE(Q_read_suppress) != NIL; }
+
 static void reader_error(const char *msg) __attribute__((noreturn));
 static void reader_error(const char *msg) { lisp_error("READ error: %s", msg); }
 
@@ -221,6 +229,7 @@ static Obj read_atom(Obj s, int first, int *was_dot) {
   buf_putc(&b, 0); b.len--;
   Obj result;
   if (!escaped && b.len == 1 && b.buf[0] == '.') { if (was_dot) *was_dot = 1; buf_free(&b); return NIL; }
+  if (suppressing()) { buf_free(&b); return NIL; }
   if (!escaped && ncolons == 0 && parse_number(b.buf, &result)) { buf_free(&b); return result; }
   result = make_symbol_from_token(b.buf, b.len, colons, ncolons > 4 ? 4 : ncolons, escaped);
   buf_free(&b);
@@ -375,7 +384,8 @@ static Obj read_char_literal(Obj s) {
   }
   buf_putc(&b, 0); b.len--;
   Obj r;
-  if (count == 1) r = MK_CHAR(c);
+  if (count > 1 && suppressing()) r = NIL;           /* an unknown character name is not an error when suppressed */
+  else if (count == 1) r = MK_CHAR(c);
   else {
     {
       static const struct { const char *n; int c; } names[] = {
@@ -453,22 +463,30 @@ static Obj read_hash_builtin(Obj s, int c) {
     SYM_VALUE(Q_package) = PKG_KEYWORD;
     Obj feat = rd(s);
     SYM_VALUE(Q_package) = saved; WB(Q_package, saved);
-    int ok = feature_test(feat);
-    if (c == '-') ok = !ok;
-    Obj form = rd(s);
-    return ok ? form : NOVALUE;
+    int ok = !suppressing() && feature_test(feat);   /* inside a skipped form the expression is all NILs: skip */
+    if (c == '-' && !suppressing()) ok = !ok;
+    if (ok) return rd(s);
+    int was = suppressing();                       /* a flag, not an Obj: rd may move objects */
+    if (suppress_depth++ == 0) suppress_saved = was;
+    SYM_VALUE(Q_read_suppress) = TT;
+    rd(s);
+    SYM_VALUE(Q_read_suppress) = was ? TT : NIL;
+    suppress_depth--;
+    return NOVALUE;
   }
   case 'x': case 'X': case 'b': case 'B': case 'o': case 'O': {
     int base = (c == 'x' || c == 'X') ? 16 : (c == 'b' || c == 'B') ? 2 : 8;
     Buf b; buf_init(&b);
     for (;;) { int n = stream_getc(s); if (is_delim(n)) { stream_ungetc(s, n); break; } buf_put_cp(&b, n); }
     buf_putc(&b, 0);
+    if (suppressing()) { buf_free(&b); return NIL; }
     Obj v = int_parse(b.buf, b.len - 1, base);
     if (v == UNBOUND) reader_error("bad radix integer");
     buf_free(&b);
     return v;
   }
   case '.': {
+    if (suppressing()) { rd(s); return NIL; }
     if (SYM_VALUE(Q_read_eval) == NIL) reader_error("#. disabled");
     Obj f = rd(s);
     gc_inhibit++;                                   /* the reader's callers hold raw objects */
@@ -478,11 +496,14 @@ static Obj read_hash_builtin(Obj s, int c) {
   }
   case 'c': case 'C': {
     Obj parts = rd(s);
+    if (suppressing()) return NIL;
     if (!CONSP(parts) || !CONSP(CDR(parts)) || CDR(CDR(parts)) != NIL) reader_error("#C needs a list of two real numbers");
     return make_complex(CAR(parts), CAR(CDR(parts)));
   }
   case '<': reader_error("unreadable object #<");
-  default: lisp_error("READ error: unknown # dispatch character %c", c);
+  default:
+    if (suppressing()) return NIL;
+    lisp_error("READ error: unknown # dispatch character %c", c);
   }
 }
 
@@ -548,6 +569,10 @@ long last_read_start;
 
 Obj read_form(Obj stream, int *eof) {
   qq_depth = 0;
+  if (suppress_depth) {                             /* an earlier read was abandoned inside a skipped form */
+    SYM_VALUE(Q_read_suppress) = suppress_saved ? TT : NIL;
+    suppress_depth = 0;
+  }
   for (;;) {
     int c = skip_ws(stream);
     if (c < 0) { *eof = 1; return NIL; }

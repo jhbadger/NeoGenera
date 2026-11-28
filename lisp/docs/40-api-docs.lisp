@@ -62,7 +62,9 @@
    denominator "Denominator of a rational number in lowest terms."
    float "Convert a real number to a double-precision float."
    rational "Convert a number to an exact rational; floats convert exactly."
-   random "Return a pseudo-random number below the argument (an integer or float)."
+   random "Return a pseudo-random number below the argument (an integer or float), drawn from the optional random state (default `*random-state*`)."
+   random-state-p "True for a random state." random-state-hi "The upper 32 bits of a random state's generator state." random-state-lo "The lower 32 bits of a random state's generator state."
+   |(SETF SUBSEQ)| "Replace the elements of a subsequence with those of a new sequence (as many as fit); returns the new sequence."
    funcall "Call a function with the given arguments."
    apply "Call a function with arguments taken from the leading arguments plus the final list."
    values "Return multiple values."
@@ -377,19 +379,19 @@
    synonym-stream "Gray stream forwarding to the stream in a special variable." broadcast-stream "Gray stream writing to several streams."
    two-way-stream "Gray stream combining an input and an output stream." echo-stream "Two-way stream that echoes input to its output."
    concatenated-stream "Gray stream reading several streams in turn."
-   readtable "A table of reader syntax: see `copy-readtable` and `set-macro-character`." pathname "A file name of six components: host, device, directory, name, type and version."
+   readtable "A table of reader syntax: see `copy-readtable` and `set-macro-character`." random-state "A state of the random number generator: see `make-random-state` and `*random-state*`." pathname "A file name of six components: host, device, directory, name, type and version."
    fundamental-stream "Base class of Gray streams." fundamental-input-stream "Base class of Gray input streams." fundamental-output-stream "Base class of Gray output streams."))
 
 (%doc-bulk '%doc-variable
  '(*print-escape* "True when objects are printed with escape characters (as `prin1`)." *print-pretty* "When true, `prin1`, `princ`, `print`, `write` and the string printers lay out lists as `pprint` does." *print-base* "The radix (2-36) in which integers and ratios are printed." *print-radix* "When true, integers and ratios are printed with a radix marker (`#x1F`, or a trailing point for decimal integers)."
    *terminal-io* "The terminal as a two-way stream." *query-io* "Stream for questions to the user." *debug-io* "Stream used by the debugger."
-   *trace-output* "Stream receiving trace output." *gensym-counter* "Counter used to name `gensym` symbols." *read-eval* "True when `#.` is allowed in the reader."
-   *load-pathname* "The file being loaded, as a pathname." *print-packages* "Reserved."
+   *trace-output* "Stream receiving trace output." *gensym-counter* "Counter used to name `gensym` symbols." *read-eval* "True when `#.` is allowed in the reader." *read-suppress* "When true, `read` returns NIL for every token and standard `#` syntax without interning symbols or parsing numbers; `#+` and `#-` bind it to true while they skip a form."
+   *load-pathname* "The file being loaded, as a pathname." *random-state* "The random state `random` uses by default." *print-packages* "Reserved."
    *readtable* "The readtable `read` uses: macro characters, dispatch characters and the case of symbol names."
    *ng-version* "The NeoGenera version string."
    most-negative-fixnum "The smallest fixnum, -2^60."
    internal-time-units-per-second "Units of `get-internal-real-time` per second: 1000000."
-   array-dimension-limit "Upper bound on vector sizes." call-arguments-limit "Upper bound on the number of arguments to a function."
+   array-dimension-limit "Upper bound on vector sizes." array-total-size-limit "Upper bound on the number of elements of an array." array-rank-limit "Upper bound on the number of dimensions of an array." call-arguments-limit "Upper bound on the number of arguments to a function."
    - "The form being evaluated by the Listener." ++ "The previous form (Listener)." +++ "The form before that (Listener)."))
 
 ;;; ---- internal helpers exported only because every non-% symbol of COMMON-LISP is exported ------------

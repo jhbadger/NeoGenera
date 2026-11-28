@@ -14,8 +14,8 @@ Common Lisp specification, grouped by chapter. 598 pass (100.0%).
 | CLOS (CLHS 7) | 52 | 52 |
 | Format, printing and reading (CLHS 22, 23) | 99 | 99 |
 
-The ANSI `ansi-test` suite could not be fetched when this report was produced, so no ansi-test pass rate is claimed;
-the cases here are a hand-written subset. Every failing case below is a known deviation (see COMPATIBILITY.md).
+The cases here are a hand-written subset; the ANSI `ansi-test` suite is run by `make ansi-test`, which writes
+ANSI-TEST.md. Every failing case below is a known deviation (see COMPATIBILITY.md).
 
 ## Failing cases
 

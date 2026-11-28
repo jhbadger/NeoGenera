@@ -9,7 +9,7 @@ NG       = $(BIN) --no-toplevel
 LISP_SRC = $(wildcard lisp/*/*.lisp lisp/prolog/*.pl lisp/sources.lisp docs/manual/*.md)
 
 .PHONY: all kernel stage0 stage1 stage2 selfhost world test test-c test-lisp test-pty test-stress asan clean \
-        bench soak fuzz conformance install dist deb repro-check examples docs site release-check
+        bench soak fuzz conformance ansi-test install dist deb repro-check examples docs site release-check
 
 all: world
 
@@ -83,6 +83,14 @@ fuzz: world asan
 
 conformance: world
 	NG_CONF_REPORT=docs/CONFORMANCE.md $(BIN) -i build/neogenera.img --no-toplevel --load tests/conformance/run.lisp
+
+# the ANSI ansi-test suite (fetched once, at a pinned commit, into build/ansi-test); writes docs/ANSI-TEST.md
+ANSI_TEST_REPO   = https://gitlab.common-lisp.net/ansi-test/ansi-test.git
+ANSI_TEST_COMMIT = 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
+build/ansi-test:
+	git clone -q $(ANSI_TEST_REPO) $@ && git -C $@ checkout -q $(ANSI_TEST_COMMIT)
+ansi-test: world build/ansi-test
+	python3 tests/ansi/run.py --fresh --report docs/ANSI-TEST.md
 
 # ---- documentation and the example gallery ------------------------------------------------------------------------
 

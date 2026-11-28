@@ -3,8 +3,11 @@
 NeoGenera implements a large, practical subset of Common Lisp, written to be read and changed rather than to be
 a drop-in replacement for SBCL or CCL. This document lists the deliberate deviations. `make conformance` runs
 `tests/conformance/cases.lisp` (about 600 cases written against the specification) and writes
-[`CONFORMANCE.md`](CONFORMANCE.md); the ANSI `ansi-test` suite is not used (it could not be fetched offline), so no
-ansi-test pass rate is claimed.
+[`CONFORMANCE.md`](CONFORMANCE.md). `make ansi-test` runs the ANSI `ansi-test` suite and writes
+[`ANSI-TEST.md`](ANSI-TEST.md): 12,434 of 21,806 tests pass (57.0%) as of 2026-11-28. About half of the failing tests fail
+because a standard operator, variable or type is not defined (`formatter`, `constantp`, the `substitute`/`nsubstitute`
+family, `merge`, `make-sequence`, `read-sequence`, the `bit-*` functions, ...); `ANSI-TEST.md` lists them. The deviations
+below are the deliberate ones.
 
 ## What is implemented
 

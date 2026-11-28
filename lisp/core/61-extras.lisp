@@ -105,3 +105,39 @@ is used.  A YEAR below 100 means the year within 50 years of now with those last
   "Returns (values lambda-expression closure-p name).  The source is not kept, so the first value is always NIL
 and the second always true; NAME is the function's name when it is known."
   (values nil t (and (functionp fn) (compiled-function-p fn) (car (%code-parts fn)))))
+
+;;; ---- random states ------------------------------------------------------------------------------------------------
+;;; The generator lives in C (a 64-bit xorshift, src/prims_num.c).  A RANDOM-STATE holds a copy of its state as two
+;;; 32-bit halves; the state RANDOM last used owns the C generator, and its copy is brought up to date only when another
+;;; state takes over or the state is copied, so RANDOM with the default state costs one comparison more than before.
+(defstruct (random-state (:constructor %make-random-state (hi lo)) (:copier nil))
+  "A state of the random number generator: the optional second argument of RANDOM, and the value of *RANDOM-STATE*."
+  hi lo)
+
+(defvar %rng-owner nil "The RANDOM-STATE whose state the C generator holds now.")
+(defvar *random-state* (setq %rng-owner (%make-random-state (%rng-get 0) (%rng-get 1)))
+  "The random state RANDOM uses by default.")
+
+(defun %rng-sync ()
+  (when %rng-owner
+    (setf (random-state-hi %rng-owner) (%rng-get 0) (random-state-lo %rng-owner) (%rng-get 1))))
+
+(defun random (limit &optional (state *random-state*))
+  "A random number of the same kind as LIMIT (a positive integer or float), at least 0 and below LIMIT, drawn from STATE."
+  (unless (eq state %rng-owner)
+    (unless (random-state-p state) (error 'type-error :datum state :expected-type 'random-state))
+    (%rng-sync)
+    (%rng-set (random-state-hi state) (random-state-lo state))
+    (setq %rng-owner state))
+  (%random limit))
+
+(defun make-random-state (&optional state)
+  "A new random state: a copy of *RANDOM-STATE* when STATE is NIL, a copy of STATE when it is a random state, and
+a freshly seeded one when STATE is T."
+  (cond ((eq state t)
+         (let ((seed (logxor (get-universal-time) (* 2654435761 (get-internal-real-time)))))
+           (%make-random-state (logand (ash seed -32) #xFFFFFFFF) (logior 1 (logand seed #xFFFFFFFF)))))
+        (t (let ((from (or state *random-state*)))
+             (unless (random-state-p from) (error 'type-error :datum state :expected-type '(or random-state boolean)))
+             (when (eq from %rng-owner) (%rng-sync))
+             (%make-random-state (random-state-hi from) (random-state-lo from))))))

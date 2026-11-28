@@ -222,6 +222,14 @@ PRIM(p_random) {
   Obj q, r; int_divmod(acc, n, 0, &q, &r);
   return r;
 }
+/* the generator's 64-bit state as two 32-bit halves, for RANDOM-STATE objects (lisp/core/61-extras.lisp) */
+PRIM(p_rng_get) { UNUSED_ARGS; return FIX((SObj)(need_fix(argv[0]) ? (rng_state & 0xFFFFFFFFULL) : (rng_state >> 32))); }
+PRIM(p_rng_set) {
+  UNUSED_ARGS;
+  rng_state = ((uint64_t)need_fix(argv[0]) << 32) | ((uint64_t)need_fix(argv[1]) & 0xFFFFFFFFULL);
+  if (!rng_state) rng_state = 1;                  /* xorshift never leaves 0 */
+  return NIL;
+}
 PRIM(p_seed_random) { UNUSED_ARGS; rng_state = (uint64_t)need_fix(argv[0]) * 2654435761u + 88172645463325252ULL; if (!rng_state) rng_state = 1; return NIL; }
 
 PRIM(p_number_to_string) {
@@ -277,6 +285,6 @@ void init_prims_num(void) {
   defprim("NUMERATOR", p_numerator, 1, 1); defprim("DENOMINATOR", p_denominator, 1, 1);
   defprim("ASH", p_ash, 2, 2); defprim("LOGAND", p_logand, 0, -1); defprim("LOGIOR", p_logior, 0, -1);
   defprim("LOGXOR", p_logxor, 0, -1); defprim("LOGNOT", p_lognot, 1, 1); defprim("INTEGER-LENGTH", p_integer_length, 1, 1);
-  defprim("RANDOM", p_random, 1, 2); defprim("%SEED-RANDOM", p_seed_random, 1, 1);
+  defprim("RANDOM", p_random, 1, 2); defprim("%RANDOM", p_random, 1, 2); defprim("%SEED-RANDOM", p_seed_random, 1, 1); defprim("%RNG-GET", p_rng_get, 1, 1); defprim("%RNG-SET", p_rng_set, 2, 2);
   defprim("%NUMBER-TO-STRING", p_number_to_string, 1, 2); defprim("%PARSE-INTEGER", p_parse_integer, 4, 4);
 }
