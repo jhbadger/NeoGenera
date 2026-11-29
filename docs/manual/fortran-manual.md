@@ -11,6 +11,8 @@ The Tool Kit has these parts:
   uninitialised values, stronger type checks, packages, integer/logical coercions, selected Department of Defense
   extensions (`DO WHILE`, `ENDDO`, `INCLUDE`, `IMPLICIT NONE`, bit functions), binary patterns, logical and shift
   operators and bit substrings;
+* **objects**, after `INCLUDE 'CLOS'`: types with inheritance, generic functions and methods in a Fortran 2003-like
+  syntax, compiled into CLOS;
 * a run-time library: formatted, list-directed and unformatted input and output, sequential and direct-access files,
   internal files, and checks on every subscript, substring and variable read;
 * **`f77:execute`** and the **`:Execute FORTRAN`** command, **`f77:def-library`** and **`f77:def-program`** for systems of
@@ -244,6 +246,96 @@ file that defines the routines when loaded); each returns the names defined and,
 `(f77:translate source)` returns the Lisp forms. `f77-compiler-warnings` lists the warnings of the last compilation of
 each file.
 
+## Objects: types, generic functions and methods
+
+`INCLUDE 'CLOS'` adds objects to FORTRAN. It reads no file: it lets the statements after it use the statements below,
+which follow Fortran 2003 as far as fixed form allows. Without it, `TYPE`, `CLASS`, `GENERIC` and `METHOD` statements are
+not recognised (and those names are free for variables). The objects are CLOS objects: a type is a Lisp class and a
+generic function a Lisp generic function, so Lisp can make them, add subtypes and add methods.
+
+```fortran
+      INCLUDE 'CLOS'
+      PROGRAM SHAPES
+      CLASS(SHAPE) S
+      S = NEW(CIRCLE)
+      S%NAME = 'wheel'
+      PRINT *, S%NAME, AREA(S), MEET(S, NEW(RECT))
+      END
+
+      TYPE SHAPE
+        CHARACTER*8 NAME /'shape'/
+      END TYPE
+      TYPE, EXTENDS(SHAPE) :: CIRCLE
+        REAL R /1.0/
+      END TYPE
+      TYPE, EXTENDS(SHAPE) :: RECT
+        REAL W, H
+      END TYPE
+
+      GENERIC REAL FUNCTION AREA(S)
+      CLASS(SHAPE) S
+      END
+      GENERIC CHARACTER*9 FUNCTION MEET(A, B)
+      CLASS(SHAPE) A, B
+      END
+
+      METHOD REAL FUNCTION AREA(C)
+      CLASS(CIRCLE) C
+      AREA = 3.14159265 * C%R**2
+      END
+      METHOD CHARACTER*9 FUNCTION MEET(A, B)
+      CLASS(SHAPE) A, B
+      MEET = 'passes by'
+      END
+      METHOD CHARACTER*9 FUNCTION MEET(A, B)
+      CLASS(CIRCLE) A
+      CLASS(RECT) B
+      MEET = 'rolls off'
+      END
+```
+
+| Statement | Meaning |
+|---|---|
+| `TYPE name` ... `END TYPE` | A type: a unit of its own, holding type statements for its components, each with an optional initial value in slashes, `REAL R /1.0/`. Components are scalars (not arrays) of any type, or objects, `CLASS(SHAPE) NEXT` |
+| `TYPE, EXTENDS(S1, S2) :: name` | A type extending others (more than one is allowed); it has their components too. Redeclaring an inherited component gives it a new initial value, but not a new type |
+| `CLASS(type) v, a(10)` | Variables and arrays holding objects of the type or of types extending it; `CLASS(*)` holds any object |
+| `GENERIC [type] FUNCTION f(args)` ... `END`, `GENERIC SUBROUTINE s(args)` ... `END` | A generic function: declarations of its arguments (and result) and nothing else |
+| `METHOD [type] FUNCTION f(args)` ... `END` | A method. An argument the generic function declares `CLASS(T)` may be declared `CLASS` of a type extending `T` here, and the method is chosen by the types of all such arguments (multiple dispatch) |
+| `METHOD(BEFORE)`, `METHOD(AFTER)`, `METHOD(AROUND)` | Qualified methods, combined as CLOS's standard method combination does. The result of a `BEFORE` or `AFTER` method of a function is ignored |
+| `CALL NEXTMETHOD`, `NEXTMETHOD()`, `NEXTMETHOD(a, b)` | In a primary or `AROUND` method: the next method, with the same arguments or new ones |
+| `NEXTMETHODP()` | `.TRUE.` when there is a next method |
+| `NEW(type)` | A new object; components with initial values have them, the others have no value yet |
+| `x%name` | The component `name` of the object `x`, assigned with `=` and used in expressions |
+| `ISA(x, type)` | `.TRUE.` when the object `x` is of the type or one extending it |
+| `CLASSNAME(x)` | The name of the type of `x`, as a `CHARACTER` value |
+
+**Objects are references.** A `CLASS` variable holds an object in one entry, so objects can be in arrays, `COMMON` and
+argument lists, and assigning or passing one shares the object. An object of a type converts to any type it extends;
+the other way, the conversion is checked when the program runs, and types that are not related do not convert. Objects
+compare with `.EQ.` and `.NE.` (the same object). They cannot be written or read; their components can, with an
+assignment for reading (`READ` into a component is not supported). A component passed as an argument is passed as a
+value.
+
+**Generic functions and units.** Types and generic functions must be compiled before the units that use them; within
+one source file the compiler takes them first wherever they are. In other files they are known once compiled, or once a
+compiled file holding them is loaded. A generic function `AREA` is two Lisp functions: `AREA%GENERIC`, the CLOS generic
+function, whose object arguments are the objects themselves and whose others are references, and `AREA`, the routine
+FORTRAN calls, which takes the objects out of their references. An object argument of a method is the caller's object,
+shared, but assigning a different object to the dummy argument does not change the caller's variable. Each method has
+its own static storage, as every routine does (so a method is not recursive).
+
+**Checks.** A component read before it has a value is an error that names it, as an undefined variable is, and so are a
+conversion that fails and a call for which no method applies:
+
+```
+c: the conversion to CLASS(CIRCLE): the object is a RECT, not a CIRCLE
+  (in FORTRAN routine t, line 18)
+```
+
+**In Lisp**, the type `CIRCLE` is the class `CIRCLE` in the program's package, its component `R` the slot `R` with the
+initarg `:R`. `(ftn-user::area (make-instance 'ftn-user::circle :r 2.0))` calls the generic function, and a method written
+in Lisp, `(defmethod ftn-user::area%generic ((x my-type)) ...)`, is chosen by FORTRAN calls of `AREA` too.
+
 ## Calling between FORTRAN and Lisp
 
 FORTRAN passes arguments by reference, and so do these functions: a routine takes **references**, `(vector . offset)`
@@ -348,6 +440,8 @@ The named commands, run with `M-x`:
 
 ## Not implemented, and what is unverified
 
+* Of Fortran 2003's objects: type-bound procedures, `SELECT TYPE`, structure constructors, array components and `READ` into
+  components (see "Objects" for what is provided).
 * `ENTRY`, `NAMELIST`, recursion (local storage is static), `INTRINSIC` functions beyond the list in `(f77-intrinsic-names)`,
   character arrays as internal files and `CHARACTER*(*)` arrays (their element length is not known).
 * `REAL` arithmetic is rounded to single precision when stored, not at each operation; `COMPLEX` parts likewise.

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* **Objects in FORTRAN.** `INCLUDE 'CLOS'` adds types, generic functions and methods to the FORTRAN Tool Kit in a Fortran
+  2003-like fixed-form syntax, compiled into CLOS through the layer the C and Pascal Tool Kits use (`:doc fortran-manual`,
+  "Objects"; `examples/fortran/shapes.f`). `TYPE, EXTENDS(SHAPE) :: CIRCLE` ... `END TYPE` declares a type with
+  components, initial values and (multiple) inheritance; `CLASS(SHAPE) S` an object variable; `S%R` a component;
+  `GENERIC REAL FUNCTION AREA(S)` ... `END` a generic function and `METHOD[(BEFORE|AFTER|AROUND)] ...` its methods, chosen by
+  the types of all object arguments, with `NEXTMETHOD` and `NEXTMETHODP`; `NEW`, `ISA` and `CLASSNAME` work on objects.
+  Conversions to a subtype are checked at run time, and an unset component is an error. FORTRAN calls generic functions
+  as ordinary routines; types and generic functions are recorded so later compilations and loaded files know them.
+
 * **Objects in Pascal.** `%include clos` adds classes, generic functions and methods to the Pascal Tool Kit, compiled
   into CLOS through the layer the C Tool Kit uses (`:doc pascal-manual`, "Objects"; `examples/pascal/shapes.pas`).
   `circle = CLASS (shape) r : real := 1.0 END` declares a class with fields, initial values and (multiple) inheritance;

@@ -71,6 +71,7 @@
     "lisp/fortran/25-ftn-io.lisp"
     "lisp/fortran/30-ftn-compiler.lisp"
     "lisp/fortran/35-ftn-statements.lisp"
+    "lisp/fortran/38-ftn-clos.lisp"
     "lisp/fortran/40-ftn-toolkit.lisp"
     "lisp/fortran/50-ftn-editor.lisp"
     "lisp/prolog/00-pl-terms.lisp"

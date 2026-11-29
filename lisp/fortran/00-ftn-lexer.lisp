@@ -30,7 +30,8 @@
 ;;; ---- logical statements -------------------------------------------------------------------------------
 
 (defstruct (fstmt (:conc-name fs-) (:constructor %make-fstmt) (:copier nil))
-  label text start end line col file (trunc nil))
+  label text start end line col file (trunc nil)
+  (clos nil))                           ; true after INCLUDE 'CLOS': the object statements are recognised
 
 (defmethod print-object ((s fstmt) stream)
   (format stream "#<Fortran statement line ~D ~A>" (fs-line s) (fs-text s)))
@@ -101,26 +102,31 @@ columns ends the label field; if a digit 1-9 follows, the card is a continuation
     (let ((e (position #\' squeezed :start 8)))
       (when e (subseq squeezed 8 e)))))
 
-(defun f77-read-statements (source &key file (directory "") (include-depth 0))
-  "The logical statements of the fixed-format SOURCE: (values statements errors).  Comment and blank cards are
+(defun f77-read-statements (source &key file (directory "") (include-depth 0) clos)
+  "The logical statements of the fixed-format SOURCE: (values statements errors clos).  Comment and blank cards are
 dropped, continuation cards joined, and INCLUDE files spliced in (their statements take the position of the
-INCLUDE).  ERRORS are F77-SYNTAX-ERRORs for malformed label fields and orphan continuations."
+INCLUDE).  INCLUDE 'CLOS' reads no file: it marks the statements after it (FS-CLOS) as able to use the object
+statements, and CLOS, the third value, is then true.  ERRORS are F77-SYNTAX-ERRORs for malformed label fields and
+orphan continuations."
   (let ((stmts nil) (errors nil) (cur nil) (line-no 0))
     (labels ((finish ()
                (when cur
                  (let* ((squeezed (handler-case (%f7-squeeze (fs-text cur)) (f77-syntax-error () nil)))
                         (inc (and squeezed (%f7-include-name squeezed))))
                    (if inc
-                       (let ((path (%f7-include-path inc directory)))
-                         (cond ((> include-depth 8)
+                       (let ((path (if (string-equal inc "CLOS") nil (%f7-include-path inc directory))))
+                         (cond ((string-equal inc "CLOS") (setq clos t))
+                               ((> include-depth 8)
                                 (push (make-condition 'f77-syntax-error :message "INCLUDE nested too deeply" :start (fs-start cur)
                                                       :end (fs-end cur) :line (fs-line cur) :col (fs-col cur) :file file) errors))
                                ((null path)
                                 (push (make-condition 'f77-syntax-error :message (format nil "INCLUDE: no file ~A" inc) :start (fs-start cur)
                                                       :end (fs-end cur) :line (fs-line cur) :col (fs-col cur) :file file) errors))
-                               (t (multiple-value-bind (ss es)
+                               (t (multiple-value-bind (ss es child-clos)
                                       (f77-read-statements (%read-file-string path) :file (namestring path)
-                                                           :directory (directory-namestring path) :include-depth (+ include-depth 1))
+                                                           :directory (directory-namestring path) :include-depth (+ include-depth 1)
+                                                           :clos clos)
+                                    (when child-clos (setq clos t))
                                     (dolist (s ss)
                                       (setf (fs-start s) (fs-start cur) (fs-end s) (fs-end cur) (fs-line s) (fs-line cur) (fs-col s) (fs-col cur))
                                       (push s stmts))
@@ -145,7 +151,7 @@ INCLUDE).  ERRORS are F77-SYNTAX-ERRORs for malformed label fields and orphan co
                    (finish)
                    (cond ((every #'%f7-blank-p body)
                           (unless (string= label "")
-                            (setq cur (%make-fstmt :label nil :text "CONTINUE" :start off :end end :line line-no :col 1 :file file))))
+                            (setq cur (%make-fstmt :label nil :text "CONTINUE" :start off :end end :line line-no :col 1 :file file :clos clos))))
                          (t
                           (let ((lab (cond ((string= label "") nil)
                                            ((every #'digit-char-p label) (parse-integer label))
@@ -153,9 +159,10 @@ INCLUDE).  ERRORS are F77-SYNTAX-ERRORs for malformed label fields and orphan co
                                                                     :start off :end end :line line-no :col 1 :file file) errors)
                                               nil))))
                             (setq cur (%make-fstmt :label lab :text body :start off :end end :line line-no
-                                                   :col (+ 1 (or (position-if-not #'%f7-blank-p body) 0) 6) :file file :trunc (%f7-truncated-p text)))))))))))))
+                                                   :col (+ 1 (or (position-if-not #'%f7-blank-p body) 0) 6) :file file :trunc (%f7-truncated-p text)
+                                                   :clos clos))))))))))))
       (finish))
-    (values (nreverse stmts) (nreverse errors))))
+    (values (nreverse stmts) (nreverse errors) clos)))
 
 ;;; ---- squeezing a statement: blanks out, upper case, Hollerith to strings -----------------------------
 
@@ -310,7 +317,7 @@ Hollerith constants (nHtext) become character constants.  Signals F77-SYNTAX-ERR
                        (t (error 'f77-syntax-error :message (format nil "Unknown operator .~A." word)))))))
             ((char= c #\*) (if (eql (peek 1) #\*) (progn (setq i (+ i 2)) (emit :op "**")) (progn (setq i (+ i 1)) (emit :op "*"))))
             ((char= c #\/) (if (eql (peek 1) #\/) (progn (setq i (+ i 2)) (emit :op "//")) (progn (setq i (+ i 1)) (emit :op "/"))))
-            ((member c '(#\+ #\- #\( #\) #\, #\= #\: #\& #\<))
+            ((member c '(#\+ #\- #\( #\) #\, #\= #\: #\& #\< #\%))   ; % selects a component of an object
              (setq i (+ i 1)) (emit :op (string c)))
             (t (error 'f77-syntax-error :message (format nil "Unexpected character ~S" c))))))
       (nreverse toks))))

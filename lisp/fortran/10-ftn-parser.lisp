@@ -136,12 +136,13 @@
       (:name
        (%f7-adv)
        (let ((base (if (%f7-op-p "(") (list :ref (cdr tk) (%f7-parse-subscripts)) (list :name (cdr tk)))))
-         (if (and (%f7-op-p "(") (eq (car base) :ref))
-             ;; a substring of an array element or function value: A(I)(2:3)
-             (let ((items (%f7-parse-subscripts)))
-               (unless (and items (null (cdr items)) (eq (car (car items)) :slice)) (%f7-error "A substring range lo:hi was expected"))
-               (list :substr base (cadr (car items)) (caddr (car items))))
-             base)))
+         (%f7-parse-components
+          (if (and (%f7-op-p "(") (eq (car base) :ref))
+              ;; a substring of an array element or function value: A(I)(2:3)
+              (let ((items (%f7-parse-subscripts)))
+                (unless (and items (null (cdr items)) (eq (car (car items)) :slice)) (%f7-error "A substring range lo:hi was expected"))
+                (list :substr base (cadr (car items)) (caddr (car items))))
+              base))))
       (:op
        (cond ((string= (cdr tk) "(")
               (%f7-adv)
@@ -152,9 +153,17 @@
              (t (%f7-error "An expression was expected, not ~A" (%f7-describe tk)))))
       (t (%f7-error "An expression was expected, not ~A" (%f7-describe tk))))))
 
+(defun %f7-parse-components (base)
+  "BASE followed by any number of %NAME component selections (objects, after INCLUDE 'CLOS'): (:comp object name)."
+  (loop
+    (unless (%f7-op-p "%") (return base))
+    (%f7-adv)
+    (setq base (list :comp base (%f7-name)))
+    (when (%f7-op-p "(") (%f7-error "Components of objects cannot be arrays or have substrings"))))
+
 (defun %f7-parse-lvalue ()
   (let ((e (%f7-parse-primary)))
-    (unless (member (car e) '(:name :ref :substr)) (%f7-error "A variable was expected"))
+    (unless (member (car e) '(:name :ref :substr :comp)) (%f7-error "A variable was expected"))
     e))
 
 ;;; ---- text helpers ----------------------------------------------------------------------------------------
@@ -200,6 +209,10 @@
                      ((and (char= (char s i) #\() (< groups 2))
                       (let ((m (%f7-match-paren s i)))
                         (if (and m (< m n)) (setq i (+ m 1) groups (+ groups 1)) (return nil))))
+                     ;; a component of an object: A%B, A(I)%B
+                     ((and (char= (char s i) #\%) (< (+ i 1) n) (alpha-char-p (char s (+ i 1))))
+                      (setq i (+ i 1) groups 0)
+                      (loop (when (or (>= i n) (not (%f7-name-char-p (char s i)))) (return)) (setq i (+ i 1))))
                      (t (return nil)))))))))
 
 (defun %f7-do-parts (s)
@@ -583,6 +596,9 @@
           (let ((lhs (%f7-with-tokens ((subseq s 0 eq)) (prog1 (%f7-parse-lvalue) (%f7-expect-end))))
                 (rhs (%f7-with-tokens ((subseq s (+ eq 1))) (prog1 (%f7-parse-expr) (%f7-expect-end)))))
             (list :assign lhs rhs)))))
+    ;; the object statements, after INCLUDE 'CLOS'
+    (when (and *f7stmt* (fs-clos *f7stmt*))
+      (let ((obj (%f7-classify-object s))) (when obj (return-from %f7-classify obj))))
     ;; leading keyword
     (macrolet ((kw (word &body body) `(when (%f7-starts s ,word) (let ((r (subseq s ,(length word)))) (declare (ignorable r)) (return-from %f7-classify (progn ,@body))))))
       (kw "ENDFILE" (list :endfile (%f7-with-tokens (r) (prog1 (%f7-parse-simple-control) (%f7-expect-end)))))
@@ -657,6 +673,49 @@
       (kw "BACKSPACE" (list :backspace (%f7-with-tokens (r) (prog1 (%f7-parse-simple-control) (%f7-expect-end)))))
       (%f7-error "Unrecognized statement ~A" (if (> n 24) (%string-concat (subseq s 0 24) "...") s)))))
 
+(defun %f7-parse-routine-header (r what)
+  "The rest of GENERIC or METHOD: [type] FUNCTION name(params) or SUBROUTINE name(params): (routine type name params)."
+  (cond ((%f7-starts r "SUBROUTINE")
+         (destructuring-bind (k name params) (%f7-parse-header :subroutine (subseq r 10)) (declare (ignore k)) (list :subroutine nil name params)))
+        ((%f7-starts r "FUNCTION")
+         (destructuring-bind (k ty name params) (%f7-parse-function-header nil (subseq r 8)) (declare (ignore k)) (list :function ty name params)))
+        (t (multiple-value-bind (tkind tlen) (%f7-type-keyword r)
+             (unless tkind (%f7-error "~A must be followed by FUNCTION or SUBROUTINE" what))
+             (multiple-value-bind (ty after) (%f7-parse-typespec tkind (subseq r tlen))
+               (unless (%f7-starts after "FUNCTION") (%f7-error "~A must be followed by FUNCTION or SUBROUTINE" what))
+               (destructuring-bind (k ty2 name params) (%f7-parse-function-header ty (subseq after 8))
+                 (declare (ignore k)) (list :function ty2 name params)))))))
+
+(defun %f7-classify-object (s)
+  "The object statements: TYPE name, TYPE, EXTENDS(s, ...) :: name, END TYPE, CLASS(c) declarators, and the
+headers GENERIC ... and METHOD[(BEFORE|AFTER|AROUND)] ... ; NIL when S is none of them."
+  (cond
+    ((string= s "ENDTYPE") (list :endtype))
+    ((%f7-starts s "TYPE,EXTENDS(")
+     (let* ((close (%f7-match-paren s 12)) (rest (and close (subseq s (+ close 1)))))
+       (unless (and close (%f7-starts rest "::") (%f7-name-string-p (subseq rest 2)))
+         (%f7-error "TYPE, EXTENDS(superclass) :: name expected"))
+       (list :typedef (subseq rest 2) (%f7-with-tokens ((subseq s 12 (+ close 1)))
+                                        (%f7-expect-op "(") (prog1 (%f7-parse-name-list) (%f7-expect-op ")") (%f7-expect-end))))))
+    ((and (%f7-starts s "TYPE") (%f7-name-string-p (subseq s 4))) (list :typedef (subseq s 4) nil))
+    ((and (%f7-starts s "TYPE::") (%f7-name-string-p (subseq s 6))) (list :typedef (subseq s 6) nil))
+    ((%f7-starts s "CLASS(")
+     (let ((close (%f7-match-paren s 5)))
+       (unless close (%f7-error "CLASS(type) declarators expected"))
+       (let ((cname (subseq s 6 close)) (rest (subseq s (+ close 1))))
+         (unless (or (string= cname "*") (%f7-name-string-p cname)) (%f7-error "CLASS(type) needs the name of a type, or *"))
+         (when (%f7-starts rest "::") (setq rest (subseq rest 2)))
+         (when (%f7-starts rest "FUNCTION") (%f7-error "A function returning an object declares its result inside: CLASS(~A) name" cname))
+         (list :classdecl cname (%f7-with-tokens (rest) (prog1 (%f7-parse-declarators nil) (%f7-expect-end)))))))
+    ((%f7-starts s "GENERIC") (cons :generic-header (%f7-parse-routine-header (subseq s 7) "GENERIC")))
+    ((%f7-starts s "METHOD")
+     (let ((r (subseq s 6)) (qualifier nil))
+       (dolist (q '(("(BEFORE)" . :before) ("(AFTER)" . :after) ("(AROUND)" . :around)))
+         (when (%f7-starts r (car q)) (setq qualifier (cdr q) r (subseq r (length (car q))))))
+       (when (and (> (length r) 0) (char= (char r 0) #\()) (%f7-error "METHOD(BEFORE), METHOD(AFTER) or METHOD(AROUND) expected"))
+       (cons :method-header (cons qualifier (%f7-parse-routine-header r "METHOD")))))
+    (t nil)))
+
 (defun f77-parse-statement (fs)
   "Parse the FSTMT FS into an FNODE; signals F77-SYNTAX-ERROR."
   (let ((*f7stmt* fs))
@@ -669,9 +728,11 @@
 ;;; ---- program units ---------------------------------------------------------------------------------------------
 
 (defun f77-parse (source &key file (directory ""))
-  "Parse the fixed-format FORTRAN SOURCE: (values units errors).  UNITS are FAST structures (kind :PROGRAM, :SUBROUTINE,
-:FUNCTION or :BLOCKDATA, name, parameters, type, statements, byte range) and ERRORS F77-SYNTAX-ERRORs in source order."
-  (multiple-value-bind (stmts errors) (f77-read-statements source :file file :directory directory)
+  "Parse the fixed-format FORTRAN SOURCE: (values units errors closp).  UNITS are FAST structures (kind :PROGRAM,
+:SUBROUTINE, :FUNCTION or :BLOCKDATA, name, parameters, type, statements, byte range; after INCLUDE 'CLOS' also :TYPE,
+whose type is its superclasses, and :GENERIC and :METHOD, whose type is (routine-kind type qualifier)), ERRORS
+F77-SYNTAX-ERRORs in source order, and CLOSP true when the source includes CLOS."
+  (multiple-value-bind (stmts errors closp) (f77-read-statements source :file file :directory directory)
     (let ((units nil) (cur nil))
       (labels ((close-unit (end-node)
                  (when cur
@@ -684,7 +745,7 @@
           (handler-case
               (let* ((node (f77-parse-statement fs)) (kind (fn-kind node)) (args (fn-args node)))
                 (case kind
-                  ((:program :subroutine :function :blockdata)
+                  ((:program :subroutine :function :blockdata :typedef :generic-header :method-header)
                    (when cur
                      (push (make-condition 'f77-syntax-error :message "Missing END statement before this program unit" :start (fn-start node) :end (fn-end node)
                                                              :line (fn-line node) :col 7 :file file) errors)
@@ -693,10 +754,23 @@
                      (:program (new-unit node :program (car args) nil nil))
                      (:subroutine (new-unit node :subroutine (car args) (cadr args) nil))
                      (:function (new-unit node :function (cadr args) (caddr args) (car args)))
-                     (:blockdata (new-unit node :blockdata (car args) nil nil)))
+                     (:blockdata (new-unit node :blockdata (car args) nil nil))
+                     ;; the object units (INCLUDE 'CLOS'): TYPE name ... END TYPE, GENERIC and METHOD routines
+                     (:typedef (new-unit node :type (car args) nil (cadr args)))
+                     (:generic-header (destructuring-bind (routine ty name params) args
+                                        (new-unit node :generic name params (list routine ty nil))))
+                     (:method-header (destructuring-bind (qualifier routine ty name params) args
+                                       (new-unit node :method name params (list routine ty qualifier)))))
                    (push node (fu-stmts cur)))
+                  (:endtype
+                   (unless (and cur (eq (fu-kind cur) :type))
+                     (error 'f77-syntax-error :message "END TYPE without TYPE" :start (fn-start node) :end (fn-end node) :line (fn-line node) :col 7 :file file))
+                   (push node (fu-stmts cur)) (close-unit node))
                   (:end (if cur
-                            (progn (push node (fu-stmts cur)) (close-unit node))
+                            (progn (when (eq (fu-kind cur) :type)
+                                     (push (make-condition 'f77-syntax-error :message "END TYPE expected, not END" :start (fn-start node) :end (fn-end node)
+                                                                             :line (fn-line node) :col 7 :file file) errors))
+                                   (push node (fu-stmts cur)) (close-unit node))
                             (progn (new-unit node :program nil nil nil) (push node (fu-stmts cur)) (close-unit node))))
                   (t (unless cur (new-unit node :program nil nil nil))
                      (push node (fu-stmts cur)))))
@@ -705,4 +779,4 @@
           (push (make-condition 'f77-syntax-error :message "Missing END statement at the end of the source"
                                                   :start (fu-start cur) :end (fu-start cur) :line (fu-line cur) :col 7 :file file) errors)
           (close-unit nil)))
-      (values (nreverse units) (sort (copy-list errors) #'< :key (lambda (c) (or (f77-error-start c) 0)))))))
+      (values (nreverse units) (sort (copy-list errors) #'< :key (lambda (c) (or (f77-error-start c) 0))) closp))))

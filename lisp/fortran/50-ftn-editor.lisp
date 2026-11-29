@@ -634,7 +634,7 @@ label, a label typed at column 1 and followed by a blank, else no label and the 
   (with-b (b ed)
     (let ((word (%f77-word-at b)))
       (unless word (error "Point is not on a name"))
-      (let ((u (find-if (lambda (u) (and (member (fu-kind u) '(:subroutine :function :program :blockdata)) (equal (fu-name u) word))) (f77-buffer-parse b))))
+      (let ((u (find-if (lambda (u) (and (member (fu-kind u) '(:subroutine :function :program :blockdata :type :generic)) (equal (fu-name u) word))) (f77-buffer-parse b))))
         (if u
             (progn (push-mark ed) (%f77-goto b (fu-start u)) (ed-message* ed "~A" (%f77-unit-label u)))
             (let* ((pkg (%f77-buffer-package b)) (info (gethash (%string-concat pkg ":" word) *f77-routine-info*))

@@ -77,7 +77,7 @@
   (or *f77-env* *f77-global-env* (setq *f77-global-env* (%make-fenv))))
 
 (defun %f7-zero-value (kind)
-  (case kind (:integer 0) (:real 0d0) (:double 0d0) (:complex (complex 0d0 0d0)) (:dcomplex (complex 0d0 0d0)) (:logical nil) (t 0)))
+  (case kind (:integer 0) (:real 0d0) (:double 0d0) (:complex (complex 0d0 0d0)) (:dcomplex (complex 0d0 0d0)) (:logical nil) (:object nil) (t 0)))
 
 (defun %f7-apply-zspecs (nv cv zspecs)
   "Fill the entries described by ZSPECS, lists (space offset count kind-or-length stride), with typed zeros."

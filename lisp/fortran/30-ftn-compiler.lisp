@@ -23,13 +23,20 @@
 (defvar *fc-const-mode* nil "True while compiling a constant expression: only PARAMETER names are allowed.")
 (defvar *fc-const-env* nil "An alist (name . value) of loop variables known to constant expressions (DATA implied DOs).")
 (defvar *fc-zero* nil)
+(defvar *fc-clos* nil "True when the source being compiled includes CLOS.")
+(defvar *f77-classes* (make-hash-table :test 'equal)
+  "The FORTRAN types (classes) compiled, by \"PACKAGE:NAME\": plists (:name :sym :supers :slots), each slot (name sym kind len).")
+(defvar *f77-generics* (make-hash-table :test 'equal)
+  "The FORTRAN generic functions compiled, by \"PACKAGE:NAME\": plists (:name :routine :result :params :generic), each
+parameter (name kind class arrayp), CLASS the type of an object parameter.")
 (defvar *f77-signatures* (make-hash-table :test 'equal)
   "For each routine compiled, \"PACKAGE:NAME\" -> (kind result-kind params), PARAMS a list of (kind . array-p) or :STAR.")
 
 (defstruct (cunit (:conc-name cu-) (:copier nil))
   kind name params type (vars (make-hash-table :test 'equal)) (implicit (make-array 26 :initial-element nil)) implicit-none
   (formats nil) (labels nil) (commons nil) (equivs nil) (nn 0) (nc 0) (zspecs nil) (datas nil) (assigned-labels nil)
-  (dim-binds nil) (exec-seen nil) (result nil) key (init-forms nil) star-params (stmtfuns nil) (intrinsics nil) (common-decls nil))
+  (dim-binds nil) (exec-seen nil) (result nil) key (init-forms nil) star-params (stmtfuns nil) (intrinsics nil) (common-decls nil)
+  (method nil))                         ; for a METHOD unit: (generic-descriptor qualifier specializers)
 
 (defstruct (fvar (:conc-name fv-) (:copier nil))
   name kind len dims class value space vec off params body declared used (strides nil) common star-index)
@@ -93,6 +100,9 @@
 (defun %fc-coerce (form from to)
   "FORM, of kind FROM, converted to kind TO as FORTRAN's assignment conversions do."
   (cond
+    ((and (eq from :object) (eq to :object)) form)
+    ((eq from :object) (%fc-error "An object cannot be converted to ~A" (%fc-a-kind to)))
+    ((eq to :object) (%fc-error "~A value cannot be converted to an object" (%capitalize-first (%fc-a-kind from))))
     ((eq from to) form)
     ((and (eq from :character) (not (eq to :character))) (%fc-error "A CHARACTER value cannot be converted to ~A" (%fc-a-kind to)))
     ((and (eq to :character) (not (eq from :character))) (%fc-error "~A value cannot be converted to CHARACTER" (%capitalize-first (%fc-a-kind from))))
@@ -418,6 +428,7 @@
     (:name (%fc-name-expr (cadr node)))
     (:ref (%fc-ref-expr node))
     (:substr (%fc-substr-expr node))
+    (:comp (%fc-component-expr node))
     (:un (%fc-unary (cadr node) (caddr node)))
     (:bin (%fc-binary (cadr node) (caddr node) (cadddr node)))))
 
@@ -490,6 +501,9 @@
 
 (defun %fc-relational (op fa ka fb kb)
   (cond
+    ((or (eq ka :object) (eq kb :object))
+     (unless (and (eq ka :object) (eq kb :object) (member op '(:eq :ne))) (%fc-error "Objects can be compared only with each other, by .EQ. and .NE."))
+     (values (if (eq op :eq) `(eq ,fa ,fb) `(not (eq ,fa ,fb))) :logical nil))
     ((and (eq ka :character) (eq kb :character))
      (values `(,(ecase op (:eq '=) (:ne '/=) (:lt '<) (:le '<=) (:gt '>) (:ge '>=)) (%f7-ccmp ,fa ,fb) 0) :logical nil))
     ((and (or (%fc-numeric-p ka) (eq ka :logical)) (or (%fc-numeric-p kb) (eq kb :logical)))
@@ -528,6 +542,7 @@
 (defun %fc-ref-expr (node)
   (let* ((name (cadr node)) (items (caddr node)) (v (%fc-find name)))
     (cond
+      ((%fc-clos-function-p name v) (%fc-clos-function name items))
       ((and v (fv-dims v))
        (if (and (eq (fv-kind v) :character) (= (length items) 1) (eq (car (car items)) :slice) (not (= (length (fv-dims v)) 1)))
            (%fc-error "A substring of ~A needs array subscripts first" name)

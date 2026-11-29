@@ -24,7 +24,8 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
   editor with templates, completion and incremental compilation. See `:doc pascal-manual` and `examples/11-pascal.lisp`.
 * **The FORTRAN Tool Kit.** ANSI FORTRAN 77 with the Symbolics extensions compiles into Lisp: arbitrary-size integers, detection of
   uninitialised values, stronger type checks, `DO WHILE`/`ENDDO`/`INCLUDE`, bit operations and binary patterns, packages, full
-  formatted and list-directed I/O, and a fixed-format FORTRAN mode in the editor. See `:doc fortran-manual` and `examples/12-fortran.lisp`.
+  formatted and list-directed I/O, types, generic functions and methods compiled into CLOS (`INCLUDE 'CLOS'`), and a
+  fixed-format FORTRAN mode in the editor. See `:doc fortran-manual` and `examples/12-fortran.lisp`.
 * **The C Tool Kit.** ANSI C (with `//` comments, mixed declarations, `long long`, `_Bool`, designated initializers and
   variadic macros) compiles into Lisp with a full preprocessor and standard library. Pointers, arrays and `malloc`ed
   memory are checked, so overruns, null and dangling pointers, double frees and uninitialised variables are errors that

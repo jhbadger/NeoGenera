@@ -15,6 +15,7 @@ be unique across directories.
 | `25-ftn-io.lisp` | number formatting, FORMAT parsing, units and files, the formatted/list-directed/unformatted state machine |
 | `30-ftn-compiler.lisp` | types, implicit typing, arrays, COMMON and EQUIVALENCE layout, expressions, intrinsics, calls |
 | `35-ftn-statements.lisp` | declarations, the statement tree, statements, input/output, DATA, units, `f77-translate` |
+| `38-ftn-clos.lisp` | objects after `INCLUDE 'CLOS'`: types, generic functions, methods, components, `NEW` and the other built-ins |
 | `40-ftn-toolkit.lisp` | programs, `f77-execute`, compiling strings and files, warnings, libraries, the `F77` package, commands |
 | `50-ftn-editor.lisp` | FORTRAN mode |
 
@@ -90,3 +91,21 @@ other modes also define (`compile-region`, `compile-buffer`, `compile-file`, `co
 `edit-changed-definitions-of-buffer`, ...) are *chained*: `%f77-chain` keeps the previous definition and runs it in
 non-FORTRAN buffers. Changed-definition baselines are kept per buffer (`f77-reset-baselines`, called from
 `buffer-reset-baselines`).
+
+## Objects (`INCLUDE 'CLOS'`)
+
+`f77-read-statements` treats `INCLUDE 'CLOS'` as built in: it reads no file but marks every statement after it
+(`fs-clos`), and `%f7-classify` then tries the object statements (`%f7-classify-object`) after DO and assignment. `%` is a
+token, and `A%B` a component selection `(:comp object name)` that assignments may begin with. `TYPE` ... `END TYPE`,
+`GENERIC` and `METHOD` start program units of the kinds `:type`, `:generic` and `:method`; `f77-translate` compiles the
+types and generic functions of a source first. A type is a descriptor in `*f77-classes*` (by package and name:
+superclass names and components `(name symbol kind length)`), compiled to `defclass` plus `%f77-note-class`, which records it
+again when a compiled file is loaded. A `CLASS(T)` variable has the kind `:object` with `T` in `fv-len`, one entry of the
+number space. A generic function, recorded in `*f77-generics*` and `*f77-signatures*`, is a `defgeneric NAME%GENERIC` and a
+`defun NAME` with FORTRAN's reference convention that passes the objects of its object arguments (`%f7-object-arg`) and the
+references of the others; so callers compile as for any routine, and dispatch is on the objects. A method is compiled as a
+routine unit with `cu-method` set: its specializers come from its `CLASS` dummies, its static frame and routine name are
+`NAME[TYPE,...]`, and `%fc-assemble-unit` makes a `defmethod` of the body. `NEXTMETHOD` compiles to `call-next-method`,
+building the arguments as the entry does. Components are `lclos-slot` and `lclos-set-slot`; a conversion to a subtype is
+`lclos-cast`.
+

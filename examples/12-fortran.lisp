@@ -10,6 +10,10 @@
 (f77:execute 'ftn-user::quadratic :input (make-string-input-stream "1 2 5"))
 (f77:execute "sieve")
 
+;; INCLUDE 'CLOS' gives FORTRAN types, generic functions and methods, compiled into CLOS.
+(f77-load-file "examples/fortran/shapes.f")
+(f77:execute "shapes")
+
 ;; Subroutines and functions are Lisp functions in the package FTN-USER.  Arguments are references,
 ;; so a variable passed from Lisp is a cell made with F77:MAKE-REF; plain values are boxed for you.
 (f77:compile-string "      SUBROUTINE ADDTO(X, Y)

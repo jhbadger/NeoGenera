@@ -12,7 +12,8 @@
 
 (defparameter *fc-declaration-kinds*
   '(:type :dimension :common :equivalence :external :intrinsic :save :parameter :implicit :implicit-none :data :format
-    :program :subroutine :function :blockdata :end))
+    :program :subroutine :function :blockdata :end
+    :classdecl :typedef :endtype :generic-header :method-header))
 
 (defun %fc-length-value (len)
   "A CHARACTER length from the parser: NIL, :STAR, (:int n) or an expression."
@@ -26,7 +27,7 @@
     (when (and (fv-declared v) (not (eq (fv-class v) :result)) (not (eq (fv-class v) :dummy)) (not (eq (fv-class v) :procdummy))
                (not (eq (fv-class v) :external)))
       (%fc-error "The type of ~A is declared twice" name))
-    (setf (fv-kind v) kind (fv-len v) (if (eq kind :character) len nil) (fv-declared v) t)
+    (setf (fv-kind v) kind (fv-len v) (if (member kind '(:character :object)) len nil) (fv-declared v) t)
     (when dims
       (when (fv-dims v) (%fc-error "~A is dimensioned twice" name))
       (setf (fv-dims v) dims))
@@ -35,7 +36,13 @@
 (defun %fc-declare (node)
   (let ((u *fc-unit*) (args (fn-args node)))
     (ecase (fn-kind node)
-      ((:program :subroutine :function :blockdata :end :save) nil)
+      ((:program :subroutine :function :blockdata :end :save :typedef :endtype :generic-header :method-header) nil)
+      ;; CLASS(type) declarators: variables holding objects (the type in FV-LEN)
+      (:classdecl
+       (let ((cname (car args)))
+         (%fc-class cname)
+         (dolist (item (cadr args))
+           (%fc-declare-var (car item) :object cname (cadr item)))))
       (:implicit-none (setf (cu-implicit-none u) t))
       (:implicit
        (dolist (spec (car args))
@@ -221,6 +228,7 @@
                           (list (if (cadr slice) (%fc-int-form (cadr slice) "A substring bound") 1)
                                 (and (caddr slice) (%fc-int-form (caddr slice) "A substring bound")))))))
              (t (%fc-error "~A is not an array, so ~A(...) cannot be assigned to (statement functions must come before executable statements)" name name)))))
+    (:comp (%fc-error "A component of an object can only be assigned with =, not read into or passed to be changed"))
     (:substr
      (let ((base (cadr node)))
        (unless (eq (car base) :ref) (%fc-error "Only a character variable or array element can have a substring assigned"))
@@ -253,10 +261,14 @@
      `(setf (svref ,vec ,off) ,(%fc-coerce value vkind kind)))))
 
 (defun %fc-assign (lhs rhs)
+  (when (eq (car lhs) :comp) (return-from %fc-assign (%fc-component-assign lhs rhs)))
   (multiple-value-bind (vec off kind len v substring) (%fc-place lhs)
-    (declare (ignore v))
-    (multiple-value-bind (value vkind) (%fc-expr rhs)
-      (%fc-store-form vec off kind len substring value vkind))))
+    (multiple-value-bind (value vkind vlen) (%fc-expr rhs)
+      (if (or (eq kind :object) (eq vkind :object))
+          (if (eq kind :object)
+              (%fc-object-store vec off len value vkind vlen (fv-name v))
+              (%fc-error "An object cannot be assigned to ~A variable" (%fc-a-kind kind)))
+          (%fc-store-form vec off kind len substring value vkind)))))
 
 ;;; ---- statements --------------------------------------------------------------------------------------------------------
 
@@ -277,6 +289,11 @@
 (defun %fc-return-value-form ()
   (let ((u *fc-unit*))
     (case (cu-kind u)
+      ((:function :subroutine) (if (member (cadr (cu-method u)) '(:before :after)) (return-from %fc-return-value-form nil)) (%fc-return-value-of u))
+      (t nil))))
+
+(defun %fc-return-value-of (u)
+  (case (cu-kind u)
       (:function (let ((rv (cu-result u)))
                    (multiple-value-bind (vec off) (%fc-storage rv)
                      `(let ((r (svref ,vec ,off)))
@@ -284,7 +301,7 @@
                             (%f7-rerror "The function ~A returned without giving its value a result" ,(string-downcase (cu-name u)))
                             r)))))
       (:subroutine 0)
-      (t nil))))
+      (t nil)))
 
 (defun %fc-call-statement (node)
   (let* ((name (car (fn-args node))) (items (cadr (fn-args node))) (v (%fc-find name)))
@@ -299,6 +316,8 @@
                                                   (svref ,vec ,off) ,to-pos))))))
       ((and (null v) (string= name "EXIT"))
        `(%f7-exit))
+      ((and *fc-clos* (string= name "NEXTMETHOD") (or (null v) (eq (fv-class v) :external)))
+       (%fc-call-next-method-statement items))
       (t
        (when (and v (not (member (fv-class v) '(:external :procdummy :dummy))) (or (fv-used v) (fv-dims v) (eq (fv-class v) :param)))
          (%fc-error "~A is a variable but is used as a subroutine" name))
@@ -516,6 +535,7 @@
             `(dotimes (,k ,(%fc-array-size arr))
                (%f7-put ,st (%f7-rd ,vec (+ ,off (* ,k ,(%fc-words (fv-kind arr) (fv-len arr)))) ,(string-downcase (fv-name arr))) ,(%fc-kind-symbol (fv-kind arr))))))
         (multiple-value-bind (f k) (%fc-expr node)
+          (when (eq k :object) (%fc-error "An object cannot be written; write its components, or CLASSNAME(x)"))
           `(%f7-put ,st ,f ,(%fc-kind-symbol k))))))
 
 (defun %fc-io-input (node st)
@@ -533,6 +553,7 @@
           (unless (member (car node) '(:name :ref :substr)) (%fc-error "An input item must be a variable, not an expression"))
           (multiple-value-bind (vec off kind len v substring) (%fc-place node)
             (declare (ignore v))
+            (when (eq kind :object) (%fc-error "An object cannot be read"))
             (let ((a (%fc-temp "X")) (o (%fc-temp "O")))
               `(let ((,o ,off))
                  (%f7-get ,st ,(%fc-kind-symbol kind) (lambda (,a) ,(%fc-store-form vec o kind len substring a kind))
@@ -708,9 +729,15 @@
 
 (defun %fc-compile-unit (ast)
   "The Lisp forms for the program unit AST (an FAST)."
-  (let* ((kind (fu-kind ast)) (name (fu-name ast))
-         (u (make-cunit :kind kind :name (or name (if (eq kind :program) ".MAIN." nil)) :params (fu-params ast) :type (fu-type ast)))
+  (case (fu-kind ast)
+    (:type (return-from %fc-compile-unit (let ((*fc-temp* 0)) (%fc-compile-type ast))))
+    (:generic (return-from %fc-compile-unit (let ((*fc-temp* 0) (*fc-scope* nil)) (%fc-compile-generic ast)))))
+  (let* ((methodp (eq (fu-kind ast) :method))
+         (kind (if methodp (car (fu-type ast)) (fu-kind ast))) (name (fu-name ast))
+         (u (make-cunit :kind kind :name (or name (if (eq kind :program) ".MAIN." nil)) :params (fu-params ast)
+                        :type (if methodp (cadr (fu-type ast)) (fu-type ast))))
          (*fc-unit* u) (*fc-temp* 0) (*fc-scope* nil) (*fc-node* (car (fu-stmts ast))))
+    (when methodp (%fc-method-setup ast u))
     (setf (cu-key u) (and (member kind '(:subroutine :function)) (%fc-routine-sym name)))
     (multiple-value-bind (labels assigned) (%fc-collect-labels (fu-stmts ast))
       (setf (cu-labels u) labels (cu-assigned-labels u) assigned))
@@ -726,7 +753,7 @@
         (unless ty (setf (fv-len rv) (cdr imp)))
         (setf (cu-result u) rv)))
     (let* ((stmts (fu-stmts ast))
-           (stmts (if (and stmts (member (fn-kind (car stmts)) '(:program :subroutine :function :blockdata))) (cdr stmts) stmts))
+           (stmts (if (and stmts (member (fn-kind (car stmts)) '(:program :subroutine :function :blockdata :method-header))) (cdr stmts) stmts))
            (body-nodes (if (and stmts (eq (fn-kind (car (last stmts))) :end)) (butlast stmts) stmts))
            (exec (%fc-declare-all body-nodes)))
       (when (cu-implicit-none u)
@@ -748,7 +775,8 @@
   (let* ((kind (cu-kind u)) (name (cu-name u)) (init (reverse (cu-init-forms u))))
     (multiple-value-bind (ll dummy-binds) (%fc-dummy-prologue u)
       (let* ((dim-binds (%fc-dim-bindings))
-             (routine-sym (%fc-routine-sym (string (or name ""))))
+             (specializers (when (cu-method u) (setf (caddr (cu-method u)) (%fc-method-specializers u))))
+             (routine-sym (if (cu-method u) (%fc-method-routine-sym u specializers) (%fc-routine-sym (string (or name "")))))
              (ret (%fc-return-value-form))
              (core `(let* (,@(%fc-common-bindings u))
                       ,@(if (eq kind :blockdata)
@@ -759,14 +787,15 @@
                                   (block %f77
                                     ,@(if body `((tagbody ,@body)) nil)
                                     ,ret))))))))
-        ;; the signature, for call checks by units compiled later
-        (when (member kind '(:subroutine :function))
+        ;; the signature, for call checks by units compiled later (a method's is its generic function's)
+        (when (and (member kind '(:subroutine :function)) (not (cu-method u)))
           (setf (gethash (%string-concat (package-name *fc-package*) ":" name) *f77-signatures*)
                 (list kind (and (eq kind :function) (fv-kind (cu-result u)))
                       (mapcar (lambda (p) (if (eq p :star) :star (let ((v (gethash p (cu-vars u)))) (cons (%fc-parameter-kind v) (and (fv-dims v) t))))) (cu-params u)))))
         (let ((wrapped (if *f77-debug-info*
                            `(let ((*f77-routine* (quote ,routine-sym)) (*f77-line* *f77-line*)) ,core)
                            core)))
+          (when (cu-method u) (return-from %fc-assemble-unit (%fc-method-forms u ll wrapped)))
           (ecase kind
             (:program
              (list `(%f77-define-program ,name ,(package-name *fc-package*) (lambda () ,wrapped) ,*fc-file*)))
@@ -787,8 +816,8 @@
   "Translate the fixed-format FORTRAN SOURCE into Lisp: (values forms errors units).  FORMS are top-level Lisp forms to be
 evaluated or compiled in order; ERRORS are F77-SYNTAX-ERRORs (if there are any, FORMS is NIL); UNITS are the parsed program
 units.  With ONLY-AT (an offset), only the program unit containing that offset is translated."
-  (multiple-value-bind (units errors) (f77-parse source :file file :directory directory)
-    (let* ((*fc-package* (f77-ensure-package package)) (*fc-errors* nil) (*fc-file* file) (forms nil)
+  (multiple-value-bind (units errors closp) (f77-parse source :file file :directory directory)
+    (let* ((*fc-package* (f77-ensure-package package)) (*fc-errors* nil) (*fc-file* file) (forms nil) (*fc-clos* closp)
            (selected (if only-at
                          (remove-if-not (lambda (u) (and (<= (fu-start u) only-at) (<= only-at (fu-end u)))) units)
                          units)))
@@ -796,7 +825,10 @@ units.  With ONLY-AT (an offset), only the program unit containing that offset i
       (dolist (u selected)
         (when (and (fu-name u) (member (fu-kind u) '(:subroutine :function)))
           (remhash (%string-concat (package-name *fc-package*) ":" (fu-name u)) *f77-signatures*)))
-      (dolist (u selected)
+      ;; types and generic functions first, so the units before them in the source can use them
+      (dolist (u (append (remove-if-not (lambda (u) (eq (fu-kind u) :type)) selected)
+                         (remove-if-not (lambda (u) (eq (fu-kind u) :generic)) selected)
+                         (remove-if (lambda (u) (member (fu-kind u) '(:type :generic))) selected)))
         (handler-case (setq forms (append forms (%fc-compile-unit u)))
           (f77-syntax-error (c) (push c *fc-errors*))))
       (let ((errs (sort (copy-list (append errors *fc-errors*)) #'< :key (lambda (c) (or (f77-error-start c) 0)))))

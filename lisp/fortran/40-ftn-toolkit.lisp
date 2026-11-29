@@ -171,12 +171,16 @@ EXTRA-NUMBER-SPACE and EXTRA-CHARACTER-SPACE reserve that many more entries, ava
   (if source (cdr (assoc source *f77-compiler-warnings* :test #'equal)) (apply #'append (mapcar #'cdr *f77-compiler-warnings*))))
 
 (defun %f77-form-names (forms)
-  "The names of what FORMS define: programs, routines and BLOCK DATA units."
+  "The names of what FORMS define: programs, routines and BLOCK DATA units, and (with INCLUDE 'CLOS') types and the
+generic functions methods were compiled for."
   (let ((acc nil))
     (dolist (f forms)
       (when (consp f)
         (case (car f)
-          (defun (push (cadr f) acc))
+          ((defun defclass) (pushnew (cadr f) acc))
+          ;; a method of the generic function NAME%GENERIC is reported as NAME, the FORTRAN routine
+          (defmethod (let* ((n (symbol-name (cadr f))) (k (search "%GENERIC" n)))
+                       (pushnew (if k (intern (subseq n 0 k) (symbol-package (cadr f))) (cadr f)) acc)))
           ((%f77-define-program %f77-define-blockdata) (push (intern (if (string= (cadr f) "") "BLOCK-DATA" (cadr f)) (caddr f)) acc)))))
     (nreverse acc)))
 

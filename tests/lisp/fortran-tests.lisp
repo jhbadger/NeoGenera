@@ -536,6 +536,129 @@
 (defun %make-directory-for-test (dir)
   (ensure-directories-exist (%string-concat dir "/dummy")))
 
+(defun ftn-cards (&rest lines)
+  "LINES as statements in columns 7-72; a line starting with digits has them as its label (columns 1-5)."
+  (format nil "~{~A~%~}"
+          (mapcar (lambda (l) (if (digit-char-p (char l 0))
+                                  (let ((sp (position #\Space l))) (format nil "~5A ~A" (subseq l 0 sp) (string-left-trim " " (subseq l sp))))
+                                  (%string-concat "      " l)))
+                  lines)))
+
+(defparameter *ftn-shapes*
+  (ftn-cards "INCLUDE 'CLOS'"
+             "TYPE SHAPE" "  CHARACTER*8 NAME" "END TYPE"
+             "TYPE, EXTENDS(SHAPE) :: CIRCLE" "  REAL R /1.0/" "END TYPE"
+             "TYPE, EXTENDS(SHAPE) :: RECT" "  REAL W, H" "END TYPE"
+             "GENERIC REAL FUNCTION AREA(S)" "CLASS(SHAPE) S" "END"
+             "GENERIC SUBROUTINE DESCR(S)" "CLASS(SHAPE) S" "END"
+             "METHOD REAL FUNCTION AREA(C)" "CLASS(CIRCLE) C" "AREA = 3.0 * C%R**2" "END"
+             "METHOD REAL FUNCTION AREA(R)" "CLASS(RECT) R" "AREA = R%W * R%H" "END"
+             "METHOD SUBROUTINE DESCR(S)" "CLASS(SHAPE) S" "WRITE (*, 10) S%NAME, AREA(S)" "10    FORMAT (A, F6.2)" "END"
+             "METHOD(BEFORE) SUBROUTINE DESCR(S)" "CLASS(SHAPE) S" "PRINT *, CLASSNAME(S)" "END"
+             "METHOD(AROUND) SUBROUTINE DESCR(C)" "CLASS(CIRCLE) C" "PRINT *, '<'" "CALL NEXTMETHOD" "PRINT *, '>'" "END"))
+
+(defun ftn-shapes (&rest lines) (ftn-run (%string-concat *ftn-shapes* (apply #'ftn-cards lines)) :package "FTN-OBJ"))
+(defun ftn-shapes-error (&rest lines) (ftn-error (%string-concat *ftn-shapes* (apply #'ftn-cards lines)) :package "FTN-OBJ"))
+(defun ftn-shapes-errors (&rest lines) (ftn-compile-errors (%string-concat *ftn-shapes* (apply #'ftn-cards lines)) :package "FTN-OBJ"))
+
+(deftest fortran-objects
+  ;; types, NEW, components, objects in arrays and passed to ordinary routines, the standard method combination
+  (is-equal (ftn-lines " <" " CIRCLE" "wheel    12.00" " >" " RECT" "door      7.00" " <" " CIRCLE" "unit      3.00" " >" " T F RECT" " 1.0")
+            (%string-concat (ftn-shapes "PROGRAM SHAPES" "CLASS(SHAPE) S(3)" "CLASS(CIRCLE) C" "INTEGER I"
+                                        "C = NEW(CIRCLE)" "C%NAME = 'wheel'" "C%R = 2.0" "S(1) = C"
+                                        "S(2) = NEW(RECT)" "S(2)%NAME = 'door'" "CALL SETWH(S(2), 2.0, 3.5)"
+                                        "S(3) = NEW(CIRCLE)" "S(3)%NAME = 'unit'"
+                                        "DO 10 I = 1, 3" "   CALL DESCR(S(I))" "10    CONTINUE"
+                                        "PRINT *, ISA(S(1), CIRCLE), ISA(S(2), CIRCLE), CLASSNAME(S(2))"
+                                        "C = S(3)" "PRINT *, C%R" "END"
+                                        "SUBROUTINE SETWH(X, W, H)" "CLASS(RECT) X" "X%W = W" "X%H = H" "END")
+                            ""))
+  ;; dispatch on two arguments, NEXTMETHOD with and without arguments, NEXTMETHODP, AFTER methods, a redeclared component
+  (is-equal (ftn-lines " 101 2 0 5 21" " 0.5 T T T")
+            (ftn-shapes "GENERIC INTEGER FUNCTION HIT(A, B)" "CLASS(SHAPE) A, B" "END"
+                        "METHOD INTEGER FUNCTION HIT(A, B)" "CLASS(SHAPE) A, B" "HIT = 0" "END"
+                        "METHOD INTEGER FUNCTION HIT(A, B)" "CLASS(CIRCLE) A" "CLASS(RECT) B" "HIT = 1 + 10 * NEXTMETHOD() + 100" "END"
+                        "METHOD INTEGER FUNCTION HIT(A, B)" "CLASS(RECT) A" "CLASS(CIRCLE) B" "HIT = 2" "END"
+                        "GENERIC INTEGER FUNCTION TWICE(S, N)" "CLASS(SHAPE) S" "INTEGER N" "END"
+                        "METHOD INTEGER FUNCTION TWICE(S, N)" "CLASS(SHAPE) S" "INTEGER N" "TWICE = N" "END"
+                        "METHOD INTEGER FUNCTION TWICE(S, N)" "CLASS(CIRCLE) S" "INTEGER N" "LOGICAL L"
+                        "L = NEXTMETHODP()" "TWICE = 2 + NEXTMETHOD(S, N + 1)" "END"
+                        "GENERIC SUBROUTINE BUMP(S, K)" "CLASS(SHAPE) S" "INTEGER K" "END"
+                        "METHOD SUBROUTINE BUMP(S, K)" "CLASS(SHAPE) S" "INTEGER K" "K = K + 1" "END"
+                        "METHOD(AFTER) SUBROUTINE BUMP(S, K)" "CLASS(CIRCLE) S" "INTEGER K" "K = K * 10" "END"
+                        "TYPE, EXTENDS(CIRCLE) :: DOT" "  REAL R /0.5/" "END TYPE"
+                        "PROGRAM T" "CLASS(SHAPE) C, R" "CLASS(DOT) D" "INTEGER K" "C = NEW(CIRCLE)" "R = NEW(RECT)"
+                        "K = 1" "CALL BUMP(C, K)" "CALL BUMP(R, K)" "D = NEW(DOT)"
+                        "PRINT *, HIT(C, R), HIT(R, C), HIT(C, C), TWICE(C, 2), K"
+                        "PRINT *, D%R, ISA(D, CIRCLE), C .EQ. C, C .NE. R" "END"))
+  ;; run-time checks
+  (is (ftn-has (ftn-shapes-error "PROGRAM T" "CLASS(SHAPE) S" "CLASS(CIRCLE) C" "S = NEW(RECT)" "C = S" "END")
+               "the conversion to CLASS(CIRCLE): the object is a RECT, not a CIRCLE"))
+  (is (ftn-has (ftn-shapes-error "PROGRAM T" "CLASS(RECT) R" "R = NEW(RECT)" "R%W = 1" "PRINT *, R%H" "END")
+               "r%h is used before it has been given a value"))
+  (is (ftn-has (ftn-shapes-error "PROGRAM T" "CLASS(RECT) R" "PRINT *, R%H" "END") "The variable r is used before it has been given a value"))
+  (is (ftn-has (ftn-shapes-error "TYPE, EXTENDS(SHAPE) :: TRI" "END TYPE" "PROGRAM T" "PRINT *, AREA(NEW(TRI))" "END") "No applicable method"))
+  ;; compile-time checks
+  (let ((errs (ftn-shapes-errors "TYPE OTHER" "  INTEGER X" "END TYPE"
+                                 "TYPE, EXTENDS(SHAPE) :: BAD" "  REAL NAME" "  INTEGER K(3)" "END TYPE"
+                                 "METHOD REAL FUNCTION PERIM(C)" "CLASS(CIRCLE) C" "PERIM = 0" "END"
+                                 "METHOD REAL FUNCTION AREA(O)" "CLASS(OTHER) O" "AREA = 0" "END"
+                                 "METHOD(BEFORE) REAL FUNCTION AREA(C)" "CLASS(CIRCLE) C" "AREA = NEXTMETHOD()" "END"
+                                 "METHOD INTEGER FUNCTION AREA(R)" "CLASS(RECT) R" "AREA = 0" "END"
+                                 "METHOD SUBROUTINE AREA(R)" "CLASS(RECT) R" "END"
+                                 "GENERIC REAL FUNCTION VOL(S)" "CLASS(SHAPE) S" "VOL = 1" "END"
+                                 "PROGRAM T" "CLASS(SHAPE) S" "CLASS(CIRCLE) C" "CLASS(OTHER) O" "CLASS(NOPE) Z"
+                                 "C = O" "S = NEW(NOSUCH)" "PRINT *, S" "X = S" "C = NEXTMETHOD()" "S%Q = 1" "END")))
+    (dolist (m '("The component NAME is CHARACTER in a supertype of BAD; a type may give it a new initial value but not a new type"
+                 "The component K cannot be an array"
+                 "PERIM is not a generic function"
+                 "Argument 1 of the method is CLASS(OTHER), which is not SHAPE or a subtype of it"
+                 "NEXTMETHOD cannot be used in a before method"
+                 "The method returns INTEGER; the generic function AREA returns REAL"
+                 "AREA is a generic function, so its methods are functions too"
+                 "A GENERIC unit holds only declarations"
+                 "NOPE is not a type"
+                 "CLASS(OTHER) cannot be stored in a variable of CLASS(CIRCLE) (the types are not related)"
+                 "NOSUCH is not a type"
+                 "An object cannot be written"
+                 "An object cannot be assigned to a REAL variable"
+                 "NEXTMETHOD is used outside a method"
+                 "The type SHAPE has no component Q"))
+      (is (find-if (lambda (e) (ftn-has e m)) errs))))
+  ;; without INCLUDE 'CLOS' the statements are not recognised, and the names are free
+  (is-equal (ftn-lines " 6") (ftn-run (ftn-cards "INTEGER CLASS, TYPE, METHOD" "CLASS = 1" "TYPE = 2" "METHOD = 3" "PRINT *, CLASS + TYPE + METHOD" "END")))
+  (is (ftn-has (car (ftn-compile-errors (ftn-cards "TYPE SHAPE" "END TYPE" "END"))) "Unrecognized statement TYPESHAPE")))
+
+(deftest fortran-objects-separate-and-lisp
+  ;; types and generic functions compiled first; methods and programs later
+  (f77-compile-string (ftn-cards "INCLUDE 'CLOS'" "TYPE ANIMAL" "  INTEGER LEGS /4/" "END TYPE" "TYPE, EXTENDS(ANIMAL) :: DOG" "END TYPE"
+                                 "GENERIC INTEGER FUNCTION NOISE(A)" "CLASS(ANIMAL) A" "END") :package "FTN-ZOO")
+  (f77-compile-string (ftn-cards "INCLUDE 'CLOS'" "METHOD INTEGER FUNCTION NOISE(A)" "CLASS(ANIMAL) A" "NOISE = 1" "END"
+                                 "METHOD INTEGER FUNCTION NOISE(D)" "CLASS(DOG) D" "NOISE = 10 + NEXTMETHOD()" "END") :package "FTN-ZOO")
+  (is-equal (ftn-lines " 11 4") (ftn-run (ftn-cards "INCLUDE 'CLOS'" "PROGRAM ZOOT" "CLASS(DOG) D" "D = NEW(DOG)" "PRINT *, NOISE(D), D%LEGS" "END")
+                                         :package "FTN-ZOO"))
+  ;; the types and generic functions are CLOS ones: Lisp calls the FORTRAN entry with an object, and adds methods
+  (is-equal 11 (funcall (intern "NOISE" "FTN-ZOO") (make-instance (intern "DOG" "FTN-ZOO"))))
+  (eval `(defclass ,(intern "CAT" "FTN-ZOO") (,(intern "ANIMAL" "FTN-ZOO")) ()))
+  (eval `(defmethod ,(intern "NOISE%GENERIC" "FTN-ZOO") ((c ,(intern "CAT" "FTN-ZOO"))) 7))
+  (is-equal 7 (funcall (intern "NOISE" "FTN-ZOO") (make-instance (intern "CAT" "FTN-ZOO"))))
+  ;; a compiled file records its types and generic functions when it is loaded
+  (let ((f (ftn-tmp "pets.f")))
+    (with-open-file (o f :direction :output :if-exists :supersede)
+      (write-string (ftn-cards "INCLUDE 'CLOS'" "TYPE PET" "  INTEGER N /3/" "END TYPE" "GENERIC INTEGER FUNCTION LEGS(P)" "CLASS(PET) P" "END"
+                               "METHOD INTEGER FUNCTION LEGS(P)" "CLASS(PET) P" "LEGS = P%N" "END") o))
+    (let ((fasl (f77-compile-file f)))
+      (remhash "FTN-USER:PET" *f77-classes*) (remhash "FTN-USER:LEGS" *f77-generics*)
+      (load fasl)
+      (is-equal (ftn-lines " 3") (ftn-run (ftn-cards "INCLUDE 'CLOS'" "PROGRAM USEP" "CLASS(PET) P" "P = NEW(PET)" "PRINT *, LEGS(P)" "END")))))
+  ;; one method recompiled alone
+  (let ((src (ftn-cards "INCLUDE 'CLOS'" "PROGRAM INCM" "CLASS(A) X" "X = NEW(A)" "PRINT *, F(X)" "END" "TYPE A" "  INTEGER V /1/" "END TYPE"
+                        "GENERIC INTEGER FUNCTION F(X)" "CLASS(A) X" "END" "METHOD INTEGER FUNCTION F(X)" "CLASS(A) X" "F = X%V" "END")))
+    (is-equal (ftn-lines " 1") (ftn-run src :package "FTN-INC"))
+    (let ((src2 (%string-concat (subseq src 0 (search "F = X%V" src)) "F = X%V + 41" (subseq src (+ (search "F = X%V" src) 7)))))
+      (is-equal '("F") (mapcar #'symbol-name (f77-compile-string src2 :package "FTN-INC" :only-at (search "METHOD" src2))))
+      (is-equal (ftn-lines " 42") (let ((out (make-string-output-stream))) (f77-execute "FTN-INC:INCM" :output out) (get-output-stream-string out))))))
+
 (deftest fortran-packages-and-lisp-calls
   ;; routines live in the package of the source, FTN-USER by default, which has no superiors
   (is-equal "FTN-USER" (package-name (symbol-package (car (f77-compile-string (ftn-lines "      SUBROUTINE PKGTEST" "      END"))))))
