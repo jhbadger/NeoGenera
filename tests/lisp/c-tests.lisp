@@ -314,6 +314,28 @@ class poly { struct pt pts[3]; int n = 0; struct pt origin; };
 int main(void) { poly *p = make(poly), *q = make(poly); struct pt o = {7, 8};
   p->pts[1].x = 5; p->n++; p->n += 2; p->origin = o; o.x = 0; q->n = 9;
   printf(\"%d %d %d\", p->pts[1].x, p->n, p->origin.x); return 0; }"))
+  ;; a subclass redeclares an inherited slot to give it a new initial value (one slot, as in CLOS)
+  (is-equal "Pico: Meow! Henry: Woof! Rex: Grr! Noise!"
+            (c-run "#include <stdio.h>
+#include <clos.h>
+class pet { char *name = \"Petty\"; char *noise = \"Noise!\"; };
+class cat : pet { char *noise = \"Meow!\"; };
+class dog : pet { char *noise = \"Woof!\"; };
+class puppy : dog { char *noise; };
+generic void speak(pet *p);
+method void speak(pet *p) { printf(\"%s: %s \", p->name, p->noise); }
+int main(void) { speak(make(cat, .name = \"Pico\")); speak(make(dog, .name = \"Henry\")); speak(make(puppy, .name = \"Rex\", .noise = \"Grr!\"));
+  printf(\"%s\", make(pet)->noise); return 0; }"))
+  ;; but not a new type; and an error in one slot leaves the class defined, without follow-on errors
+  (let ((errs (mapcar #'c-error-message (c-errors "#include <clos.h>
+class pet { char *noise = \"x\"; };
+class cat : pet { int noise = 3; void v; };
+class a { int x; }; class b { double x; }; class c : a, b { };
+int main(void) { cat *k = make(cat); pet *p = k; return 0; }"))))
+    (is-equal 3 (length errs))
+    (is (c-has (first errs) "The slot noise is char * in a superclass of cat; a subclass may give it a new initial value but not a new type"))
+    (is (c-has (second errs) "The slot v cannot have type void"))
+    (is (c-has (third errs) "c inherits the slot x as both int and double")))
   ;; run-time checks
   (is (c-has (c-shapes-error "int main(void) { shape *s = make(rect); circle *c = (circle *) s; return 0; }")
              "the object is a rect, not a circle"))

@@ -268,7 +268,8 @@ int main(void) {
 | Construct | Meaning |
 |---|---|
 | `class C { T slot [= value]; ... };` | A class with slots; `C` becomes a type name, as in C++ |
-| `class C : S1, S2 { ... };` | A class with superclasses (more than one is allowed; a slot name may not repeat an inherited one) |
+| `class C : S1, S2 { ... };` | A class with superclasses (more than one is allowed); it inherits their slots |
+| `class cat : pet { char *noise = "Meow!"; };` | Redeclaring an inherited slot gives it a new initial value in the subclass; it stays one slot, of the same type |
 | `class C;` | Declares the class before its definition, for pointers to it |
 | `generic T f(params);` | A generic function: its result type, and the parameter types every method must agree with |
 | `method T f(params) { ... }` | A method: each parameter that is a pointer to a class may name a subclass of the generic function's class there, and the method is chosen by the classes of all such arguments (multiple dispatch) |

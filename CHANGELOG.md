@@ -9,7 +9,8 @@
   arguments, with `call_next_method()` and `next_method_p()`; `make(circle, .r = 2)`, `is_a` and `class_name` work on
   objects. Objects are used through pointers; `->` on slots is checked for null objects and unset slots, conversions to a
   subclass need a cast that is checked at run time, and objects are ordinary CLOS instances that Lisp can use, subclass
-  and specialize. The words are reserved only after the include. The forms and checked operations are shared in
+  and specialize. A subclass may redeclare an inherited slot to give it a new initial value (not a new type). The words
+  are reserved only after the include. The forms and checked operations are shared in
   `lisp/tools/30-language-clos.lisp`, for the Pascal and FORTRAN Tool Kits to use later.
   * **Fixed:** a function-like macro with an empty parameter list (`#define f() x`) failed when its body held an identifier.
 
