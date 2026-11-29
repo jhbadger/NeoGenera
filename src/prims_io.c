@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 
 static SObj need_fix(Obj o) { if (!FIXP(o)) type_error("FIXNUM", o); return UNFIX(o); }
-static Obj need_str(Obj o) { if (!STRINGP(o)) type_error("STRING", o); return o; }
+static Obj need_str(Obj o) { o = simple_str(o); if (!STRINGP(o)) type_error("STRING", o); return o; }
 
 static Obj out_arg(int argc, Obj *argv, int i) { return designate_out(argc > i ? argv[i] : NIL); }
 static Obj in_arg(int argc, Obj *argv, int i) { return designate_in(argc > i ? argv[i] : NIL); }
@@ -118,7 +118,7 @@ PRIM(p_get_output_stream_string) {
   return r;
 }
 PRIM(p_make_string_input_stream) {
-  need_str(argv[0]);
+  argv[0] = need_str(argv[0]);
   Obj s = make_string_in_stream(argv[0]);
   if (argc > 1 && FIXP(argv[1])) SLOT(s, ST_POS) = argv[1];
   return s;
@@ -203,7 +203,7 @@ void init_prims_io(void) {
   defprim("READ", p_read, 0, 4); defprim_mv("%READ-FROM-STRING", p_read_from_string, 2, 2);
   defprim("READ-CHAR", p_read_char, 0, 4); defprim("PEEK-CHAR", p_peek_char, 0, 5);
   defprim("UNREAD-CHAR", p_unread_char, 1, 2); defprim_mv("READ-LINE", p_read_line, 0, 4);
-  defprim("MAKE-STRING-OUTPUT-STREAM", p_make_string_output_stream, 0, 0);
+  defprim("MAKE-STRING-OUTPUT-STREAM", p_make_string_output_stream, 0, 0); defprim("%MAKE-STRING-OUTPUT-STREAM", p_make_string_output_stream, 0, 0);
   defprim("GET-OUTPUT-STREAM-STRING", p_get_output_stream_string, 1, 1);
   defprim("MAKE-STRING-INPUT-STREAM", p_make_string_input_stream, 1, 3);
   defprim("%OPEN", p_open, 2, 3); defprim("CLOSE", p_close, 1, 2);

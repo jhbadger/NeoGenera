@@ -475,7 +475,9 @@ and a new array holding the elements that fit is returned.  With DISPLACED-TO th
       ((complex) (if (complexp x) x (complex x)))
       ((function) (if (functionp x) x (symbol-function x)))
       ((t) x)
-      (t (error "COERCE: cannot coerce to ~S" type)))))
+      ((bit-vector simple-bit-vector)
+       (if (typep x type) x (replace (make-sequence type (length x)) x)))
+      (t (if (typep x type) x (error 'type-error :datum x :expected-type type))))))
 
 (defun (setf subseq) (new sequence start &optional end)
   "Replace the elements of SEQUENCE from START to END with those of NEW (as many as fit); return NEW."

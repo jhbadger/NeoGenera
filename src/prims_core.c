@@ -25,7 +25,7 @@ Obj defprim_mv(const char *n, PrimFn f, int min, int max) { return def_prim(n, f
 
 static SObj need_fix(Obj o) { if (!FIXP(o)) type_error("FIXNUM", o); return UNFIX(o); }
 static Obj need_sym(Obj o) { if (!SYMBOLP(o)) type_error("SYMBOL", o); return o; }
-static Obj need_str(Obj o) { if (!STRINGP(o)) type_error("STRING", o); return o; }
+static Obj need_str(Obj o) { o = simple_str(o); if (!STRINGP(o)) type_error("STRING", o); return o; }
 static Obj list_copy(Obj l) { Obj r = NIL; for (; CONSP(l); l = CDR(l)) r = cons(CAR(l), r); return nreverse_list(r); }
 static Obj str_designator(Obj o) {
   if (STRINGP(o)) return o;
@@ -173,7 +173,8 @@ PRIM(p_atom) { UNUSED_ARGS; return BOOL(!CONSP(argv[0])); }
 PRIM(p_consp) { UNUSED_ARGS; return BOOL(CONSP(argv[0])); }
 PRIM(p_listp) { UNUSED_ARGS; return BOOL(LISTP(argv[0])); }
 PRIM(p_symbolp) { UNUSED_ARGS; return BOOL(SYMBOLP(argv[0])); }
-PRIM(p_stringp) { UNUSED_ARGS; return BOOL(STRINGP(argv[0])); }
+/* STRINGP: a simple string, or a non-simple vector of characters (a fill pointer, adjustable, or displaced) */
+PRIM(p_stringp) { UNUSED_ARGS; Obj x = argv[0]; return BOOL(STRINGP(x) || (IS_TYPE(x, T_ADVEC) && av_char_p(x))); }
 PRIM(p_characterp) { UNUSED_ARGS; return BOOL(CHARP(argv[0])); }
 PRIM(p_vectorp) { UNUSED_ARGS; Obj x = argv[0]; return BOOL(VECTORP(x) || STRINGP(x) || IS_TYPE(x, T_ADVEC)); }
 PRIM(p_simple_vector_p) { UNUSED_ARGS; return BOOL(VECTORP(argv[0])); }
@@ -251,7 +252,7 @@ PRIM(p_boundp) { UNUSED_ARGS; return BOOL(SYM_VALUE(need_sym(argv[0])) != UNBOUN
 PRIM(p_fboundp) { UNUSED_ARGS; return BOOL(SYM_FUNC(need_sym(argv[0])) != NIL); }
 PRIM(p_makunbound) { UNUSED_ARGS; sym_lock_check(need_sym(argv[0]), "remove the value of"); SYM_VALUE(argv[0]) = UNBOUND; return argv[0]; }
 PRIM(p_fmakunbound) { UNUSED_ARGS; sym_lock_check(need_sym(argv[0]), "remove the function definition of"); SYM_FUNC(argv[0]) = NIL; return argv[0]; }
-PRIM(p_make_symbol) { UNUSED_ARGS; need_str(argv[0]); return make_symbol_obj(substring(argv[0], 0, str_len(argv[0]))); }
+PRIM(p_make_symbol) { UNUSED_ARGS; argv[0] = need_str(argv[0]); return make_symbol_obj(substring(argv[0], 0, str_len(argv[0]))); }
 PRIM(p_keywordp) { UNUSED_ARGS; return BOOL(SYMBOLP(argv[0]) && SYM_PKG(argv[0]) == PKG_KEYWORD); }
 PRIM(p_proclaim_special) { UNUSED_ARGS; Obj s = need_sym(argv[0]); if (!(UNFIX(SYM_FLAGS(s)) & SF_SPECIAL)) sym_lock_check(s, "proclaim as special"); SYM_FLAGS(s) = FIX(UNFIX(SYM_FLAGS(s)) | SF_SPECIAL); return s; }
 PRIM(p_special_p) { UNUSED_ARGS; return BOOL(SYMBOLP(argv[0]) && (UNFIX(SYM_FLAGS(argv[0])) & SF_SPECIAL)); }
@@ -274,6 +275,7 @@ static Obj pkg_arg(int argc, Obj *argv, int i) {
 static Obj sym_list_arg(Obj l) { return l == NIL ? NIL : CONSP(l) ? l : list1(l); }
 
 PRIM(p_intern) {
+  argv[0] = need_str(argv[0]);            /* first: making a simple string can move PKG */
   Obj pkg = pkg_arg(argc, argv, 1);
   int st; Obj s = intern_obj(need_str(argv[0]), pkg, &st);
   values_list(NIL);
@@ -281,6 +283,7 @@ PRIM(p_intern) {
   return s;
 }
 PRIM(p_find_symbol) {
+  argv[0] = need_str(argv[0]);
   Obj pkg = pkg_arg(argc, argv, 1);
   int st; Obj s = find_symbol_in(need_str(argv[0]), pkg, &st);
   mv_vals[0] = st ? s : NIL; mv_vals[1] = status_kw(st); mv_count = 2;
@@ -344,6 +347,7 @@ PRIM(p_shadowing_import) {
 }
 PRIM(p_shadow_name) {
   /* (%shadow name package) -> the shadowing symbol */
+  argv[0] = need_str(argv[0]);
   Obj pkg = pkg_arg(argc, argv, 1);
   return shadow_name(need_str(argv[0]), pkg);
 }
@@ -759,7 +763,7 @@ void init_prims_core(void) {
   defprim("SYMBOL-NAME", p_symbol_name, 1, 1); defprim("SYMBOL-VALUE", p_symbol_value, 1, 1);
   defprim("SET", p_set, 2, 2); defprim("SYMBOL-FUNCTION", p_symbol_function, 1, 1);
   defprim("%SET-SYMBOL-FUNCTION", p_set_symbol_function, 2, 2);
-  defprim("MACRO-FUNCTION", p_macro_function, 1, 2); defprim("%SET-MACRO-FUNCTION", p_set_macro_function, 2, 2);
+  defprim("MACRO-FUNCTION", p_macro_function, 1, 2); defprim("%MACRO-FUNCTION", p_macro_function, 1, 2); defprim("%SET-MACRO-FUNCTION", p_set_macro_function, 2, 2);
   defprim("SPECIAL-OPERATOR-P", p_special_operator_p, 1, 1);
   defprim("SYMBOL-PLIST", p_symbol_plist, 1, 1); defprim("%SET-SYMBOL-PLIST", p_set_symbol_plist, 2, 2);
   defprim("SYMBOL-PACKAGE", p_symbol_package, 1, 1);

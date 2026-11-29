@@ -379,6 +379,8 @@
    synonym-stream "Gray stream forwarding to the stream in a special variable." broadcast-stream "Gray stream writing to several streams."
    two-way-stream "Gray stream combining an input and an output stream." echo-stream "Two-way stream that echoes input to its output."
    concatenated-stream "Gray stream reading several streams in turn."
+   bit-vector "A vector whose elements are bits (0 or 1), such as `#*1011`." file-stream "A stream that reads or writes a file: see `open`."
+   string-stream "A stream that reads from or writes to a string: see `make-string-input-stream` and `with-output-to-string`."
    readtable "A table of reader syntax: see `copy-readtable` and `set-macro-character`." random-state "A state of the random number generator: see `make-random-state` and `*random-state*`." pathname "A file name of six components: host, device, directory, name, type and version."
    fundamental-stream "Base class of Gray streams." fundamental-input-stream "Base class of Gray input streams." fundamental-output-stream "Base class of Gray output streams."))
 

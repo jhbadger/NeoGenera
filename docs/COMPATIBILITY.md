@@ -61,6 +61,10 @@ a printer with `pprint`, a compiler to bytecode that compiles itself, an interac
 **Evaluation and the compiler**
 * There is one lexical environment model. `compile-file` writes a binary `.nfasl` (`:format :text` writes the older text one); the file format is
   specific to this system and its version (a file from another version is refused with a message that says to recompile it).
+* A macro's `&environment` is the compiler's lexical environment while code is compiled: `macroexpand`, `macroexpand-1`
+  and `macro-function` see the `macrolet` macros and `symbol-macrolet` symbol macros in it. Other operators that take an
+  environment (`find-class`, `typep`, `subtypep`, `get-setf-expansion`, `constantp`) accept one and ignore it. Forms
+  given to `--load` on the command line run in the bootstrap evaluator, whose macros get a NIL environment.
 * Declarations are acted on by the compiler: `type`, `ftype`, `the`, `optimize` (`safety` and `debug`; `speed`, `space` and
   `compilation-speed` are accepted and have no effect), `inline`/`notinline` (only `notinline` does anything) and `special`.
   At `safety` 1-3 declared types are checked and a violation signals a `type-error`; at `safety` 0 they are trusted, and a false

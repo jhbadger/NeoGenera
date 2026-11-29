@@ -60,7 +60,7 @@
                   (nreverse acc)))
            (fn-form (list 'lambda (list whole env)
                           (list 'declare (list 'ignorable env))
-                          (list* 'let (if env-var (list (list env-var nil)) nil)
+                          (list* 'let (if env-var (list (list env-var env)) nil)
                                  (list 'declare (list 'ignorable (or env-var env)))
                                  (list (list* 'destructuring-bind ll2 (list 'cdr whole)
                                               (append decls forms)))))))

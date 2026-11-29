@@ -15,7 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 
-static Obj need_str(Obj o) { if (!STRINGP(o)) type_error("STRING", o); return o; }
+static Obj need_str(Obj o) { o = simple_str(o); if (!STRINGP(o)) type_error("STRING", o); return o; }
 
 PRIM(p_directory) {
   /* (%directory path) -> list of (name type size mtime), type :FILE :DIRECTORY :OTHER; NIL if unreadable */
@@ -46,7 +46,8 @@ PRIM(p_file_attrs) {
   if (stat(STR_C(need_str(argv[0])), &st) != 0) return NIL;
   return list3(intern_kw(S_ISDIR(st.st_mode) ? "DIRECTORY" : "FILE"), FIX((SObj)st.st_size), FIX((SObj)st.st_mtime));
 }
-PRIM(p_rename_file) { UNUSED_ARGS; return BOOL(rename(STR_C(need_str(argv[0])), STR_C(need_str(argv[1]))) == 0); }
+PRIM(p_rename_file) { UNUSED_ARGS; argv[0] = need_str(argv[0]); argv[1] = need_str(argv[1]);
+  return BOOL(rename(STR_C(argv[0]), STR_C(argv[1])) == 0); }
 PRIM(p_make_directory) { UNUSED_ARGS; return BOOL(mkdir(STR_C(need_str(argv[0])), 0777) == 0); }
 PRIM(p_getcwd) { UNUSED_ARGS; char b[4096]; return getcwd(b, sizeof b) ? make_cstring(b) : NIL; }
 

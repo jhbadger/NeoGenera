@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+* **Non-simple strings, standard lambda lists, macro environments and three classes.** ansi-test: **90.6% (19,858 of 21,920)**, no crashes or hangs.
+  * **Strings:** a character vector with a fill pointer, or one that is adjustable or displaced, is a `string`
+    (`stringp`, `typep`, `class-of`), and the reader, `intern`, `parse-integer`, the string streams and the other
+    string functions accept it. `simple-string` excludes it. `(string n)`, `(simple-string n)`, `(bit-vector n)` and the
+    like are valid type specifiers.
+  * **Lambda lists:** `string-upcase`, `string-downcase`, `string-capitalize` and their `n` versions take `:start` and
+    `:end`; `write-string` and `write-line` take `:start` and `:end` as keywords (**behaviour change:** they were
+    optional arguments); `read-from-string` takes `:end` and `:preserve-whitespace`; `union`, `intersection`,
+    `set-difference` and `subsetp` take `:test-not`; `search` takes every standard keyword; `ffloor`, `fceiling`,
+    `fround` and `ftruncate` take a divisor and return the remainder; the character comparisons take any number of
+    characters; `make-string-output-stream` takes `:element-type`; `(setf find-class)` takes `errorp` and an
+    environment. `character` is defined, and `concatenate` and `coerce` make bit vectors and other sequence types.
+  * **Macro environments:** a macro's `&environment` (in `defmacro` and `macrolet`) is the lexical environment, and
+    `macroexpand`, `macroexpand-1` and `macro-function` find local macros and symbol macros in it; `macrolet`
+    bodies have an implicit block.
+  * `bit-vector`, `file-stream` and `string-stream` are classes, and `class-of` returns them.
+
 * **MAKE-LOAD-FORM in COMPILE-FILE; forward-referenced superclasses.** ansi-test: **88.1% (19,313 of 21,920)**, no crashes or hangs.
   * **COMPILE-FILE** uses `make-load-form` for literal CLOS instances (and structures with their own method): the
     creation form runs before anything refers to the object, and the initialization form once the objects it names

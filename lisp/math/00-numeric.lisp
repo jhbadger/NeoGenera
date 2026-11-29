@@ -30,10 +30,18 @@
   "True when X is a number that is neither NaN nor infinite."
   (and (realp x) (not (float-nan-p x)) (not (float-infinity-p x))))
 
-(defun ffloor (x) "Largest integral float not above X." (float (floor x)))
-(defun fceiling (x) "Smallest integral float not below X." (float (ceiling x)))
-(defun fround (x) "Nearest integral float to X (ties to even)." (float (round x)))
-(defun ftruncate (x) "Integral float of X truncated toward zero." (float (truncate x)))
+(defun ffloor (number &optional (divisor 1))
+  "Like FLOOR, but the quotient is a float: the largest integral float not above NUMBER/DIVISOR, and the remainder."
+  (multiple-value-bind (q r) (floor number divisor) (values (float q) r)))
+(defun fceiling (number &optional (divisor 1))
+  "Like CEILING, but the quotient is a float: the smallest integral float not below NUMBER/DIVISOR, and the remainder."
+  (multiple-value-bind (q r) (ceiling number divisor) (values (float q) r)))
+(defun fround (number &optional (divisor 1))
+  "Like ROUND, but the quotient is a float: the integral float nearest NUMBER/DIVISOR (ties to even), and the remainder."
+  (multiple-value-bind (q r) (round number divisor) (values (float q) r)))
+(defun ftruncate (number &optional (divisor 1))
+  "Like TRUNCATE, but the quotient is a float: NUMBER/DIVISOR truncated toward zero, and the remainder."
+  (multiple-value-bind (q r) (truncate number divisor) (values (float q) r)))
 
 (defun %decode-float (x)
   "Returns (values mantissa exponent sign) with X = sign * mantissa * 2^exponent, mantissa an integer of 53 bits."

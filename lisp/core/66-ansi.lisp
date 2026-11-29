@@ -1505,3 +1505,144 @@ another array is left alone and a new one returned."
             ((fboundp 'load-system) (funcall 'load-system name))
             (t (error "REQUIRE: don't know how to load module ~A" name))))
     t))
+
+;;; ---- the full lambda lists of the early sequence, string and character functions (CLHS 13, 14, 16, 17, 21) -------
+;;; 00-base and 20-seq define simpler versions that the system is built with; these replace them.
+
+(defun %need-char (c) (if (characterp c) c (error 'type-error :datum c :expected-type 'character)))
+(defun %codes-ordered (test chars)
+  (do ((l chars (cdr l))) ((null (cdr l)) (%need-char (car l)) t)
+    (unless (funcall test (char-code (%need-char (car l))) (char-code (%need-char (cadr l)))) (return nil))))
+(defun char= (character &rest more) "True when all the characters are the same." (%codes-ordered #'= (cons character more)))
+(defun char< (character &rest more) "True when the characters are in increasing order." (%codes-ordered #'< (cons character more)))
+(defun char> (character &rest more) "True when the characters are in decreasing order." (%codes-ordered #'> (cons character more)))
+(defun char<= (character &rest more) "True when the characters are in non-decreasing order." (%codes-ordered #'<= (cons character more)))
+(defun char>= (character &rest more) "True when the characters are in non-increasing order." (%codes-ordered #'>= (cons character more)))
+(defun char/= (character &rest more)
+  "True when no two of the characters are the same."
+  (do ((l (cons character more) (cdr l))) ((null l) t)
+    (%need-char (car l))
+    (when (member (car l) (cdr l)) (return nil))))
+(defun char-equal (character &rest more)
+  "True when all the characters are the same, ignoring case."
+  (%chars-ordered #'= (mapcar #'%need-char (cons character more))))
+
+(defun character (character)
+  "The character that the character designator CHARACTER (a character, or a string or symbol of length one) names."
+  (cond ((characterp character) character)
+        ((and (stringp character) (= (length character) 1)) (char character 0))
+        ((and (symbolp character) (= (length (symbol-name character)) 1)) (char (symbol-name character) 0))
+        (t (error 'type-error :datum character :expected-type 'character))))
+
+(defun %string-bounds (s start end)
+  (let ((n (length s)) (e (or end (length s))))
+    (unless (and (integerp start) (integerp e) (<= 0 start e n))
+      (error 'type-error :datum (if (and (integerp start) (<= 0 start n)) end start) :expected-type `(integer 0 ,n)))
+    e))
+(defun %case-range (s start end fn)                    ; apply FN to the characters of S from START to END, in place
+  (let ((e (%string-bounds s start end)))
+    (do ((i start (+ i 1))) ((>= i e) s) (setf (char s i) (funcall fn (char s i))))))
+(defun %capitalize-range (s start end)
+  (let ((e (%string-bounds s start end)) (word nil))
+    (do ((i start (+ i 1))) ((>= i e) s)
+      (let ((c (char s i)))
+        (if (alphanumericp c)                          ; a word is a run of letters and digits
+            (progn (setf (char s i) (if word (char-downcase c) (char-upcase c))) (setq word t))
+            (setq word nil))))))
+(defun %string-copy (string) (let ((s (string string))) (if (simple-string-p s) (copy-seq s) (coerce (%elt-list s) 'simple-string))))
+
+(defun string-upcase (string &key (start 0) end)
+  "A copy of the string designator STRING with the characters from START to END in upper case."
+  (%case-range (%string-copy string) start end #'char-upcase))
+(defun string-downcase (string &key (start 0) end)
+  "A copy of the string designator STRING with the characters from START to END in lower case."
+  (%case-range (%string-copy string) start end #'char-downcase))
+(defun string-capitalize (string &key (start 0) end)
+  "A copy of the string designator STRING with each word from START to END capitalized (its first character in upper
+case, the rest in lower case); a word is a run of letters and digits."
+  (%capitalize-range (%string-copy string) start end))
+(defun nstring-upcase (string &key (start 0) end)
+  "Put the characters of STRING from START to END in upper case, in place; return STRING."
+  (%case-range string start end #'char-upcase))
+(defun nstring-downcase (string &key (start 0) end)
+  "Put the characters of STRING from START to END in lower case, in place; return STRING."
+  (%case-range string start end #'char-downcase))
+(defun nstring-capitalize (string &key (start 0) end)
+  "Capitalize the words of STRING from START to END in place; return STRING."
+  (%capitalize-range string start end))
+
+(defun write-string (string &optional stream &key (start 0) end)
+  "Write the characters of STRING from START to END to STREAM; return STRING."
+  (let ((s (%out stream)))
+    (if (%native-stream-p s)
+        (%c-write-string string s start end)
+        (stream-write-string s (%to-simple-string string) start end))
+    string))
+(defun write-line (string &optional stream &key (start 0) end)
+  "Write the characters of STRING from START to END to STREAM, then a newline; return STRING."
+  (write-string string stream :start start :end end)
+  (terpri stream)
+  string)
+
+(defun make-string-output-stream (&key (element-type 'character))
+  "A stream that collects the characters written to it, for GET-OUTPUT-STREAM-STRING."
+  (declare (ignore element-type))
+  (%make-string-output-stream))
+
+(defun make-string (size &rest args)
+  "A simple string of SIZE characters, each :INITIAL-ELEMENT (a space by default); :ELEMENT-TYPE must be a subtype of
+CHARACTER.  As an extension the fill character may also be given as a second positional argument."
+  (if (characterp (car args))
+      (%make-string size (car args))
+      (progn
+        (when (oddp (length args)) (error 'program-error))
+        (unless (getf args :allow-other-keys)
+          (do ((l args (cddr l))) ((null l))
+            (unless (member (car l) '(:initial-element :element-type :allow-other-keys))
+              (error 'program-error))))
+        (let ((ie (getf args :initial-element #\Space)) (et (getf args :element-type 'character)))
+          (unless (subtypep et 'character) (error "MAKE-STRING: ~S is not a character type" et))
+          (%make-string size ie)))))
+
+(defun union (list-1 list-2 &key key test test-not)
+  "The elements that are in LIST-1 or LIST-2 (or both)."
+  (let ((r list-2))
+    (dolist (x list-1) (unless (%in-set x list-2 key test test-not) (push x r)))
+    r))
+(defun intersection (list-1 list-2 &key key test test-not)
+  "The elements of LIST-1 that are also in LIST-2."
+  (let ((r nil)) (dolist (x list-1) (when (%in-set x list-2 key test test-not) (push x r))) (nreverse r)))
+(defun set-difference (list-1 list-2 &key key test test-not)
+  "The elements of LIST-1 that are not in LIST-2."
+  (let ((r nil)) (dolist (x list-1) (unless (%in-set x list-2 key test test-not) (push x r))) (nreverse r)))
+(defun subsetp (list-1 list-2 &key key test test-not)
+  "True when every element of LIST-1 is in LIST-2."
+  (dolist (x list-1 t) (unless (%in-set x list-2 key test test-not) (return nil))))
+
+(defun search (sequence-1 sequence-2 &key from-end test test-not key (start1 0) end1 (start2 0) end2)
+  "The index in SEQUENCE-2 where the subsequence of SEQUENCE-1 from START1 to END1 first matches (the last, with
+FROM-END), comparing elements through KEY with TEST; NIL when there is none."
+  (let* ((e1 (%string-bounds sequence-1 start1 end1)) (e2 (%string-bounds sequence-2 start2 end2))
+         (n (- e1 start1)))
+    (if (and (stringp sequence-1) (stringp sequence-2) (not from-end) (null test) (null test-not) (null key)
+             (= start1 0) (null end1) (null end2) (simple-string-p sequence-1) (simple-string-p sequence-2))
+        (%string-search sequence-1 sequence-2 start2)
+        (let ((v1 (coerce (subseq sequence-1 start1 e1) 'simple-vector))
+              (v2 (coerce (subseq sequence-2 start2 e2) 'simple-vector))
+              (found nil))
+          (dotimes (i (+ (- (length v2) n) 1) (and found (+ found start2)))
+            (when (dotimes (j n t)
+                    (unless (%satisfies (%key key (svref v1 j)) (svref v2 (+ i j)) key test test-not) (return nil)))
+              (setq found i)
+              (unless from-end (return (+ i start2)))))))))
+
+(defun concatenate (result-type &rest sequences)
+  "A new sequence of type RESULT-TYPE holding the elements of SEQUENCES in order."
+  (when (and (member result-type '(string simple-string)) (every #'stringp sequences))
+    (return-from concatenate (apply #'%string-concat sequences)))
+  (let ((elements (apply #'append (mapcar #'%elt-list sequences))))
+    (cond ((subtypep result-type 'list)
+           (when (or (and (subtypep result-type 'cons) (null elements)) (and (subtypep result-type 'null) elements))
+             (error 'type-error :datum elements :expected-type result-type))
+           elements)
+          (t (replace (make-sequence result-type (length elements)) elements)))))

@@ -19,12 +19,32 @@
 
 (defvar *lam* nil)
 
+;;; A macro's environment is the compiler's lexical environment (an AENV) while code is compiled, or NIL (the global
+;;; environment).  MACROEXPAND-1 and MACRO-FUNCTION see the local macros and symbol macros it holds.
+
+(defvar *macroexpand-hook* 'funcall)
+
+(defun %local-macro (name env)
+  ;; :GLOBAL when ENV says nothing about NAME, NIL when a local function shadows it, else the local macro function
+  (let ((b (and (aenv-p env) (assq name (aenv-funs env)))))
+    (cond ((null b) :global) ((eq (cadr b) :macro) (caddr b)) (t nil))))
+
+(defun macro-function (symbol &optional environment)
+  "The expansion function of the macro named SYMBOL in ENVIRONMENT (a local MACROLET macro included), or NIL."
+  (let ((local (%local-macro symbol environment)))
+    (if (eq local :global) (%macro-function symbol) local)))
+
 (defun macroexpand-1 (form &optional env)
-  (declare (ignore env))
-  (if (and (consp form) (symbolp (car form)))
-      (let ((mf (macro-function (car form))))
-        (if mf (values (funcall mf form nil) t) (values form nil)))
-      (values form nil)))
+  "Expand FORM once if it is a macro form or a symbol macro in ENV; return the expansion and whether it was expanded."
+  (cond ((and (symbolp form) form)
+         (let ((b (and (aenv-p env) (assq form (aenv-vars env)))))
+           (cond ((and b (consp (cdr b)) (eq (cadr b) :symmac)) (values (caddr b) t))
+                 ((and (null b) (get form '%symbol-macro)) (values (get form '%symbol-macro) t))
+                 (t (values form nil)))))
+        ((and (consp form) (symbolp (car form)))
+         (let ((mf (macro-function (car form) env)))
+           (if mf (values (funcall *macroexpand-hook* mf form env) t) (values form nil))))
+        (t (values form nil))))
 
 (defun macroexpand (form &optional env)
   (let ((expanded nil))
@@ -103,7 +123,7 @@ NOTINLINE to the policy."
                     (an (cons 'funcall (cons (list 'function head) (cdr form))) env))
                    ((not (symbolp head)) (error "Illegal function call: ~S" form))
                    (t (let ((local (lookup-fun head env)))
-                        (cond ((and local (eq (car local) :macro)) (an (funcall (cadr local) form nil) env))
+                        (cond ((and local (eq (car local) :macro)) (an (funcall (cadr local) form env) env))
                               (local (list* :call (an-lref (cadr local)) (an-args (cdr form) env)))
                               (t (an-global head form env))))))))))
 
@@ -224,8 +244,8 @@ NOTINLINE to the policy."
                  (list* :call (an (cadr form) env) (an-args (cddr form) env))
                  (error "FUNCALL: too few arguments")))
     (%unsupplied-p (list :call (list :gfun 'eq) (an (cadr form) env) (list :const (%unsupplied))))
-    (t (let ((mf (macro-function head)))
-         (cond (mf (an (funcall mf form nil) env))
+    (t (let ((mf (%macro-function head)))
+         (cond (mf (an (funcall mf form env) env))
                (t (list* :call (list :gfun (%fn-symbol head)) (an-args (cdr form) env))))))))
 
 ;;; ---- functions ----------------------------------------------------------------
@@ -403,9 +423,18 @@ NOTINLINE to the policy."
 (defun an-macrolet (specs body env)
   (let ((env2 (copy-aenv env)))
     (dolist (s specs)
-      (let ((fn (eval (copy-tree (list 'lambda '(%whole %env)
-                                       '(declare (ignore %env))
-                                       (list* 'destructuring-bind (cadr s) '(cdr %whole) (cddr s)))))))
+      (let* ((ll (cadr s))
+             (env-var (cadr (member '&environment ll)))
+             (ll2 (let ((acc nil) (skip nil))
+                    (dolist (x ll (nreverse acc))
+                      (cond (skip (setq skip nil)) ((eq x '&environment) (setq skip t)) (t (push x acc))))))
+             (fn (eval (copy-tree (list 'lambda '(%whole %env)
+                                        '(declare (ignorable %env))
+                                        (list 'let (if env-var (list (list env-var '%env)) nil)
+                                              (multiple-value-bind (decls doc forms) (%split-body (cddr s))
+                                                (declare (ignore doc))
+                                                (list* 'destructuring-bind ll2 '(cdr %whole)
+                                                       (append decls (list (list* 'block (car s) forms)))))))))))
         (setf (aenv-funs env2) (acons (car s) (list :macro fn) (aenv-funs env2)))))
     (an-body body env2)))
 

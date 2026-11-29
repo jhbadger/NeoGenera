@@ -124,6 +124,7 @@ Obj str_narrow(Obj o) {
 }
 
 Obj need_narrow(Obj o) {
+  o = simple_str(o);
   if (!STRINGP(o)) type_error("STRING", o);
   Obj n = str_narrow(o);
   if (n == NIL) lisp_error("This operation needs a string of characters below 256");

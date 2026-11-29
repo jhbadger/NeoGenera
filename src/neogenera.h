@@ -130,6 +130,7 @@ long  av_length(Obj v);                  /* the active length of an adjustable v
 Obj   av_ref(Obj v, long i);             /* element I (< the length) of an adjustable vector */
 Obj   av_to_string(Obj v);               /* a character vector as a string (NIL when it is not one) */
 int   av_char_p(Obj v);                  /* whether an adjustable vector holds characters */
+Obj   simple_str(Obj o);                 /* a non-simple string as a (fresh) simple string; anything else unchanged */
 Obj   av_copy(Obj v, long start, long end, int reversed);  /* a fresh copy of part of an adjustable vector */
 Obj   arr_etype(Obj a);                  /* the AE_ code (a fixnum) or NIL */
 

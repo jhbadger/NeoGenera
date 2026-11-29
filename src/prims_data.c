@@ -9,6 +9,10 @@
 #include <math.h>
 
 static SObj need_fix(Obj o) { if (!FIXP(o)) type_error("FIXNUM", o); return UNFIX(o); }
+Obj simple_str(Obj o) {
+  if (IS_TYPE(o, T_ADVEC) && av_char_p(o)) return av_to_string(o);
+  return o;
+}
 static Obj need_str(Obj o) {
   if (IS_TYPE(o, T_ADVEC)) { Obj s = av_to_string(o); if (s != NIL) return s; }      /* a character vector with a fill pointer, or displaced */
   if (!STRINGP(o)) type_error("STRING", o);

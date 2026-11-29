@@ -244,6 +244,7 @@ PRIM(p_number_to_string) {
 PRIM(p_parse_integer) {
   /* (%parse-integer string start end radix) -> integer or NIL */
   UNUSED_ARGS;
+  argv[0] = simple_str(argv[0]);
   if (!STRINGP(argv[0])) type_error("STRING", argv[0]);
   SObj s = need_fix(argv[1]), e = argv[2] == NIL ? (SObj)str_len(argv[0]) : need_fix(argv[2]);
   int radix = (int)need_fix(argv[3]);

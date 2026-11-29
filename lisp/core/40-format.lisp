@@ -56,12 +56,16 @@ pointer), the output is added to it instead and the values of BODY are returned.
   `(let ((,var (open ,path ,@options)))
      (unwind-protect (progn ,@body) (close ,var))))
 
-(defun read-from-string (string &optional (eof-error-p t) eof-value &key (start 0) end)
-  (declare (ignore end))
-  (multiple-value-bind (obj pos) (%read-from-string string start)
-    (if (eq obj (%eof-object))
-        (if eof-error-p (error "End of file in READ-FROM-STRING") eof-value)
-        (values obj pos))))
+(defun read-from-string (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
+  "Read an object from STRING, from START to END; return it and the index of the first character not read.  Without
+PRESERVE-WHITESPACE the whitespace character that ends a token is read too."
+  (multiple-value-bind (obj pos) (%read-from-string (if end (subseq string 0 end) string) start)
+    (cond ((not (eq obj (%eof-object)))
+           (when (and preserve-whitespace (> pos start) (whitespace-char-p (char string (- pos 1))))
+             (setq pos (- pos 1)))
+           (values obj pos))
+          (eof-error-p (error 'end-of-file :stream nil))
+          (t (values eof-value (or end (length string)))))))
 (defun %eof-object () (%read-from-string "" 0))
 
 ;;; WRITE and WRITE-TO-STRING (which honour the printer variables) are in 58-pprint.lisp.
