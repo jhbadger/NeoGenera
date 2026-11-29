@@ -60,6 +60,11 @@
   (:documentation "Advance the game by one tick; true if it changed."))
 (defgeneric game-size (window)
   (:documentation "The window size (width height) the game would like."))
+(defgeneric game-cell-click (window lx ly kind button)
+  (:documentation "A mouse press or release at content cell LX, LY outside the views and buttons (for games drawn
+in text)."))
+(defgeneric game-cell-hover (window lx ly)
+  (:documentation "Mouse documentation for content cell LX, LY outside the views and buttons, or NIL."))
 
 (defmethod game-layout ((w game-window) iw ih) (list (list :main 0 0 iw ih)))
 (defmethod game-render ((w game-window) id image) (declare (ignore id image)) nil)
@@ -72,6 +77,8 @@
 (defmethod game-interval ((w game-window)) nil)
 (defmethod game-tick ((w game-window)) nil)
 (defmethod game-size ((w game-window)) (values 60 24))
+(defmethod game-cell-click ((w game-window) lx ly kind button) (declare (ignore lx ly kind button)) nil)
+(defmethod game-cell-hover ((w game-window) lx ly) (declare (ignore lx ly)) nil)
 
 (defun game-changed (w)
   "Note that the game's views must be drawn again."
@@ -163,7 +170,7 @@ change, so they can afford more pixels than the demos."
         (game-action w (nth 3 b))
         (when (member kind '(:press :release))
           (multiple-value-bind (id px py) (%game-view-at w lx ly)
-            (when id (game-click w id px py kind button))))))
+            (if id (game-click w id px py kind button) (game-cell-click w lx ly kind button))))))
   t)
 
 (defmethod window-hover-doc ((w game-window) lx ly)
@@ -171,7 +178,7 @@ change, so they can afford more pixels than the demos."
     (if b
         (format nil "L: ~A" (nth 4 b))
         (multiple-value-bind (id px py) (%game-view-at w lx ly)
-          (and id (game-hover w id px py))))))
+          (if id (game-hover w id px py) (game-cell-hover w lx ly))))))
 
 (defmethod window-key ((w game-window) key)
   (cond ((game-key w key) t)
@@ -181,13 +188,29 @@ change, so they can afford more pixels than the demos."
 (defmethod window-frame-interval ((w game-window)) (game-interval w))
 
 (defmethod window-animate ((w game-window))
-  (when (game-tick w) (setf (game-dirty w) t))
-  (game-dirty w))
+  ;; GAME-TICK returns :TEXT when only the text changed (a clock): the window is redrawn, the views are not
+  (let ((r (game-tick w)))
+    (when (and r (not (eq r :text))) (setf (game-dirty w) t))
+    (or r (game-dirty w))))
 
 (defmethod window-close ((w game-window))
   (dolist (v (game-views w)) (forget-image (cadr v)))
   (setf (game-views w) nil)
   t)
+
+(defun game-fit-window (w)
+  "Give game window W the size GAME-SIZE asks for now (as far as the screen allows), keeping its centre."
+  (let ((wm (window-wm w)))
+    (when wm
+      (multiple-value-bind (gw gh) (game-size w)
+        (let* ((nw (min gw (- (wm-cols wm) 2))) (nh (min gh (wm-area-height wm)))
+               (cx (+ (window-x w) (floor (window-w w) 2))) (cy (+ (window-y w) (floor (window-h w) 2))))
+          (setf (window-w w) nw (window-h w) nh
+                (window-x w) (max 0 (min (- (wm-cols wm) nw) (- cx (floor nw 2))))
+                (window-y w) (max 0 (min (- (wm-area-height wm) nh) (- cy (floor nh 2)))))
+          (wm-fit wm w)
+          (window-resized w)
+          (setf (wm-dirty wm) t))))))
 
 (defun open-game (wm name)
   "Open a window playing the game NAME (see *GAMES*)."

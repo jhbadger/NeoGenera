@@ -299,7 +299,33 @@ The computer searches with alpha-beta pruning: Beginner and Casual look one and 
 moves that are nearly as good as the best, and Club and Strong deepen their search until about one and four seconds have
 passed. The pieces are drawn with polygons and discs (`mc-draw-piece`); `image-fill-polygon` fills any polygon on an image.
 
+**Reversi.** The board game, against the computer: place a disc so that it encloses a line of the other side's discs
+(in any direction) between it and one of your own, and the enclosed discs turn over to your colour. Black moves first; a
+player with no move passes, and when neither side can move, whoever has more discs wins. Click a square, or move the cursor
+with the arrow keys and press Enter; the squares where you can play are marked with dots, and hovering over one says how
+many discs it would turn over. The keys and buttons are those of Minichess: `U` undo, `H` hint (a yellow ring), `N` new
+game, `B` and `W` to play Black or White, `1` to `4` for the level. The computer values squares by position (corners most,
+the squares beside them least) and searches ahead with alpha-beta pruning, deepening for about one second at Club and
+three and a half at Strong.
+
+**Mines.** A field of covered squares, some hiding mines. Uncover a square and it shows how many of its eight neighbours
+are mined; an empty area opens up by itself. The first square you uncover is never a mine or next to one. Uncover every
+square without a mine to win; the clock starts at the first square and the best time on each level is kept until NeoGenera
+exits.
+
+| Key | Mouse | Does |
+|---|---|---|
+| Space, Enter | left button | uncover the square |
+| `F` | right button | put a flag on it, or take the flag off |
+| Space, Enter on a number | left or middle button on a number | when as many flags surround it as its number, uncover its other neighbours |
+| `1` `2` `3` | `[Beginner]` `[Intermediate]` `[Expert]` | a 9x9 field with 10 mines, 16x16 with 40, or 30x16 with 99 (the window grows to fit) |
+| `N` | `[New game]`, or a click after the game ends | start again |
+
+Mines is drawn in text rather than an image, so its numbers are sharp in every terminal.
+
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`
 draws a view, `game-draw-text` writes the text around them (`game-button` makes buttons the mouse can press),
 `game-key` and `game-click` handle input, and `game-interval` and `game-tick` move it along by itself. It calls
-`game-changed` when its views must be drawn again; `define-game` adds it to the menu.
+`game-changed` when its views must be drawn again; `define-game` adds it to the menu. A game drawn in text has no views
+and gets mouse clicks outside its buttons through `game-cell-click`; a `game-tick` that returns `:text` redraws only the
+text (a clock). `game-fit-window` resizes the window when the game's size changes.

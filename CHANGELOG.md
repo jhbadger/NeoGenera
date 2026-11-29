@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Reversi and Mines in the games menu.** Reversi: the disc-turning board game against the computer, with legal moves
+  marked, undo, hints, either colour and four levels. Mines: uncover a field without setting off a mine, with flags,
+  clearing around numbers, three sizes, a clock and best times; drawn in text so the numbers are sharp everywhere, and
+  played with the left, right and middle buttons or the keyboard (`:doc window-system`, "Games").
+
 * **Games.** `:games` pops up a menu of games, each in its own window, played with the keyboard or the mouse and drawn
   with terminal graphics or half blocks (`:doc window-system`, "Games"). Blockfall: pieces of four squares fall into a
   well and complete rows disappear, with a landing outline, hold, levels and a best score. Minichess: Martin Gardner's

@@ -233,7 +233,7 @@ def games_session():
     s = Session(30, 100, env_extra={"TERM": "xterm-kitty"}, kitty=True)
     s.wait_for("CL-USER>")
     s.send(":games\r")
-    check("the games menu pops up", s.wait_for("Blockfall") and s.wait_for("Minichess"))
+    check("the games menu pops up", s.wait_for("Blockfall") and s.wait_for("Minichess") and s.wait_for("Reversi") and s.wait_for("Mines"))
     s.send("\x1b[B\r")
     check("choosing Minichess opens it", s.wait_for("Gardner's Minichess") and s.wait_for("Your move."))
     s.pump(0.5)
