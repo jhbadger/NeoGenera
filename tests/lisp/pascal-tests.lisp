@@ -253,6 +253,147 @@ begin s := 'Hello'; t := s || ', world'; writeln(t, ' ', length(t):1);
   i := 0; while true do begin i := i + 1; if i > 5 then leave; if odd(i) then continue; write(i:2) end; writeln end." :dialect :vs))
   (is (pas-has (pas-error "program s; var s : string(3); begin s := 'abcd' end." :dialect :vs) "longer than its maximum length 3")))
 
+(defparameter *pas-shapes* "%include clos
+PROGRAM shapes;
+TYPE
+  shape = CLASS name : string END;
+  circle = CLASS (shape) r : real := 1.0 END;
+  rect = CLASS (shape) w, h : real END;
+  square = CLASS (rect) END;
+GENERIC FUNCTION area (s : shape) : real;
+GENERIC PROCEDURE describe (s : shape);
+METHOD FUNCTION area (c : circle) : real; BEGIN area := 3.0 * c.r * c.r END;
+METHOD FUNCTION area (r : rect) : real; BEGIN area := r.w * r.h END;
+METHOD PROCEDURE describe (s : shape); BEGIN write(s.name, ' ', classname(s), ' ', area(s):0:1) END;
+METHOD PROCEDURE describe (s : shape); BEFORE; BEGIN write('[') END;
+METHOD PROCEDURE describe (s : shape); AFTER; BEGIN write('] ') END;
+METHOD PROCEDURE describe (s : square); AROUND; BEGIN IF s.w <> s.h THEN write('not square '); inherited END;
+")
+
+(defun pas-shapes (body) (pas-run (format nil "~A~A" *pas-shapes* body) :dialect :vs))
+(defun pas-shapes-error (body) (pas-error (format nil "~A~A" *pas-shapes* body) :dialect :vs))
+(defun pas-shapes-errors (body) (mapcar #'pascal-error-message (pas-compile-errors (format nil "~A~A" *pas-shapes* body) :dialect :vs)))
+
+(deftest pascal-objects
+  ;; classes, new, WITH on an object, dispatch and the standard method combination
+  (is-equal (format nil "[wheel circle 12.0] [door rect 7.0] not square [tile square 2.0] [unit circle 3.0] ~%")
+            (pas-shapes "VAR c : circle; r : rect; q : square;
+BEGIN new(c); c.name := 'wheel'; c.r := 2;
+  r := new(rect); WITH r DO BEGIN name := 'door'; w := 2; h := 3.5 END;
+  new(q); q.name := 'tile'; q.w := 1; q.h := 2;
+  describe(c); describe(r); describe(q);
+  c := new(circle); c.name := 'unit'; describe(c); writeln END."))
+  ;; IS, AS, assignment to a superclass, nil
+  (is-equal (format nil "TRUE FALSE 2.0 TRUE~%")
+            (pas-shapes "VAR s : shape; c : circle; BEGIN c := new(circle); c.r := 2; s := c;
+  writeln(s is circle, ' ', s is rect, ' ', (s as circle).r:0:1, ' ', (s as circle) = c); s := nil END."))
+  ;; multiple dispatch, INHERITED with and without arguments, VAR parameters, a redeclared field
+  (is-equal (format nil "1 2 0 5 21 0.5 TRUE~%")
+            (pas-shapes "GENERIC FUNCTION collide (a, b : shape) : integer;
+METHOD FUNCTION collide (a, b : shape) : integer; BEGIN collide := 0 END;
+METHOD FUNCTION collide (a : circle; b : rect) : integer; BEGIN collide := 1 + 100 * inherited END;
+METHOD FUNCTION collide (a : rect; b : circle) : integer; BEGIN collide := 2 END;
+GENERIC FUNCTION twice (s : shape; n : integer) : integer;
+METHOD FUNCTION twice (s : shape; n : integer) : integer; BEGIN twice := n END;
+METHOD FUNCTION twice (s : circle; n : integer) : integer; BEGIN twice := 2 + inherited(s, n + 1) END;
+GENERIC PROCEDURE bump (s : shape; VAR k : integer);
+METHOD PROCEDURE bump (s : shape; VAR k : integer); BEGIN k := k + 1 END;
+METHOD PROCEDURE bump (s : circle; VAR k : integer); AFTER; BEGIN k := k * 10 END;
+TYPE dot = CLASS (circle) r : real := 0.5 END;
+VAR c, r : shape; k : integer;
+BEGIN c := new(circle); r := new(rect); k := 1; bump(c, k); bump(r, k);
+  writeln(collide(c, r):1, ' ', collide(r, c):1, ' ', collide(c, c):1, ' ', twice(c, 2):1, ' ', k:1, ' ', new(dot).r:0:1, ' ', new(dot) is circle) END."))
+  ;; run-time checks
+  (is (pas-has (pas-shapes-error "VAR s : shape; c : circle; BEGIN s := new(rect); c := s as circle END.") "s as circle: the object is a rect, not a circle"))
+  (is (pas-has (pas-shapes-error "VAR r : rect; BEGIN new(r); r.w := 1; writeln(r.h) END.") "r.h is used before it has been given a value"))
+  (is (pas-has (pas-shapes-error "VAR r : rect; BEGIN r := nil; writeln(r.h) END.") "r.h: the object is nil"))
+  (is (pas-has (pas-shapes-error "VAR r : rect; BEGIN writeln(r.h) END.") "The variable r is used before it has been given a value"))
+  (is (pas-has (pas-shapes-error "TYPE tri = CLASS (shape) END; BEGIN writeln(area(new(tri))) END.") "No applicable method"))
+  ;; compile-time checks
+  (let ((errs (pas-shapes-errors "TYPE other = CLASS x : integer END; bad = CLASS (shape) name : integer END;
+METHOD FUNCTION perimeter (c : circle) : real; BEGIN perimeter := 0 END;
+METHOD FUNCTION area (o : other) : real; BEGIN area := 0 END;
+METHOD FUNCTION area (c : circle) : real; BEFORE; BEGIN inherited END;
+METHOD FUNCTION area (r : rect) : integer; BEGIN area := 0 END;
+METHOD PROCEDURE area (r : rect); BEGIN END;
+PROCEDURE p; TYPE k = CLASS END; BEGIN END;
+VAR s : shape; c : circle; o : other;
+BEGIN c := s; c := o; o := c as other; dispose(c); c := new(object); c.z := 1; inherited END.")))
+    (dolist (m '("The field name is string in a superclass of bad; a subclass may give it a new initial value but not a new type"
+                 "perimeter is not a generic function: declare it first"
+                 "Parameter 1 of the method is other, which is not shape or a subclass of it"
+                 "INHERITED cannot be used in a before method"
+                 "The method must return real, as the generic function area does"
+                 "area is a generic function, so its methods are functions too"
+                 "A class must be declared in the TYPE section of a program or a unit"
+                 "shape is not always circle; convert it with AS"
+                 "other cannot be assigned to circle (the classes are not related)"
+                 "circle AS other always fails"
+                 "Objects are not disposed of"
+                 "OBJECT is the root class"
+                 "The class circle has no field z"
+                 "INHERITED is used outside a method"))
+      (is (find-if (lambda (e) (pas-has e m)) errs))))
+  ;; without %include clos, the words are ordinary names
+  (is-equal (format nil "10~%") (pas-run "PROGRAM free; VAR class, is, as, method : integer; BEGIN class := 1; is := 2; as := 3; method := 4; writeln(class + is + as + method:1) END."))
+  ;; Pascal mode indents the fields of a class
+  (multiple-value-bind (wm ed b) (pas-editor)
+    (declare (ignore wm ed))
+    (buffer-set-text b "%include clos
+program p;
+type
+  shape = class
+name : integer;
+end;
+  fwd = class;
+begin
+end.")
+    (is-equal 4 (pascal-indent-for-line b 4))
+    (is-equal 2 (pascal-indent-for-line b 5))
+    (is-equal 0 (pascal-indent-for-line b 7))))
+
+(deftest pascal-objects-units-and-lisp
+  ;; a class and a generic function in a unit; methods in its implementation and in a program
+  (pascal-compile-string "%include clos
+unit_specification zoo; type animal = class legs : integer := 4 end; dog = class (animal) end;
+generic function noise (a : animal) : integer; procedure greet (a : animal); end.")
+  (pascal-compile-string "%include clos
+unit_implementation zoo;
+method function noise (a : animal) : integer; begin noise := 1 end;
+method function noise (d : dog) : integer; begin noise := 10 + inherited end;
+procedure greet; begin write(noise(a):1, ' ') end; end.")
+  (is-equal (format nil "11 7 1 4~%")
+            (pas-run "%include clos
+program zoot; using_units zoo; type cat = class (animal) end;
+method function noise (c : cat) : integer; begin noise := 7 end;
+var d : dog; begin d := new(dog); greet(d); greet(new(cat)); writeln(noise(new(animal)):1, ' ', d.legs:1) end."))
+  ;; the classes and generic functions are CLOS ones
+  (is-equal 11 (funcall (intern "NOISE<-ZOO" "PASCAL-USER") (make-instance (intern "DOG" "PASCAL-USER"))))
+  ;; a compiled unit specification is rebuilt from its text, with %include clos
+  (let ((f (pas-tmp "zoo2.pas")))
+    (with-open-file (o f :direction :output :if-exists :supersede)
+      (write-string "%include clos
+unit_specification zoo2; type pet = class n : integer := 3 end; generic function legs (p : pet) : integer; end.
+unit_implementation zoo2; method function legs (p : pet) : integer; begin legs := p.n end; end.
+" o))
+    (let ((fasl (pascal-compile-file f)))
+      (remhash "PASCAL-USER:ZOO2" *pascal-units*)
+      (load fasl)
+      (is (gethash "PASCAL-USER:ZOO2" *pascal-units*))
+      (is-equal (format nil "3~%") (pas-run "%include clos
+program usez; using_units zoo2; var p : pet; begin p := new(pet); writeln(legs(p):1) end."))))
+  ;; one method recompiled alone
+  (let ((src "%include clos
+program incm; type a = class v : integer := 1 end;
+generic function f (x : a) : integer;
+method function f (x : a) : integer; begin f := x.v end;
+begin writeln(f(new(a)):1) end."))
+    (is-equal (format nil "1~%") (pas-run src))
+    (let ((src2 (%string-concat (subseq src 0 (search "x.v" src)) "x.v + 41 end;
+begin writeln(f(new(a)):1) end.")))
+      (is-equal '("F<-INCM") (mapcar #'symbol-name (pascal-compile-string src2 :only-at (search "method" src2))))
+      (is-equal (format nil "42~%") (let ((out (make-string-output-stream))) (pascal-execute "incm" :output out) (get-output-stream-string out))))))
+
 (deftest pascal-units-and-lisp
   (pascal-compile-string "unit_specification mathu; type int = integer; var calls : integer; function factorial(n : int) : int; end.")
   (pascal-compile-string "unit_implementation mathu; function factorial; var i : integer;

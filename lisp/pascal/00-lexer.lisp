@@ -38,6 +38,12 @@
 (defparameter *pascal-vs-reserved* '("LEAVE" "CONTINUE" "RETURN" "XOR")
   "Words reserved only in the Pascal/VS dialect.")
 
+(defparameter *pascal-clos-reserved* '("CLASS" "GENERIC" "METHOD" "INHERITED" "IS" "AS")
+  "The reserved words of the object extension: reserved only after %include clos, so a program that does not
+include it may use them as names.")
+
+(defvar *pas-clos* nil "True once %include clos has been read in the text being tokenized.")
+
 (defun pascal-reserved-word-p (name &optional (dialect *pascal-default-dialect*))
   "True when NAME (any case) is a reserved word of DIALECT."
   (let ((u (string-upcase name)))
@@ -55,9 +61,16 @@
   (error 'pascal-syntax-error :message msg :start start :end (+ start 1) :line line :col col :file file))
 
 (defun pascal-tokenize (source &key (dialect *pascal-default-dialect*) file (directory "") (include-depth 0))
-  "The tokens of the Pascal SOURCE string, as a list ending with an :EOF token.  Signals PASCAL-SYNTAX-ERROR for
-an unterminated comment or string.  %INCLUDE directives splice in the tokens of the named file (looked up in
-DIRECTORY); those tokens keep the position of the directive."
+  "The tokens of the Pascal SOURCE string, as a list ending with an :EOF token, and true when the text includes
+clos (the object extension).  Signals PASCAL-SYNTAX-ERROR for an unterminated comment or string.  %INCLUDE
+directives splice in the tokens of the named file (looked up in DIRECTORY); those tokens keep the position of the
+directive.  %include clos makes class, generic, method, inherited, is and as reserved words from there on."
+  (if (= include-depth 0)
+      (let ((*pas-clos* nil))
+        (let ((toks (%pascal-tokenize source dialect file directory include-depth))) (values toks *pas-clos*)))
+      (%pascal-tokenize source dialect file directory include-depth)))
+
+(defun %pascal-tokenize (source dialect file directory include-depth)
   (let ((i 0) (n (length source)) (line 1) (line-start 0) (toks nil))
     (labels ((peek (k) (if (< (+ i k) n) (char source (+ i k)) nil))
              (emit (kind value start)
@@ -94,7 +107,8 @@ DIRECTORY); those tokens keep the position of the directive."
             ((%pas-ident-start-p c)
              (loop (when (or (>= i n) (not (%pas-ident-char-p (char source i)))) (return)) (setq i (+ i 1)))
              (let ((name (string-upcase (subseq source start i))))
-               (if (pascal-reserved-word-p name dialect)
+               (if (or (pascal-reserved-word-p name dialect)
+                       (and *pas-clos* (member name *pascal-clos-reserved* :test #'string=)))
                    (emit :kw (intern name "KEYWORD") start)
                    (emit :id name start))))
             ((digit-char-p c)
@@ -138,13 +152,15 @@ DIRECTORY); those tokens keep the position of the directive."
                                (l0 line) (c0 (+ 1 (- start line-start))))
                           (setq i eol)
                           (when (> include-depth 8) (%pas-lex-error "%INCLUDE nested too deeply" start l0 c0 file))
+                          ;; %include clos: the object extension, built in
+                          (if (string-equal name "clos") (setq *pas-clos* t)
                           (let ((path (%pascal-include-path name directory)))
                             (unless path (%pas-lex-error (format nil "%INCLUDE: no file ~A" name) start l0 c0 file))
                             (dolist (tk (butlast (pascal-tokenize (%read-file-string path) :dialect dialect :file (namestring path)
                                                                   :directory (directory-namestring path)
                                                                   :include-depth (+ include-depth 1))))
                               (setf (tok-start tk) start (tok-end tk) eol (tok-line tk) l0 (tok-col tk) c0)
-                              (push tk toks)))))
+                              (push tk toks))))))
                        (t (%pas-lex-error (format nil "Unknown directive %~A" (string-downcase word)) start line (+ 1 (- start line-start)) file))))))
             (t
              (let ((c1 (peek 1)))

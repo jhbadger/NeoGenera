@@ -138,12 +138,30 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
                     (t (push (list (string c) i) acc) (setq i (+ i 1))))))))
     (nreverse acc)))
 
-(defun %pascal-line-words (b line) (mapcar #'car (%pascal-line-tokens b line)))
+(defun %pascal-line-words (b line) (mapcar #'car (%pascal-block-classes b (%pascal-line-tokens b line))))
+
+(defun %pascal-clos-buffer-p (b)
+  "True when B includes clos (a line %include clos), so CLASS opens a block that END closes."
+  (dotimes (l (buf-nlines b) nil)
+    (let* ((text (buf-line b l)) (k (position-if-not (lambda (c) (member c '(#\Space #\Tab))) text)))
+      (when (and k (char= (char text k) #\%) (search "%include clos" (string-downcase text) :start2 k))
+        (return t)))))
+
+(defun %pascal-block-classes (b toks)
+  "TOKS with each CLASS that opens a class declaration kept as \"CLASS\" and any other (a forward CLASS; or, without
+%include clos, an identifier) renamed, so only the first kind counts as a block opener."
+  (if (not (find "CLASS" toks :key #'car :test #'string=)) toks
+      (let ((clos (%pascal-clos-buffer-p b)))
+        (maplist (lambda (l)
+                   (if (and (string= (car (car l)) "CLASS") (not (and clos (not (equal (car (cadr l)) ";")))))
+                       (list "CLASS%" (cadr (car l)))
+                       (car l)))
+                 toks))))
 
 (defun %line-indentation (text)
   (let ((i 0)) (loop (when (or (>= i (length text)) (not (member (char text i) '(#\Space #\Tab)))) (return i)) (setq i (+ i 1)))))
 
-(defparameter *pascal-openers* '("BEGIN" "CASE" "RECORD" "REPEAT"))
+(defparameter *pascal-openers* '("BEGIN" "CASE" "RECORD" "REPEAT" "CLASS"))
 (defparameter *pascal-closers* '("END" "UNTIL"))
 
 ;;; ---- indentation ---------------------------------------------------------------------------------------------
@@ -177,7 +195,7 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
                 ((member w *pascal-openers* :test #'string=)
                  (setq depth (- depth 1))
                  (when (and (<= depth 0) (string= w "BEGIN")) (setq closed t depth 0)))))
-        (when (and (= depth 0) words (member (car words) '("PROCEDURE" "FUNCTION" "PROGRAM" "UNIT_SPECIFICATION" "UNIT_IMPLEMENTATION") :test #'string=))
+        (when (and (= depth 0) words (member (car words) '("PROCEDURE" "FUNCTION" "METHOD" "PROGRAM" "UNIT_SPECIFICATION" "UNIT_IMPLEMENTATION") :test #'string=))
           (if closed (setq closed nil) (return l))))
       (setq l (- l 1)))))
 
@@ -197,7 +215,7 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
                  (loop (when (or (null l) (is (car (%pascal-line-words b l)) '("IF"))) (return)) (setq l (%pascal-prev-code-line b l)))
                  (if l (%line-indentation (buf-line b l)) pind)))
               ((and (is first '("BEGIN")) (is plast '("THEN" "DO" "ELSE"))) pind)
-              ((is first '("PROCEDURE" "FUNCTION"))
+              ((is first '("PROCEDURE" "FUNCTION" "METHOD" "GENERIC"))
                (let ((h (%pascal-header-line b line))) (if h (+ (%line-indentation (buf-line b h)) *pascal-indent*) 0)))
               ((is first '("VAR" "CONST" "TYPE" "LABEL" "BEGIN"))
                (let ((h (%pascal-header-line b line))) (if h (%line-indentation (buf-line b h)) pind)))
@@ -207,6 +225,8 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
               ((is plast '("BEGIN" "REPEAT" "RECORD" "OF" "THEN" "DO" "ELSE" "VAR" "CONST" "TYPE" "LABEL" "OTHERWISE"))
                (+ pind *pascal-indent*))
               ((and (is (car pw) '("VAR" "CONST" "TYPE" "LABEL")) (cdr pw)) (+ pind *pascal-indent*))
+              ;; the fields of a class: circle = CLASS (shape)
+              ((and (member "CLASS" pw :test #'string=) (not (member "END" pw :test #'string=))) (+ pind *pascal-indent*))
               ((and (is pplast '("THEN" "DO" "ELSE")) (not (is (car pw) '("BEGIN"))))
                (%line-indentation (buf-line b pp)))
               (t pind)))))))
@@ -785,10 +805,10 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
   (with-b (b ed)
     (let ((stack nil) (pl (point-line b)) (pc (point-col b)))
       (dotimes (l (+ pl 1))
-        (dolist (tk (%pascal-line-tokens b l))
+        (dolist (tk (%pascal-block-classes b (%pascal-line-tokens b l)))
           (when (or (< l pl) (< (cadr tk) pc))
             (let ((w (car tk)))
-              (cond ((member w '("BEGIN" "CASE" "RECORD") :test #'string=) (push "END" stack))
+              (cond ((member w '("BEGIN" "CASE" "RECORD" "CLASS") :test #'string=) (push "END" stack))
                     ((string= w "REPEAT") (push "UNTIL" stack))
                     ((string= w "(") (push ")" stack)) ((string= w "[") (push "]" stack))
                     ((member w '("END" "UNTIL" ")" "]") :test #'string=) (pop stack)))))))
@@ -873,6 +893,7 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
   (let* ((n (symbol-name sym)) (p (search "<-" n)) (pkg (package-name (symbol-package sym))))
     (cond (p (format nil "~(~A~) (in ~(~A~))" (subseq n 0 p) (subseq n (+ p 2))))
           ((gethash (%string-concat pkg ":" n) *pascal-programs*) (format nil "program ~(~A~)" n))
+          ((find-class sym nil) (format nil "class ~(~A~)" n))
           (t (format nil "unit ~(~A~)" n)))))
 
 (defun %pascal-top-items (b)

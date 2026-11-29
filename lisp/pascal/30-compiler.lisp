@@ -75,6 +75,7 @@
              (:set (or (null (pt-base a)) (null (pt-base b)) (%pt-same-ordinal (pt-base a) (pt-base b))))
              (:pointer (equal (pt-target a) (pt-target b)))
              (:string t) (:lispobject t)
+             (:class (eq (pt-tag a) (pt-tag b)))
              (:file (and (eq (pt-textp a) (pt-textp b)) (or (pt-textp a) (%pt-same (pt-elem a) (pt-elem b)))))
              (t nil)))))
 
@@ -102,12 +103,16 @@
 (defvar *pc-in-loop* nil)
 (defvar *pc-constant-context* nil "True while a constant expression is compiled.")
 (defvar *pc-pending-pointers* nil)
+(defvar *pc-clos* nil "True when the text being compiled includes clos (the object extension).")
+(defvar *pc-class-forms* nil "The DEFCLASS forms of the compilation unit being compiled (in reverse).")
+(defvar *pc-method* nil "While a method is compiled: (generic-prinfo qualifier), for INHERITED.")
 
 (defstruct (penv (:constructor %make-penv (parent &optional kind)) (:copier nil))
   parent kind (table (make-hash-table :test 'equal)) imports)
 
 (defstruct (prinfo (:copier nil))
-  name kind params result lisp-sym nested directive lisp-fn result-sym node defined unit)
+  name kind params result lisp-sym nested directive lisp-fn result-sym node defined unit
+  generic)                              ; for a method: the PRINFO of its generic function
 
 (defun %pc-line-of (offset)
   "(values line column) of the byte OFFSET in the source being compiled."
@@ -192,6 +197,9 @@
           (gethash "OUTPUT" tab) (list :var :std '(%pstd-output) +pt-text+ "OUTPUT"))
     (dolist (n (append *pascal-standard-procedures* *pascal-standard-functions* (if (eq dialect :vs) *pascal-vs-functions* nil)))
       (setf (gethash n tab) (list :std n)))
+    (when *pc-clos*
+      ;; %include clos: OBJECT, the root class, and CLASSNAME
+      (setf (gethash "OBJECT" tab) (list :type +pt-object-class+) (gethash "CLASSNAME" tab) (list :std "CLASSNAME")))
     env))
 
 ;;; ---- ordinals and constants -----------------------------------------------------------------------------------
@@ -268,6 +276,7 @@
          (unless (and (eq (pt-kind nt) :integer) (> n 0)) (%pc-error node "A string length must be a positive integer"))
          (%mk-type :string :maxlen n)))
       (:template (%pc-error node "The template item ~A has not been filled in" (car args)))
+      (:class (%pc-error node "A class must be declared as a named type: TYPE name = CLASS ... END"))
       (t (%pc-error node "Unknown type")))))
 
 (defun %pc-record-type (node env)
@@ -344,7 +353,8 @@ types are not assignment-compatible."
                      (or (null (pt-base from)) (null (pt-base to)) (%pt-same-ordinal (pt-base from) (pt-base to))))
                 form (bad)))
       (:pointer (if (or (eq (pt-kind from) :nil) (and (eq (pt-kind from) :pointer) (equal (pt-target from) (pt-target to)))) form (bad)))
-      (:lispobject (if (member (pt-kind from) '(:lispobject :nil)) form (bad)))
+      (:lispobject (if (member (pt-kind from) '(:lispobject :nil :class)) form (bad)))
+      (:class (%pc-coerce-object form from to node))
       (:file (%pc-error node "Files cannot be assigned"))
       (t (if (%pt-same from to) form (bad))))))
 
@@ -378,6 +388,11 @@ types are not assignment-compatible."
       (:binop (%pc-binop node env))
       ((:id :call :index :field :deref) (%pc-designator-value node env))
       (:fmt (%pc-error node "A field width is allowed only in WRITE and WRITELN"))
+      (:is (%pc-is node env))
+      (:as (%pc-as node env))
+      (:inherited (multiple-value-bind (f ty) (%pc-inherited node env)
+                    (unless ty (%pc-error node "INHERITED calls a procedure here, which has no value"))
+                    (values f ty)))
       (t (%pc-error node "Not an expression")))))
 
 (defun %pc-set-constructor (node env)
@@ -444,7 +459,8 @@ types are not assignment-compatible."
                 (case op (= `(= ,c 0)) (<> `(/= ,c 0)) (t (list op c 0)))))
              ((and (eq lk :set) (eq rk :set))
               (case op (= `(= ,lf ,rf)) (<> `(/= ,lf ,rf)) (<= `(%psubset ,lf ,rf)) (>= `(%psubset ,rf ,lf)) (t (bad))))
-             ((and (member lk '(:pointer :nil :lispobject)) (member rk '(:pointer :nil :lispobject)) (member op '(= <>)))
+             ((and (member lk '(:pointer :nil :lispobject :class)) (member rk '(:pointer :nil :lispobject :class)) (member op '(= <>))
+                   (or (not (or (eq lk :class) (eq rk :class))) (%pc-objects-comparable-p lt rt)))
               (rel 'eq lf rf))
              ((and (%pt-structured-p lt) (%pt-same lt rt) (member op '(= <>))) (rel 'equalp lf rf))
              (t (bad)))
@@ -472,9 +488,9 @@ types are not assignment-compatible."
                      (declare (ignore writer))
                      (values (%pc-check-read reader type name) type)))
              (:routine (let* ((ri (cadr e)) (f (%pc-enclosing-function name)))
-                         (if (and f (eq f ri) (prinfo-params ri))
+                         (if (and f (or (eq f ri) (eq (prinfo-generic f) ri)) (prinfo-params f))
                              ;; inside a function with parameters, its name without arguments is its result so far
-                             (values (%pc-check-read (prinfo-result-sym ri) (prinfo-result ri) name) (prinfo-result ri))
+                             (values (%pc-check-read (prinfo-result-sym f) (prinfo-result f) name) (prinfo-result f))
                              (progn (unless (eq (prinfo-kind ri) :function) (%pc-error node "The procedure ~A has no value" (string-downcase name)))
                                     (%pc-call ri nil node env)))))
              (:std (%pc-std node name nil env t))
@@ -515,9 +531,12 @@ types are not assignment-compatible."
                      (:std (values sym (lambda (v) (declare (ignore v)) (%pc-error node "~A cannot be assigned" (string-downcase name))) type))
                      (:readonly (values sym (lambda (v) (declare (ignore v)) (%pc-error node "~A cannot be assigned" (string-downcase name))) type))
                      (:field (let ((tmp sym) (idx (nth 5 e)))
-                               (values `(svref ,tmp ,idx) (lambda (v) `(setf (svref ,tmp ,idx) ,v)) type))))))
+                               (values `(svref ,tmp ,idx) (lambda (v) `(setf (svref ,tmp ,idx) ,v)) type)))
+                     ;; a slot of the object of a WITH statement
+                     (:slot (%pc-slot-access sym (nth 5 e) type (string-downcase name))))))
            (:routine (let ((f (%pc-enclosing-function name)))
-                       (unless (and f (eq f (cadr e))) (%pc-error node "~A is not a variable" (string-downcase name)))
+                       ;; the result of the function (or of the method of a generic function) being compiled
+                       (unless (and f (or (eq f (cadr e)) (eq (prinfo-generic f) (cadr e)))) (%pc-error node "~A is not a variable" (string-downcase name)))
                        (let ((sym (prinfo-result-sym f)))
                          (values sym (lambda (v) `(setq ,sym ,v)) (prinfo-result f)))))
            (t (%pc-error node "~A is not a variable" (string-downcase name))))))
@@ -550,6 +569,7 @@ types are not assignment-compatible."
       (:field
        (multiple-value-bind (reader writer type) (%pc-place (car args) env)
          (declare (ignore writer))
+         (when (eq (pt-kind type) :class) (return-from %pc-place (%pc-object-field node reader type)))
          (unless (eq (pt-kind type) :record) (%pc-error node "~A is not a record" (%pc-designator-name (car args))))
          (let ((f (assoc (cadr args) (pt-fields type) :test #'string=)))
            (unless f (%pc-error node "The record has no field ~A" (string-downcase (cadr args))))
@@ -567,6 +587,9 @@ types are not assignment-compatible."
       (:call (multiple-value-bind (f ty) (%pc-designator-value node env)
                (values f (lambda (v) (declare (ignore v)) (%pc-error node "A function value cannot be assigned")) ty)))
       (:paren (%pc-place (car args) env))
+      ((:as :inherited)
+       (multiple-value-bind (f ty) (%pc-expr node env)
+         (values f (lambda (v) (declare (ignore v)) (%pc-error node "This value cannot be assigned")) ty)))
       (t (%pc-error node "A variable is expected here")))))
 
 (defun %pc-ref (node env)
@@ -703,8 +726,12 @@ types are not assignment-compatible."
          (declare (ignore w))
          (unless (eq (pt-kind ty) :file) (%pc-error node "~A needs a file" (string-downcase name)))
          (proc (list (cdr (assoc name '(("GET" . %pget) ("PUT" . %pput) ("PAGE" . %ppage) ("CLOSE" . %pclose)) :test #'string=)) f))))
+      ((and (string= name "NEW") value-wanted) (%pc-new-object node args env))
+      ((string= name "CLASSNAME") (nargs 1) (fn (%pc-classname-form (car args) env) +pt-vs-string+))
       ((string= name "NEW")
        (when (null args) (nargs 1))
+       (multiple-value-bind (r w ty) (%pc-place (car args) env)
+         (when (eq (pt-kind ty) :class) (return-from %pc-std (proc (funcall w (%pc-make-object-form ty node))))))
        (multiple-value-bind (r w ty) (%pc-place (car args) env)
          (declare (ignore r))
          (unless (eq (pt-kind ty) :pointer) (%pc-error node "new needs a pointer variable"))
@@ -712,6 +739,7 @@ types are not assignment-compatible."
       ((string= name "DISPOSE")
        (when (null args) (nargs 1))
        (multiple-value-bind (r w ty) (%pc-place (car args) env)
+         (when (eq (pt-kind ty) :class) (%pc-error node "Objects are not disposed of: the garbage collector reclaims them"))
          (unless (eq (pt-kind ty) :pointer) (%pc-error node "dispose needs a pointer variable"))
          (proc `(progn (%pdispose ,r) ,(funcall w ''pascal-undefined)))))
       ((member name '("PACK" "UNPACK") :test #'string=)
@@ -905,6 +933,7 @@ types are not assignment-compatible."
         (:leave (unless *pc-in-loop* (%pc-error node "LEAVE outside a loop")) '(return-from %pleave nil))
         (:continue (unless *pc-in-loop* (%pc-error node "CONTINUE outside a loop")) '(return-from %pcontinue nil))
         (:return (if *pc-routine* '(return-from %proutine nil) '(return-from %pmain nil)))
+        (:inherited (with-line (nth-value 0 (%pc-inherited node env))))
         (:template (%pc-error node "The template item ~A has not been filled in" (car args)))
         (t (%pc-error node "Unknown statement"))))))
 
@@ -971,11 +1000,18 @@ types are not assignment-compatible."
       (dolist (r recs)
         (multiple-value-bind (reader w ty) (%pc-place r env)
           (declare (ignore w))
-          (unless (eq (pt-kind ty) :record) (%pc-error r "WITH needs a record, not ~A" (%pt-describe ty)))
           (let ((tmp (%ptemp "W")) (inner (%make-penv env :with)))
-            (push (list tmp reader) bindings)
-            (dolist (f (pt-fields ty))
-              (setf (gethash (car f) (penv-table inner)) (list :var :field tmp (caddr f) (car f) (cadr f))))
+            (if (eq (pt-kind ty) :class)
+                ;; the slots of an object
+                (progn
+                  (push (list tmp (%pc-check-read reader ty (%pc-designator-name r))) bindings)
+                  (dolist (f (%pclass-all-slots ty r))
+                    (setf (gethash (car f) (penv-table inner)) (list :var :slot tmp (caddr f) (car f) (cadr f)))))
+                (progn
+                  (unless (eq (pt-kind ty) :record) (%pc-error r "WITH needs a record~:[~; or an object~], not ~A" *pc-clos* (%pt-describe ty)))
+                  (push (list tmp reader) bindings)
+                  (dolist (f (pt-fields ty))
+                    (setf (gethash (car f) (penv-table inner)) (list :var :field tmp (caddr f) (car f) (cadr f))))))
             (setq env inner))))
       `(let* ,(nreverse bindings) ,(%pc-statement body env)))))
 
@@ -988,14 +1024,14 @@ types are not assignment-compatible."
         (multiple-value-bind (v ty) (%pc-constant expr env)
           (%pc-define env name (list :const v ty) c)))))
   (dolist (d (getf decls :types))
-    (%pc-collecting
+    (%pc-collecting (block %pc-one-type
       (destructuring-bind (name tnode) (pnode-args d)
-        (let ((ty (%pc-type tnode env)))
+        (let ((ty (if (eq (pnode-kind tnode) :class) (return-from %pc-one-type (%pc-class-type name tnode env d)) (%pc-type tnode env))))
           ;; a named type keeps its name (unless it is just another name for an existing type)
           (when (and (null (pt-name ty)) (not (eq (pnode-kind tnode) :named)))
             (setf (pt-name ty) (string-downcase name))
             (when (eq (pt-kind ty) :record) (setf (pt-tag ty) (%psym name))))
-          (%pc-define env name (list :type ty) d)))))
+          (%pc-define env name (list :type ty) d))))))
   (%pc-collecting (%pc-resolve-pointers)))
 
 (defun %pc-var-type (v env)
@@ -1147,16 +1183,22 @@ and (:conformant names schema mode elem)."
 (defun %pc-routines (rnodes env nested suffix &optional spec-env only)
   "Declare the routines RNODES in ENV, then compile them: for NESTED routines a list of LABELS definitions,
 otherwise a list of DEFUN forms (only for ONLY, when it is given)."
-  (let ((ris nil))
+  (let ((ris nil) (generics nil) (methods nil))
     (dolist (r rnodes)
       (%pc-collecting
-        (let ((spec (and spec-env (let ((e (gethash (car (cdr (pnode-args r))) (penv-table spec-env)))) (and e (eq (car e) :routine) (cadr e))))))
-          (push (cons r (%pc-make-routine r env suffix nested spec)) ris))))
+        (when (and nested (member (pnode-args-directive r) '(:generic :method)))
+          (%pc-error r "A generic function or a method must be declared at the top level of a program or unit"))
+        (if (eq (pnode-args-directive r) :method)
+            (push r methods)                   ; compiled once every routine is declared
+            (let ((spec (and spec-env (let ((e (gethash (car (cdr (pnode-args r))) (penv-table spec-env)))) (and e (eq (car e) :routine) (cadr e))))))
+              (let ((ri (%pc-make-routine r env suffix nested spec)))
+                (when (eq (pnode-args-directive r) :generic) (push (%pc-defgeneric-form ri r) generics))
+                (push (cons r ri) ris))))))
     (setq ris (nreverse ris))
     (let ((out nil))
       (dolist (x ris)
         (let ((r (car x)) (ri (cdr x)))
-          (when (and (eq (prinfo-node ri) r) (not (member (pnode-args-directive r) '(:forward :lisp)))
+          (when (and (eq (prinfo-node ri) r) (not (member (pnode-args-directive r) '(:forward :lisp :generic)))
                      (or nested (null only) (eq r only)))
             (%pc-collecting
               (let ((def (%pc-routine-body ri env)))
@@ -1165,7 +1207,11 @@ otherwise a list of DEFUN forms (only for ONLY, when it is given)."
       (dolist (x ris)
         (unless (prinfo-defined (cdr x))
           (%pc-collecting (%pc-error (car x) "The routine ~A was declared FORWARD but never defined" (string-downcase (prinfo-name (cdr x)))))))
-      (nreverse out))))
+      ;; generic functions first, then the routines, then the methods
+      (dolist (m (reverse methods))
+        (when (or (null only) (eq m only))
+          (%pc-collecting (push (%pc-method m env) out))))
+      (append (reverse generics) (nreverse out)))))
 
 (defun pnode-args-directive (r) (nth 4 (pnode-args r)))
 
@@ -1229,20 +1275,27 @@ otherwise a list of DEFUN forms (only for ONLY, when it is given)."
       ;; the spec's own environment imports its used units, so users of the spec see them too
       (setf (penv-imports env) (penv-imports (penv-parent env)))
       (%pc-declare-consts-and-types decls env)
-      (let ((globals (%pc-global-vars decls env name)))
+      (let ((globals (%pc-global-vars decls env name)) (generics nil))
         (dolist (r (getf decls :routines))
           (%pc-collecting
             (destructuring-bind (kind rname params result directive lisp-name body) (pnode-args r)
-              (declare (ignore directive body))
-              (let ((ri (make-prinfo :name rname :kind kind :params (%pc-params params env r) :result (and result (%pc-type result env))
-                                     :lisp-sym (%psym rname name) :node nil :defined nil :unit name)))
+              (declare (ignore body))
+              (let* ((genericp (eq directive :generic))
+                     (ri (make-prinfo :name rname :kind kind :params (%pc-params params env r) :result (and result (%pc-type result env))
+                                      :lisp-sym (%psym rname name) :node (and genericp r) :defined genericp :unit name
+                                      :directive (and genericp :generic))))
                 (when lisp-name nil)
-                (%pc-define env rname (list :routine ri) r)))))
+                (%pc-define env rname (list :routine ri) r)
+                (when genericp (push (%pc-defgeneric-form ri r) generics))))))
         (setf (gethash (%punit-key name) *pascal-units*)
               (make-punit :name name :package *pc-package* :env env :uses uses :source *pc-source* :dialect *pc-dialect* :file *pc-file*))
         (append (mapcar (lambda (g) `(defvar ,(car g) (%pmake ',(cadr g) nil))) globals)
+                (reverse generics)
                 `((%pascal-note-unit-spec ,name ,(package-name *pc-package*) ',uses
-                                          ,(subseq *pc-source* (pnode-start node) (pnode-end node)) ,*pc-dialect* ',*pc-file*)))))))
+                                          ;; the text, to rebuild the specification when its compiled file is loaded
+                                          ,(%string-concat (if *pc-clos* (format nil "%include clos~%") "")
+                                                           (subseq *pc-source* (pnode-start node) (pnode-end node)))
+                                          ,*pc-dialect* ',*pc-file*)))))))
 
 (defun %pc-unit-impl (node std only)
   (destructuring-bind (name uses decls) (pnode-args node)
@@ -1275,8 +1328,9 @@ evaluated or compiled in order; ERRORS are PASCAL-SYNTAX-ERROR conditions (if th
 UNITS are the parsed compilation units.  With ONLY-AT (an offset), only the compilation unit containing that
 offset is translated, and if the offset is inside a top-level routine of a program or unit implementation, only
 that routine (incremental compilation)."
-  (multiple-value-bind (units errors) (pascal-parse source :dialect dialect :file file :directory directory)
-    (let* ((*pc-package* (pascal-ensure-package package)) (*pc-dialect* dialect) (*pc-errors* nil) (*pc-source* source)
+  (multiple-value-bind (units errors closp) (pascal-parse source :dialect dialect :file file :directory directory)
+    (let* ((*pc-clos* closp) (*pc-method* nil)
+           (*pc-package* (pascal-ensure-package package)) (*pc-dialect* dialect) (*pc-errors* nil) (*pc-source* source)
            (*pc-line-starts* (%pc-compute-line-starts source)) (*pc-temp* 0) (*pc-file* file) (*pc-zero* *pascal-init-to-zero*)
            (*pc-pending-pointers* nil)
            (std (%pc-standard-env dialect)) (forms nil)
@@ -1286,12 +1340,13 @@ that routine (incremental compilation)."
       (when errors (return-from pascal-translate (values nil errors units)))
       (dolist (u selected)
         (%pc-collecting
-          (let ((only (and only-at (%pc-routine-at u only-at))))
-            (setq forms (append forms
-                                (case (pnode-kind u)
-                                  (:program (%pc-program u std only))
-                                  (:unit-spec (%pc-unit-spec u std))
-                                  (:unit-impl (%pc-unit-impl u std only))))))))
+          (let ((only (and only-at (%pc-routine-at u only-at))) (*pc-class-forms* nil))
+            (let ((fs (case (pnode-kind u)
+                        (:program (%pc-program u std only))
+                        (:unit-spec (%pc-unit-spec u std))
+                        (:unit-impl (%pc-unit-impl u std only)))))
+              ;; the classes the unit defines come first (not when one routine is recompiled alone)
+              (setq forms (append forms (if only nil (reverse *pc-class-forms*)) fs))))))
       (let ((errs (sort (copy-list *pc-errors*) #'< :key (lambda (c) (or (pascal-error-start c) 0)))))
         (values (if errs nil forms) errs selected)))))
 
@@ -1302,7 +1357,7 @@ that routine (incremental compilation)."
                  (:unit-impl (caddr (pnode-args unit)))
                  (t nil))))
     (dolist (r (getf decls :routines) nil)
-      (when (and (<= (pnode-start r) offset) (<= offset (pnode-end r)) (not (member (pnode-args-directive r) '(:forward :lisp))))
+      (when (and (<= (pnode-start r) offset) (<= offset (pnode-end r)) (not (member (pnode-args-directive r) '(:forward :lisp :generic))))
         (return r)))))
 
 (defun pascal-ensure-package (name)

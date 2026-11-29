@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **Objects in Pascal.** `%include clos` adds classes, generic functions and methods to the Pascal Tool Kit, compiled
+  into CLOS through the layer the C Tool Kit uses (`:doc pascal-manual`, "Objects"; `examples/pascal/shapes.pas`).
+  `circle = CLASS (shape) r : real := 1.0 END` declares a class with fields, initial values and (multiple) inheritance;
+  `GENERIC FUNCTION area (s : shape) : real;` a generic function; `METHOD FUNCTION area (c : circle) : real; ...` its
+  methods, chosen by the classes of all object arguments, with `BEFORE`, `AFTER` and `AROUND` methods and `inherited`.
+  Objects are references, made with `new`; `IS` tests a class and `AS` converts to a subclass, checked at run time;
+  `WITH` works on objects; a field read before it has a value, a field of `nil` and a failed `AS` are run-time errors.
+  Classes and generic functions can be shared through units. The words are reserved only after the include; Pascal
+  mode indents class declarations.
+
 * **Objects in C.** `#include <clos.h>` adds classes, generic functions and methods to the C Tool Kit, compiled into
   CLOS (`:doc c-manual`, "Objects"; `examples/c/shapes.c`). `class circle : shape { double r = 1.0; };` defines a class
   with slots, initial values and (multiple) inheritance; `generic double area(shape *s);` a generic function;

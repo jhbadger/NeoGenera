@@ -11,6 +11,7 @@ so Pascal shares Lisp's data, numeric library, debugger and editor.
 | `10-parser.lisp` | recursive descent to a list AST `(kind start end . args)`; syntax errors are collected with recovery |
 | `20-runtime.lisp` | the run-time library: checks, sets, values, files, `write` formatting, interactive input |
 | `30-compiler.lisp` | types, scopes, checking and code generation |
+| `35-pascal-clos.lisp` | objects after `%include clos`: classes, generic functions, methods, `new`, `is`, `as`, `inherited` |
 | `40-toolkit.lisp` | programs, `pascal-execute`, compiling strings and files, warnings, `def-program`, commands, package `PASCAL` |
 | `50-editor.lisp` | Pascal mode |
 
@@ -52,3 +53,20 @@ Pascal mode uses the editor's mode properties (`mode-keymap`, `mode-name`, `line
 `before-self-insert`, `after-self-insert`) and `*auto-mode-alist*`. Language-unit commands parse the buffer (cached on its
 text) and work from the AST's offsets; indentation and construct matching scan code tokens line by line, using the
 colouring's cached comment state, so they work on text that does not parse.
+
+## Objects (`%include clos`)
+
+`%include clos` is built into the lexer: it reads no file but makes `class`, `generic`, `method`, `inherited`, `is` and
+`as` reserved words from there on; `pascal-tokenize` and `pascal-parse` return a further value saying whether it was
+seen, and `pascal-translate` then predeclares `object` and `classname`. A class is a type of kind `:class` (`pt-tag` its
+Lisp class name, `pt-params` its superclasses, `pt-fields` its own slots as `(name symbol type)`, `pt-target` `:defined`
+once laid out), declared only by name in a `TYPE` section so that it has a Lisp name. Class types are reference types:
+`c.f` compiles to `lclos-slot`/`lclos-set-slot`, `WITH` binds the object and gives each slot a `:slot` variable, `AS` and a
+conversion from `lispobject` compile to `lclos-cast`, and `new` to `make-instance`. A class's `defclass` goes into
+`*pc-class-forms*`, which `pascal-translate` puts before the unit's other forms. `generic` and `method` parse as routines
+with the directives `:generic` and `:method` (the qualifier in the routine node's Lisp-name position); a generic function is
+a `prinfo` called like any routine, compiled to `defgeneric`, and a method is compiled by `%pc-routine-body` like a routine
+whose `prinfo-generic` is the generic function (so the function's name is its result), then wrapped in `defmethod` with
+specializers from its value parameters. `*pc-method*` lets `inherited` compile to `call-next-method`. A unit specification
+keeps `%include clos` in the text it stores, so it is rebuilt correctly when its compiled file is loaded.
+

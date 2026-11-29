@@ -9,6 +9,10 @@
 (pascal-execute 'pascal-user::quadratic :input (make-string-input-stream "1 0 -9"))
 (pascal-execute "sieve")
 
+;; %include clos gives Pascal classes, generic functions and methods, compiled into CLOS.
+(pascal-load-file "examples/pascal/shapes.pas")
+(pascal-execute "shapes")
+
 ;; Top-level routines are Lisp functions named ROUTINE<-PROGRAM.
 (format t "~&From Lisp: 25! = ~D~%" (pascal-user::factorial<-factor 25))
 

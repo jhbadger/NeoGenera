@@ -62,6 +62,7 @@
     "lisp/pascal/10-parser.lisp"
     "lisp/pascal/20-runtime.lisp"
     "lisp/pascal/30-compiler.lisp"
+    "lisp/pascal/35-pascal-clos.lisp"
     "lisp/pascal/40-toolkit.lisp"
     "lisp/pascal/50-editor.lisp"
     "lisp/fortran/00-ftn-lexer.lisp"

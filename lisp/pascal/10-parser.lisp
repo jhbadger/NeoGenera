@@ -9,7 +9,7 @@
 (in-package :cl)
 
 (defstruct (pparser (:conc-name pp-) (:constructor %make-pparser) (:copier nil))
-  toks (pos 0) (errors nil) source dialect file)
+  toks (pos 0) (errors nil) source dialect file clos)
 
 (defvar *pp* nil "The parser in use.")
 
@@ -86,11 +86,12 @@
 ;;; ---- compilation units ---------------------------------------------------------------------------------
 
 (defun pascal-parse (source &key (dialect *pascal-default-dialect*) file (directory ""))
-  "Parse the Pascal SOURCE: (values units errors), UNITS a list of :PROGRAM, :UNIT-SPEC and :UNIT-IMPL nodes and
-ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
-  (let ((toks (handler-case (pascal-tokenize source :dialect dialect :file file :directory directory)
-                (pascal-syntax-error (c) (return-from pascal-parse (values nil (list c)))))))
-    (let ((*pp* (%make-pparser :toks (coerce toks 'vector) :source source :dialect dialect :file file)) (units nil))
+  "Parse the Pascal SOURCE: (values units errors closp), UNITS a list of :PROGRAM, :UNIT-SPEC and :UNIT-IMPL nodes,
+ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order, and CLOSP true when the text includes clos."
+  (multiple-value-bind (toks closp)
+      (handler-case (pascal-tokenize source :dialect dialect :file file :directory directory)
+        (pascal-syntax-error (c) (return-from pascal-parse (values nil (list c)))))
+    (let ((*pp* (%make-pparser :toks (coerce toks 'vector) :source source :dialect dialect :file file :clos closp)) (units nil))
       (loop
         (when (%pp-is :eof) (return))
         (let ((before (pp-pos *pp*)))
@@ -101,7 +102,7 @@ ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
               (loop (when (or (%pp-is :eof) (%pp-kw :program) (%pp-kw :unit_specification) (%pp-kw :unit_implementation)) (return))
                     (%pp-advance))))
           (when (= before (pp-pos *pp*)) (%pp-advance))))
-      (values (nreverse units) (sort (copy-list (pp-errors *pp*)) #'< :key (lambda (c) (or (pascal-error-start c) 0)))))))
+      (values (nreverse units) (sort (copy-list (pp-errors *pp*)) #'< :key (lambda (c) (or (pascal-error-start c) 0))) closp))))
 
 (defun %pp-compilation-unit ()
   (let ((start (tok-start (%pp-cur))))
@@ -175,7 +176,7 @@ ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
                      (%pp-expect-sym :colon)
                      (let ((ty (%pp-type))) (push (%pp-node :var s names ty) vars)))
                    (%pp-expect-sym :semi))))
-          ((or (%pp-kw :procedure) (%pp-kw :function))
+          ((or (%pp-kw :procedure) (%pp-kw :function) (%pp-kw :generic) (%pp-kw :method))
            (push (%pp-routine headers-only) routines))
           ((eq (tok-kind tk) :template) (%pp-advance) (when (%pp-sym :semi) (%pp-advance)))
           (t (return)))))
@@ -191,8 +192,34 @@ ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
       (%pp-node :block start decls body))))
 
 (defun %pp-routine (headers-only)
-  "procedure/function heading ; then a block, FORWARD, or LISP ['name'] ;"
-  (let* ((start (tok-start (%pp-cur))) (kind (if (%pp-kw :function) :function :procedure)))
+  "procedure/function heading ; then a block, FORWARD, or LISP ['name'] ;
+After %include clos also  generic procedure/function heading ;  (directive :GENERIC, no body) and
+method procedure/function heading ; [before|after|around ;] block ;  (directive :METHOD, the qualifier in the
+LISP-NAME position)."
+  (let ((start (tok-start (%pp-cur))) (prefix nil))
+    (when (or (%pp-kw :generic) (%pp-kw :method)) (setq prefix (tok-value (%pp-advance))))
+    (unless (or (%pp-kw :procedure) (%pp-kw :function))
+      (%pp-error "PROCEDURE or FUNCTION expected after ~(~A~), not ~A" prefix (%pp-describe (%pp-cur))))
+    (if prefix (%pp-object-routine start prefix headers-only) (%pp-plain-routine start headers-only))))
+
+(defun %pp-object-routine (start prefix headers-only)
+  (let ((kind (if (%pp-kw :function) :function :procedure)))
+    (%pp-advance)
+    (let ((name (%pp-ident)) (params :none) (result nil) (qualifier nil) (body nil))
+      (when (%pp-sym :lparen) (setq params (%pp-formal-params)))
+      (when (and (eq kind :function) (%pp-sym :colon)) (%pp-advance) (setq result (%pp-type)))
+      (%pp-expect-sym :semi)
+      (when (eq prefix :method)
+        (when headers-only (%pp-error "A method belongs in a program or a unit implementation, not a unit specification"))
+        (when (and (%pp-is :id) (member (tok-value (%pp-cur)) '("BEFORE" "AFTER" "AROUND") :test #'string=))
+          (setq qualifier (intern (tok-value (%pp-advance)) "KEYWORD"))
+          (%pp-expect-sym :semi))
+        (setq body (%pp-block))
+        (%pp-expect-sym :semi))
+      (%pp-node :routine start kind name params result prefix qualifier body))))
+
+(defun %pp-plain-routine (start headers-only)
+  (let* ((kind (if (%pp-kw :function) :function :procedure)))
     (%pp-advance)
     (let ((name (%pp-ident)) (params :none) (result nil) (body nil) (directive nil) (lisp-name nil))
       (when (%pp-sym :lparen) (setq params (%pp-formal-params)))
@@ -262,6 +289,7 @@ ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
          (%pp-expect-kw :end)
          (%pp-node :record start fields variant)))
       ((%pp-kw :set) (%pp-advance) (%pp-expect-kw :of) (%pp-node :set start (%pp-type)))
+      ((%pp-kw :class) (%pp-advance) (%pp-class-type start))
       ((%pp-kw :file) (%pp-advance)
        (if (%pp-kw :of) (progn (%pp-advance) (%pp-node :file start (%pp-type))) (%pp-node :file start nil)))
       ((%pp-sym :lparen) (%pp-advance)
@@ -279,6 +307,28 @@ ERRORS a list of PASCAL-SYNTAX-ERROR conditions in source order."
          (cond ((%pp-sym :dotdot) (%pp-advance) (%pp-node :subrange start lo (%pp-simple-expression)))
                ((eq (car lo) :id) (%pp-node :named start (car (pnode-args lo))))
                (t (%pp-error-at (%pp-cur) "Type expected"))))))))
+
+(defun %pp-class-type (start)
+  "After CLASS: [(superclass, ...)] fields END, or ; alone (a forward declaration).
+(:CLASS s e supers fields defined), each field (:slot s e names type initial-value-or-nil)."
+  (if (%pp-sym :semi)
+      (%pp-node :class start nil nil nil)
+      (let ((supers nil) (fields nil))
+        (when (%pp-sym :lparen) (%pp-advance) (setq supers (%pp-ident-list)) (%pp-expect-sym :rparen))
+        (loop
+          (unless (%pp-is :id) (return))
+          (let* ((s (tok-start (%pp-cur))) (names (%pp-ident-list)))
+            (%pp-expect-sym :colon)
+            (let* ((ty (%pp-type)) (init (when (%pp-sym :assign) (%pp-advance) (%pp-expression))))
+              (push (%pp-node :slot s names ty init) fields)))
+          (if (%pp-sym :semi) (%pp-advance) (return)))
+        (%pp-expect-kw :end)
+        (%pp-node :class start supers (nreverse fields) t))))
+
+(defun %pp-inherited (start)
+  "INHERITED [(args)]: the next method, with the method's own arguments or with ARGS."
+  (%pp-advance)
+  (%pp-node :inherited start (if (%pp-sym :lparen) (%pp-actual-params) :same)))
 
 (defun %pp-field-list ()
   "Fixed fields then an optional variant part: (values fields variant).
@@ -417,6 +467,7 @@ FIELDS is a list of (:field s e names type); VARIANT is (:variant s e tag-name t
             (unless (member (tok-kind l) '(:int :id)) (%pp-error "Label expected, not ~A" (%pp-describe l)))
             (%pp-advance)
             (%pp-node :goto start (%pp-label-name l))))
+         (:inherited (%pp-inherited start))
          (:leave (%pp-advance) (%pp-node :leave start))
          (:continue (%pp-advance) (%pp-node :continue start))
          (:return (%pp-advance) (%pp-node :return start))
@@ -472,6 +523,7 @@ FIELDS is a list of (:field s e names type); VARIANT is (:variant s e tag-name t
            (let ((op (cdr (assoc (tok-value (%pp-advance)) *pp-relops*))))
              (%pp-node :binop start op l (%pp-simple-expression))))
           ((%pp-kw :in) (%pp-advance) (%pp-node :binop start 'in l (%pp-simple-expression)))
+          ((%pp-kw :is) (%pp-advance) (%pp-node :is start l (%pp-ident)))
           (t l))))
 
 (defun %pp-simple-expression ()
@@ -490,6 +542,7 @@ FIELDS is a list of (:field s e names type); VARIANT is (:variant s e tag-name t
 (defun %pp-term ()
   (let* ((start (tok-start (%pp-cur))) (l (%pp-factor)))
     (loop
+      (when (%pp-kw :as) (%pp-advance) (setq l (%pp-node :as start l (%pp-ident))))
       (let ((op (cond ((%pp-sym :star) '*) ((%pp-sym :slash) '/) ((%pp-kw :div) 'div) ((%pp-kw :mod) 'mod)
                       ((%pp-kw :and) 'and) ((%pp-sym :and) 'and) (t nil))))
         (unless op (return))
@@ -507,10 +560,19 @@ FIELDS is a list of (:field s e names type); VARIANT is (:variant s e tag-name t
       (:template (%pp-advance) (%pp-node :template start (tok-text tk)))
       (:kw (case (tok-value tk)
              (:nil (%pp-advance) (%pp-node :nil start))
+             (:inherited (%pp-inherited start))
              (:not (%pp-advance) (%pp-node :unop start 'not (%pp-factor)))
              (t (%pp-error "Expression expected, not ~A" (%pp-describe tk)))))
       (:sym (case (tok-value tk)
-              (:lparen (%pp-advance) (let ((e (%pp-expression))) (%pp-expect-sym :rparen) (%pp-node :paren start e)))
+              (:lparen (%pp-advance)
+               (let ((e (%pp-expression)))
+                 (%pp-expect-sym :rparen)
+                 (let ((d (%pp-node :paren start e)))
+                   ;; (s as circle).r: a field of a parenthesized object
+                   (loop (if (and (%pp-sym :dot) (eq (tok-kind (%pp-ahead 1)) :id))
+                             (progn (%pp-advance) (setq d (%pp-node :field start d (%pp-ident))))
+                             (return)))
+                   d)))
               (:not (%pp-advance) (%pp-node :unop start 'not (%pp-factor)))
               (:lbrack (%pp-advance)
                (let ((elems nil))

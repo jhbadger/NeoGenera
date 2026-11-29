@@ -19,7 +19,8 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
 * **Quantitative work.** Linear algebra, probability distributions, hypothesis tests, linear and generalized linear models, data frames, text and SVG plots,
   seedable random numbers and a symbolic algebra layer, validated against R and NIST reference values.
 * **The Pascal Tool Kit.** As on Genera, Pascal (ISO and Pascal/VS) compiles into Lisp: bignum integers, checked
-  uninitialised variables and subscripts, units, calls between Pascal and Lisp, and a syntax-directed Pascal mode in the
+  uninitialised variables and subscripts, units, calls between Pascal and Lisp, classes, generic functions and methods
+  compiled into CLOS (`%include clos`), and a syntax-directed Pascal mode in the
   editor with templates, completion and incremental compilation. See `:doc pascal-manual` and `examples/11-pascal.lisp`.
 * **The FORTRAN Tool Kit.** ANSI FORTRAN 77 with the Symbolics extensions compiles into Lisp: arbitrary-size integers, detection of
   uninitialised values, stronger type checks, `DO WHILE`/`ENDDO`/`INCLUDE`, bit operations and binary patterns, packages, full

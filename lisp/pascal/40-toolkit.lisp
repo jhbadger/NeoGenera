@@ -155,12 +155,13 @@ unless :OUTPUT says otherwise.  Returns the program's name."
   (if source (cdr (assoc source *pascal-compiler-warnings* :test #'equal)) (apply #'append (mapcar #'cdr *pascal-compiler-warnings*))))
 
 (defun %pascal-form-names (forms)
-  "The names of what FORMS define: routines, programs and units."
+  "The names of what FORMS define: routines, programs and units, and (with %include clos) classes, generic functions
+and methods."
   (let ((acc nil))
     (dolist (f forms)
       (when (consp f)
         (case (car f)
-          (defun (push (cadr f) acc))
+          ((defun defclass defgeneric defmethod) (pushnew (cadr f) acc))
           ((%pascal-define-program %pascal-note-unit-spec %pascal-note-unit-impl) (push (intern (cadr f) (caddr f)) acc)))))
     (nreverse acc)))
 

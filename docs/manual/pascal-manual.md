@@ -99,6 +99,7 @@ Every ISO facility exists in Pascal/VS. Pascal/VS adds:
 * the operator `xor` on booleans.
 
 Both dialects have the Tool Kit's extensions: `otherwise` in `case` statements and variant records, `%include`,
+objects after `%include clos` (see "Objects"),
 `shortreal`, `single` and `double`, `lispobject` and the `lisp` directive, the second parameter of `reset` and `rewrite`,
 units, conformant array parameters, `&` and `|` as other spellings of `and` and `or`, and long identifiers with
 underscores. `otherwise` is therefore a reserved word in ISO Pascal too. A `case`
@@ -389,10 +390,78 @@ the end of its input should read from a file or a string stream (`:input`).
 
 The source file types are `.pas`, `.pascal` and `.p`. Compiled files are `.nfasl`, like Lisp's.
 
+## Objects: classes, generic functions and methods
+
+`%include clos` adds objects to Pascal. It reads no file: it makes `class`, `generic`, `method`, `inherited`, `is` and
+`as` reserved words from that line on, and declares the type `object` and the function `classname`. A program without
+it may use those words as names. The objects are CLOS objects: a class is a Lisp class, a generic function a Lisp
+generic function and a method a Lisp method, so Lisp can use them, add subclasses and add methods, and the Inspector
+shows them like any instance. (The example uses the `string` type, so it is in the Pascal/VS dialect.)
+
+```pascal
+%include clos
+PROGRAM shapes;
+TYPE
+  shape = CLASS name : string := 'shape' END;      { a field may have an initial value }
+  circle = CLASS (shape) r : real := 1.0 END;       { circle inherits from shape }
+  rect = CLASS (shape) w, h : real END;
+
+GENERIC FUNCTION area (s : shape) : real;           { declare the generic function first }
+GENERIC FUNCTION meet (a, b : shape) : string;
+
+METHOD FUNCTION area (c : circle) : real;  BEGIN area := 3.14159265 * c.r * c.r END;
+METHOD FUNCTION area (r : rect) : real;    BEGIN area := r.w * r.h END;
+METHOD FUNCTION meet (a, b : shape) : string;        BEGIN meet := 'pass by' END;
+METHOD FUNCTION meet (a : circle; b : rect) : string; BEGIN meet := 'rolls off' END;  { chosen by both arguments }
+
+VAR s : shape;
+BEGIN
+  s := new(circle); s.name := 'wheel';
+  writeln(s.name, ' ', area(s):0:3, ' ', meet(s, new(rect)))
+END.
+```
+
+| Construct | Meaning |
+|---|---|
+| `T = CLASS fields END` | A class (in a `TYPE` section of a program or unit). Fields are written as in a record, and each may have an initial value, `r : real := 1.0` |
+| `T = CLASS (S1, S2) fields END` | A class with superclasses (more than one is allowed); it inherits their fields. Redeclaring an inherited field gives it a new initial value, but not a new type |
+| `T = CLASS;` | Declares the class before its definition, later in the same `TYPE` section |
+| `GENERIC FUNCTION f (params) : T;`, `GENERIC PROCEDURE p (params);` | A generic function: the parameters and result every method must agree with |
+| `METHOD FUNCTION f (params) : T; block;` | A method. A value parameter of a class type may name a subclass of the generic function's class there, and the method is chosen by the classes of all such arguments (multiple dispatch) |
+| `METHOD PROCEDURE p (params); BEFORE; block;` | Also `AFTER` and `AROUND`: qualified methods, combined as CLOS's standard method combination does. `BEFORE` and `AFTER` methods are procedures even for a generic function, whose result they do not affect |
+| `inherited`, `inherited(a, b)` | In a primary or `AROUND` method: the next method, with the method's own arguments or new ones; a statement, or a value in a function |
+| `new(c)`, `c := new(circle)` | A new object, with its fields at their initial values |
+| `x IS circle` | True when the object `x` is a `circle` or of a subclass |
+| `x AS circle` | `x` converted to `circle`, checked when the program runs (`nil` stays `nil`) |
+| `classname(x)` | The name of the class of the object `x`, as a string |
+| `object` | The root class: every object, and any `lispobject`, converts to it |
+
+**Objects are references,** as in Object Pascal: a variable of a class type holds an object or `nil`, assignment and
+value parameters share the object, and `c.r` (or `WITH c DO`) reaches its fields. Objects are not disposed of; the
+garbage collector reclaims them. A class converts to any of its superclasses, to `object` and to `lispobject`; the other
+way, to a subclass, needs `AS`. Inside a method, the method's result is assigned with the name of the function, as in
+any function.
+
+**Checks.** A field read before it has a value (it has no initial value and nothing was assigned) is an error that names
+it, as an undefined variable is, and so are a field of `nil`, an `AS` that fails and a call for which no method applies:
+
+```
+s as circle: the object is a rect, not a circle
+  (in Pascal routine shapes, line 12)
+```
+
+**In Lisp**, the class `circle` is the Lisp class `CIRCLE` in the program's package, its field `r` the slot `R` with the
+initarg `:R`, and a generic function `area` of program `shapes` is `AREA<-SHAPES`, like any top-level routine (of a unit
+`u`, `AREA<-U`). Classes and generic functions shared by several programs belong in a unit specification, and their
+methods in the unit implementation or in the programs that use it; compiling one method in the editor replaces just that
+method. Class names are global in the package, so two programs in one package should not declare different classes of
+the same name.
+
 ## Calling Lisp from Pascal
 
 The type **`lispobject`** holds any Lisp object. Its values can only be assigned, passed as arguments and written
-(with `princ`); they are not compared or computed with, and no other type converts to it.
+(with `princ`); they are not compared or computed with, and no other type converts to it except objects (see
+"Objects").
 
 The routine directive **`lisp`**, like `forward`, declares a routine whose body is a Lisp function:
 

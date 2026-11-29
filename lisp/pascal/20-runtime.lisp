@@ -134,7 +134,7 @@
         (:string (if zero "" 'pascal-undefined))
         (t 'pascal-undefined))
       (if zero
-          (case desc (:integer 0) (:real 0d0) (:boolean nil) (:char (code-char 0)) (:enum 0) (:set 0) (:pointer nil)
+          (case desc (:integer 0) (:real 0d0) (:boolean nil) (:char (code-char 0)) (:enum 0) (:set 0) (:pointer nil) (:class nil)
                 (:string "") (:lispobject nil) (t 0))
           (case desc ((:set :lispobject) (if (eq desc :set) 0 nil)) (t 'pascal-undefined)))))
 
