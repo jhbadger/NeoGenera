@@ -252,7 +252,7 @@ form and the reading form."
   (%nsubst-tree new (complement predicate) tree key))
 (defun nsublis (alist tree &key key test test-not)
   "Destructively replace the subtrees of TREE that match a key of ALIST by the corresponding value."
-  (labels ((find-pair (x) (dolist (p alist nil) (when (and p (%satisfies (car p) (%key key x) nil test test-not)) (return p))))
+  (labels ((find-pair (x) (%sublis-pair alist x key test test-not))
            (walk (x) (let ((p (find-pair x)))
                        (cond (p (cdr p))
                              ((consp x) (setf (car x) (walk (car x)) (cdr x) (walk (cdr x))) x)
@@ -1646,3 +1646,124 @@ FROM-END), comparing elements through KEY with TEST; NIL when there is none."
              (error 'type-error :datum elements :expected-type result-type))
            elements)
           (t (replace (make-sequence result-type (length elements)) elements)))))
+
+;;; ---- the full lambda lists of the early list and sequence functions (CLHS 14, 17) --------------------------------
+
+(defun /= (number &rest more-numbers)
+  "True when no two of the numbers are equal."
+  (unless (numberp number) (error 'type-error :datum number :expected-type 'number))
+  (do ((l (cons number more-numbers) (cdr l))) ((null l) t)
+    (dolist (y (cdr l)) (when (= (car l) y) (return-from /= nil)))))
+
+(defun maplist (function list &rest more-lists)
+  "A list of the results of calling FUNCTION on LIST and MORE-LISTS, then on their successive CDRs, until one runs out."
+  (let ((acc nil))
+    (do ((ls (cons list more-lists) (mapcar #'cdr ls)))
+        ((some #'atom ls) (nreverse acc))
+      (push (apply function ls) acc))))
+
+(defun rassoc (item alist &key key test test-not)
+  "The first pair of ALIST whose cdr (through KEY) matches ITEM under TEST or TEST-NOT."
+  (dolist (p alist nil) (when (and p (%satisfies item (cdr p) key test test-not)) (return p))))
+
+(defun adjoin (item list &key key test test-not)
+  "LIST with ITEM added at the front unless it is already there (compared through KEY with TEST or TEST-NOT)."
+  (if (%in-set item list key test test-not) list (cons item list)))
+
+(defun subst (new old tree &key key test test-not)
+  "A copy of TREE with every subtree that matches OLD (through KEY, under TEST or TEST-NOT) replaced by NEW."
+  (%subst-tree new (lambda (y) (%satisfies old y nil test test-not)) tree key))
+
+;; SUBLIS and NSUBLIS call the test with the subtree (through KEY) first and the alist key second
+(defun %sublis-pair (alist x key test test-not)
+  (let ((k (%key key x)))
+    (dolist (p alist nil)
+      (when (and p (cond (test (funcall test k (car p))) (test-not (not (funcall test-not k (car p)))) (t (eql k (car p)))))
+        (return p)))))
+(defun sublis (alist tree &key key test test-not)
+  "A copy of TREE with every subtree that matches a key of ALIST (through KEY, under TEST or TEST-NOT) replaced by the
+corresponding value; unchanged parts are shared."
+  (labels ((find-pair (x) (%sublis-pair alist x key test test-not))
+           (walk (x) (let ((p (find-pair x)))
+                       (cond (p (cdr p))
+                             ((consp x) (let ((a (walk (car x))) (d (walk (cdr x))))
+                                          (if (and (eq a (car x)) (eq d (cdr x))) x (cons a d))))
+                             (t x)))))
+    (walk tree)))
+
+(defun tree-equal (tree-1 tree-2 &key test test-not)
+  "True when TREE-1 and TREE-2 have the same shape and their leaves match under TEST or TEST-NOT (EQL by default)."
+  (cond ((and (consp tree-1) (consp tree-2))
+         (and (tree-equal (car tree-1) (car tree-2) :test test :test-not test-not)
+              (tree-equal (cdr tree-1) (cdr tree-2) :test test :test-not test-not)))
+        ((or (consp tree-1) (consp tree-2)) nil)
+        (t (%satisfies tree-1 tree-2 nil test test-not))))
+
+(defun reduce (function sequence &key key from-end (start 0) end (initial-value nil iv-p))
+  "Combine the elements of SEQUENCE from START to END (through KEY) with the two-argument FUNCTION, from the left (or
+the right, with FROM-END), starting with INITIAL-VALUE when it is given."
+  (let* ((e (%string-bounds sequence start end))
+         (items (if (listp sequence)
+                    (let ((acc nil) (i 0))
+                      (dolist (x sequence) (when (>= i e) (return)) (when (>= i start) (push x acc)) (setq i (+ i 1)))
+                      (nreverse acc))
+                    (let ((acc nil)) (do ((i (- e 1) (- i 1))) ((< i start) acc) (push (aref sequence i) acc))))))
+    (when key (setq items (mapcar key items)))
+    (when from-end (setq items (reverse items)))
+    (cond ((null items) (if iv-p initial-value (funcall function)))
+          (t (let ((acc (if iv-p initial-value (car items))))
+               (dolist (x (if iv-p items (cdr items)) acc)
+                 (setq acc (if from-end (funcall function x acc) (funcall function acc x)))))))))
+
+(defun %remove-matching (pred sequence key start end count from-end)
+  ;; the elements of SEQUENCE except those from START to END that satisfy PRED (through KEY): the first COUNT of them,
+  ;; or the last COUNT with FROM-END; a list of the same kind of sequence
+  (let* ((e (%string-bounds sequence start end))
+         (items (%elt-list sequence))
+         (hits (let ((acc nil) (i 0))
+                 (dolist (x items) (when (and (<= start i) (< i e) (funcall pred (%key key x))) (push i acc)) (setq i (+ i 1)))
+                 (nreverse acc))))
+    (when (and count (< count 0)) (setq count 0))
+    (when (and count (< count (length hits)))
+      (setq hits (if from-end (last hits count) (subseq hits 0 count))))
+    (cond ((null hits) (if (listp sequence) sequence (copy-seq sequence)))
+          (t (let ((keep nil) (i 0))
+               (dolist (x items) (if (and hits (= i (car hits))) (pop hits) (push x keep)) (setq i (+ i 1)))
+               (setq keep (nreverse keep))
+               (if (listp sequence)
+                   keep
+                   (replace (make-array (length keep) :element-type (array-element-type sequence)) keep)))))))
+
+(defun remove-if (predicate sequence &key key from-end (start 0) end count)
+  "A copy of SEQUENCE without the elements from START to END that satisfy PREDICATE (through KEY): all of them, or the
+first COUNT (the last COUNT with FROM-END)."
+  (%remove-matching predicate sequence key start end count from-end))
+(defun remove-if-not (predicate sequence &key key from-end (start 0) end count)
+  "A copy of SEQUENCE without the elements from START to END that do not satisfy PREDICATE (through KEY)."
+  (%remove-matching (complement predicate) sequence key start end count from-end))
+(defun remove (item sequence &key key test test-not from-end (start 0) end count)
+  "A copy of SEQUENCE without the elements from START to END that match ITEM (through KEY, under TEST or TEST-NOT)."
+  (%remove-matching (lambda (y) (%satisfies item y nil test test-not)) sequence key start end count from-end))
+(defun delete-if (predicate sequence &rest keys)
+  "Like REMOVE-IF, but SEQUENCE may be destroyed."
+  (apply #'remove-if predicate sequence keys))
+(defun delete-if-not (predicate sequence &rest keys)
+  "Like REMOVE-IF-NOT, but SEQUENCE may be destroyed."
+  (apply #'remove-if-not predicate sequence keys))
+(defun delete (item sequence &rest keys)
+  "Like REMOVE, but SEQUENCE may be destroyed."
+  (apply #'remove item sequence keys))
+
+;;; ---- backquote as data ------------------------------------------------------------------------------------------
+;;; The reader expands a backquote itself; a QUASIQUOTE form (a nested backquote, or one built by a program) is
+;;; expanded the same way when it is evaluated or compiled.
+
+(defmacro quasiquote (template)
+  "The backquote `TEMPLATE: TEMPLATE with its UNQUOTE (,) and UNQUOTE-SPLICING (,@) parts evaluated."
+  (%bq-expand template))
+
+(defun remove-duplicates (sequence &rest keys &key key test test-not from-end (start 0) end)
+  "A copy of SEQUENCE in which, of the elements from START to END that match each other (through KEY, under TEST or
+TEST-NOT), only the last is kept (the first, with FROM-END)."
+  (declare (ignore key test test-not from-end start end))
+  (apply #'delete-duplicates sequence keys))      ; DELETE-DUPLICATES (above) does not destroy its argument

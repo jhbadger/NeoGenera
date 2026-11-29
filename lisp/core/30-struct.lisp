@@ -41,15 +41,15 @@
                               inherited)
                       own))
          (names (mapcar #'car all))
+         ;; (:predicate) or a bare :predicate means the default name, (:predicate nil) none; the same for :copier
          (predicate (let ((p (assoc :predicate (remove-if-not #'consp options))))
-                      (cond ((and p (null (cdr p))) nil)
-                            (p (cadr p))
-                            (t (%sym-concat name "-P")))))
+                      (if (and p (cdr p)) (cadr p) (%sym-concat name "-P"))))
          (copier (let ((p (assoc :copier (remove-if-not #'consp options))))
-                   (cond ((and p (null (cadr p))) nil)
-                         (p (cadr p))
-                         (t (%sym-concat "COPY-" name)))))
-         (ctor-opts (remove-if-not (lambda (o) (and (consp o) (eq (car o) :constructor))) options))
+                   (if (and p (cdr p)) (cadr p) (%sym-concat "COPY-" name))))
+         ;; (:constructor) or a bare :constructor is the default keyword constructor, (:constructor nil) none
+         (ctor-opts (mapcar (lambda (o) (if (and (consp o) (cdr o)) o (list :constructor (%sym-concat "MAKE-" name))))
+                            (remove-if-not (lambda (o) (or (eq o :constructor) (and (consp o) (eq (car o) :constructor))))
+                                           options)))
          (forms nil))
     (setq forms (list `(%define-struct ',name ',all ',parent)))
     ;; constructors

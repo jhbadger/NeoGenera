@@ -723,6 +723,9 @@ Obj read_form_recursive(Obj stream, int *eof) {
 
 /* ---- primitives for readtables (lisp/core/57-reader.lisp) --------------------------------------------------- */
 
+/* (%bq-expand template): the code a backquoted TEMPLATE stands for, as the reader builds it (for QUASIQUOTE forms
+   that reach the evaluator as data) */
+PRIM(p_bq_expand) { UNUSED_ARGS; return bq(argv[0], 1); }
 PRIM(p_read_standard_macro) {
   /* (%read-standard-macro stream char): what the built-in syntax does for CHAR, which has been read */
   UNUSED_ARGS;
@@ -755,7 +758,7 @@ void init_reader_prims(void) {
   reading_stream = NIL; add_root(&reading_stream);
   defprim_mv("%READ-STANDARD-MACRO", p_read_standard_macro, 2, 2);
   defprim_mv("%READ-STANDARD-DISPATCH", p_read_standard_dispatch, 3, 3);
-  defprim("%READ-DELIMITED-LIST", p_read_delimited_list, 2, 2);
+  defprim("%READ-DELIMITED-LIST", p_read_delimited_list, 2, 2); defprim("%BQ-EXPAND", p_bq_expand, 1, 1);
 }
 
 Obj read_from_cstring(const char *str) {

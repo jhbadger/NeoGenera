@@ -18,20 +18,25 @@
       (error 'simple-package-error :package nil :format-control "There is no package named ~S"
                                    :format-arguments (list designator))))
 
+(defun %name-string (x)
+  ;; the name a string designator gives, as a simple string (a package keeps it, so it must not share a caller's
+  ;; string with a fill pointer)
+  (let ((s (string x))) (if (%advec-p s) (%string-concat s) s)))
+
 (defun %names (x)
   "A list of strings from a string designator or a list of them."
-  (mapcar #'string (if (listp x) x (list x))))
+  (mapcar #'%name-string (if (listp x) x (list x))))
 
 ;;; ---- MAKE-PACKAGE, RENAME-PACKAGE, DELETE-PACKAGE -------------------------------------------------
 
 (defun make-package (name &key nicknames (use nil use-p))
   "Create a package called NAME (a string designator) with the given NICKNAMES.  USE is a list of packages to
 use; it defaults to COMMON-LISP.  A PACKAGE-ERROR is signalled if the name or a nickname is taken."
-  (%make-package (string name) (%names nicknames) (if use-p use (list "COMMON-LISP"))))
+  (%make-package (%name-string name) (%names nicknames) (if use-p use (list "COMMON-LISP"))))
 
 (defun rename-package (package new-name &optional new-nicknames)
   "Change the name and nicknames of PACKAGE.  Returns the package."
-  (%rename-package (%package-arg package) (string new-name) (%names new-nicknames)))
+  (%rename-package (%package-arg package) (%name-string new-name) (%names new-nicknames)))
 
 (defun delete-package (package)
   "Delete PACKAGE: its name is released and its symbols lose their home package.  If other packages use it, a

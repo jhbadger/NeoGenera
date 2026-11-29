@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+* **Packages, keyword arguments, DEFSTRUCT options and backquote.** ansi-test: **92.1% (20,198 of 21,920)**, no crashes or hangs.
+  * **Packages:** `find-package` (and so every package function) accepts a string with a fill pointer, an adjustable
+    or displaced string, or a character as a name; `make-package` and `rename-package` keep a simple copy of it.
+  * **Lambda lists:** `reduce` takes `:start` and `:end`; `remove`, `remove-if`, `remove-if-not` and the `delete`
+    versions take `:start`, `:end`, `:count` with `:from-end`; `subst` and `sublis` take `:key` and `:test-not` (the
+    `sublis` and `nsublis` test sees the subtree first); `rassoc`, `adjoin` and so `pushnew` take `:test-not`;
+    `remove-duplicates` takes them all; `tree-equal` takes `:test`/`:test-not`; `maplist` takes several lists; `/=`
+    takes one number.
+  * **DEFSTRUCT:** `(:constructor)`, `(:predicate)` and `(:copier)` without a name, or as bare keywords, mean the
+    default name (they defined nothing, or no predicate or copier, before).
+  * **QUASIQUOTE** is a macro: a backquote form built by a program, or a nested backquote, expands as the reader's does.
+
 * **Non-simple strings, standard lambda lists, macro environments and three classes.** ansi-test: **90.6% (19,858 of 21,920)**, no crashes or hangs.
   * **Strings:** a character vector with a fill pointer, or one that is adjustable or displaced, is a `string`
     (`stringp`, `typep`, `class-of`), and the reader, `intern`, `parse-integer`, the string streams and the other

@@ -301,6 +301,8 @@ Obj find_package(Obj d) {
   if (IS_TYPE(d, T_PACKAGE)) return d;
   Obj s = d;
   if (SYMBOLP(d)) s = SYM_NAME(d);
+  else if (CHARP(d)) { uint32_t c = (uint32_t)CHAR_CODE(d); s = make_string_codes(&c, 1); }   /* a string designator */
+  else s = simple_str(d);                                    /* a string with a fill pointer, adjustable or displaced */
   if (!STRINGP(s)) return NIL;
   for (Obj l = all_packages; CONSP(l); l = CDR(l))
     if (pkg_name_is(CAR(l), s)) return CAR(l);
