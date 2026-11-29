@@ -37,7 +37,7 @@
 (defun %cc-checked (form type name)
   "FORM (reading a variable of TYPE) with the check that it has been given a value."
   (if (and *c-check-uninitialized* (%ct-scalar-p type) (or (symbolp form) (consp form)) (not (null form))
-           (not (and (consp form) (member (car form) '(%cr-aref %cr-load %cr-loadi %cr-load-at quote)))))
+           (not (and (consp form) (member (car form) '(%cr-aref %cr-load %cr-loadi %cr-load-at quote lclos-slot)))))
       `(%cchk ,form ,name)
       form))
 
@@ -79,6 +79,7 @@
       (:member (%cc-member node env nil))
       (:arrow (%cc-member node env t))
       (:call (%cc-call node env))
+      (:make (%cc-make node env))
       (:cast (%cc-cast node env))
       (:sizeof-expr (let ((ty (let ((*cc-constant* nil) (*cc-errors* *cc-errors*)) (nth-value 1 (%cc-expr-raw (car args) env)))))
                       (values (%ct-size-of ty node) +ct-ulong+)))
@@ -133,6 +134,7 @@
          (unless (%ct-pointer-p pt) (%cc-error node "* needs a pointer, not ~A" (%ct-describe pt)))
          (let ((target (ct-target pt)) (tmp (%cc-temp "P")))
            (when (%ct-void-p target) (%cc-error node "A void * cannot be dereferenced"))
+           (%cc-no-object-memory pt node "*")
            (when (%ct-function-p target) (%cc-error node "A function is not a variable"))
            (values (list (list tmp p)) `(%cr-load ,tmp) (lambda (v) `(%cr-store ,tmp ,v)) target))))
       (:index
@@ -149,10 +151,12 @@
                (:pointer
                 (let ((target (ct-target at)))
                   (when (%ct-void-p target) (%cc-error node "A void * cannot be subscripted"))
+                  (%cc-no-object-memory at node "[]")
                   (values (list (list ta a) (list ti i)) `(%cr-loadi ,ta ,ti) (lambda (v) `(%cr-storei ,ta ,ti ,v)) target)))
                (t (%cc-error node "~A is not an array or a pointer" (%cc-name-of (car args)))))))))
       ((:member :arrow)
-       (multiple-value-bind (s st) (%cc-record-operand node env (eq (car node) :arrow))
+       (multiple-value-bind (s st obj) (%cc-record-operand node env (eq (car node) :arrow))
+         (when obj (return-from %cc-place (%cc-slot-place node s st)))
          (let* ((f (%cc-field st (cadr args) node)) (k (cfield-index f)) (tmp (%cc-temp "S")) (fty (cfield-type f))
                 (bits (cfield-bits f)))
            (values (list (list tmp s)) `(svref ,tmp ,k)
@@ -175,14 +179,17 @@
     (if (and signed (logbitp (- bits 1) u)) (- u (ash 1 bits)) u)))
 
 (defun %cc-record-operand (node env arrowp)
-  "(values form type) of the struct operand of . or ->."
+  "(values form type objectp) of the struct operand of . or ->; for -> on an object pointer, the pointer's form, its
+class and T."
   (let ((x (cnode-arg node 0)))
     (if arrowp
         (multiple-value-bind (p pt) (%cc-expr x env)
+          (when (%cc-class-pointer-p pt) (return-from %cc-record-operand (values p (ct-target pt) t)))
           (unless (and (%ct-pointer-p pt) (%ct-record-p (ct-target pt)))
             (%cc-error node "-> needs a pointer to a struct or union, not ~A" (%ct-describe pt)))
           (values `(%cr-load-record ,p) (ct-target pt)))
         (multiple-value-bind (s st) (%cc-expr-raw x env)
+          (when (%cc-class-pointer-p st) (%cc-error node "~A is an object: its slots are reached with ->" (%cc-name-of x)))
           (unless (%ct-record-p st) (%cc-error node ". needs a struct or union, not ~A" (%ct-describe st)))
           (values (if (and (consp s) (eq (car s) '%cchk)) (cadr s) s) st)))))
 
@@ -223,7 +230,12 @@
   (cond ((eq tree sym) 1) ((consp tree) (+ (%cc-count-occurrences sym (car tree)) (%cc-count-occurrences sym (cdr tree)))) (t 0)))
 
 (defun %cc-member (node env arrowp)
-  (multiple-value-bind (s st) (%cc-record-operand node env arrowp)
+  (multiple-value-bind (s st obj) (%cc-record-operand node env arrowp)
+    (when obj
+      (return-from %cc-member
+        (multiple-value-bind (b r w ty) (%cc-slot-place node s st)
+          (declare (ignore w))
+          (values (%cc-simplify-let `(let* ,b ,r)) ty))))
     (let* ((f (%cc-field st (cnode-arg node 1) node)) (fty (cfield-type f)) (r `(svref ,s ,(cfield-index f))))
       (values (if (%ct-aggregate-p fty) r (%cc-checked r fty (%cc-name-of node))) fty))))
 
@@ -231,6 +243,7 @@
   (multiple-value-bind (p pt) (%cc-expr (cnode-arg node 0) env)
     (unless (%ct-pointer-p pt) (%cc-error node "* needs a pointer, not ~A" (%ct-describe pt)))
     (let ((target (ct-target pt)))
+      (%cc-no-object-memory pt node "*")
       (cond ((%ct-function-p target) (values p target))
             ((%ct-void-p target) (%cc-error node "A void * cannot be dereferenced"))
             (t (values `(%cr-load ,p) target))))))
@@ -259,10 +272,11 @@
            (unless (%ct-integer-p it) (%cc-error x "A subscript must be an integer"))
            (case (ct-kind at)
              (:array (values `(%cr-addr ,a ,i) (%ct-pointer (ct-elem at))))
-             (:pointer (values `(%cr-ptr+ ,a ,i) at))
+             (:pointer (%cc-no-object-memory at x "[]") (values `(%cr-ptr+ ,a ,i) at))
              (t (%cc-error x "~A is not an array or a pointer" (%cc-name-of (cnode-arg x 0))))))))
       ((:member :arrow)
-       (multiple-value-bind (s st) (%cc-record-operand x env (eq (car x) :arrow))
+       (multiple-value-bind (s st obj) (%cc-record-operand x env (eq (car x) :arrow))
+         (when obj (%cc-error x "The address of the slot ~A cannot be taken: slots are not C memory" (%cc-name-of x)))
          (let ((f (%cc-field st (cnode-arg x 1) x)))
            (when (cfield-bits f) (%cc-error x "The address of a bit-field cannot be taken"))
            (values `(cons ,s ,(cfield-index f)) (%ct-pointer (cfield-type f))))))
@@ -311,6 +325,8 @@
          (case fk
            (:pointer
             (let ((tt (ct-target to)))
+              (if (or (%cc-class-pointer-p to) (%cc-class-pointer-p from))
+                  (return-from %cc-convert (%cc-object-convert form from to node explicit)))
               (if (and (%ct-void-pointer-p from) (not (member (ct-kind tt) '(:void :function))) (not (%ct-char-like-p tt))
                        (or (not (%ct-record-p tt)) (ct-complete tt)) (ct-size tt) (not (null form)))
                   `(%cr-retype ,form ',(%ct-desc tt) ,(ct-size tt))
@@ -326,6 +342,7 @@
 (defun %cc-pointer-compatible-p (from to)
   (let ((a (ct-target from)) (b (ct-target to)))
     (or (%ct-void-p a) (%ct-void-p b) (%ct-same a b)
+        (and (eq (ct-kind a) :class) (eq (ct-kind b) :class) (or (%cc-subclass-p a b) (%cc-subclass-p b a)))
         (and (%ct-integer-p a) (%ct-integer-p b) (= (ct-size a) (ct-size b))))))
 
 (defun %cc-assign-convert (form from to node what &optional fresh)
@@ -336,6 +353,8 @@
         ((and (%ct-arith-p from) (%ct-arith-p to)) (%cc-convert form from to node))
         ((eq tk :pointer)
          (cond ((%cc-null-constant-p form from) nil)
+               ((and (eq fk :pointer) (or (%cc-class-pointer-p to) (%cc-class-pointer-p from)))
+                (%cc-object-assign form from to node what))
                ((eq fk :pointer)
                 (unless (%cc-pointer-compatible-p from to)
                   (%cc-warn node "~A: ~A is converted to ~A" what (%ct-describe from) (%ct-describe to)))
@@ -394,6 +413,7 @@
       ((and (eq op :plus) (%ct-integer-p lt) (%ct-pointer-p rt)) (%cc-pointer-step rf rt lf node))
       ((and (eq op :minus) (%ct-pointer-p lt) (%ct-integer-p rt)) (%cc-pointer-step lf lt (%cc-fold `(- ,rf)) node))
       ((and (eq op :minus) (%ct-pointer-p lt) (%ct-pointer-p rt))
+       (%cc-no-object-memory lt node "Pointer subtraction")
        (unless (%ct-same (ct-target lt) (ct-target rt)) (%cc-error node "Subtraction of pointers to different types (~A and ~A)" (%ct-describe lt) (%ct-describe rt)))
        (values `(%cr-ptr- ,lf ,rf) +ct-long+))
       ((not (and (%ct-arith-p lt) (%ct-arith-p rt))) (bad))
@@ -421,6 +441,7 @@
   (let ((target (ct-target pt)))
     (when (%ct-void-p target) (%cc-error node "Arithmetic on a void * (the size of the objects is unknown)"))
     (when (%ct-function-p target) (%cc-error node "Arithmetic on a function pointer"))
+    (%cc-no-object-memory pt node "Pointer arithmetic")
     (values (if (eql n 0) p `(%cr-ptr+ ,p ,n)) pt)))
 
 (defun %cc-test (node env)
@@ -528,7 +549,7 @@
              (step (case (ct-kind ty)
                      (:int (if (%ct-bool-p ty) (if inc 1 `(if (eql ,old 0) 1 0)) (%cc-wrap `(,(if inc '+ '-) ,old 1) ty)))
                      (:float `(,(if inc '+ '-) ,old 1d0))
-                     (:pointer (when (member (ct-kind (ct-target ty)) '(:void :function)) (%cc-error node "++ or -- on ~A" (%ct-describe ty)))
+                     (:pointer (when (member (ct-kind (ct-target ty)) '(:void :function :class)) (%cc-error node "++ or -- on ~A" (%ct-describe ty)))
                       `(%cr-ptr+ ,old ,(if inc 1 -1)))
                      (t (%cc-error node "++ or -- needs a number or a pointer, not ~A" (%ct-describe ty))))))
         (values `(let* (,@b (,old ,(%cc-checked r ty (%cc-name-of x))) (,new ,step))
@@ -600,7 +621,8 @@
 
 (defun %cc-builtin-special (name)
   (member name '("__builtin_va_start" "__builtin_va_arg" "__builtin_va_end" "__builtin_va_copy" "__builtin_offsetof"
-                 "__builtin_expect" "__builtin_lisp_call")
+                 "__builtin_expect" "__builtin_lisp_call"
+                 "__builtin_clos_next" "__builtin_clos_next_p" "__builtin_clos_is_a" "__builtin_clos_class_name")
           :test #'string=))
 
 (defun %cc-special-call (name node args env)
@@ -625,6 +647,7 @@
        (let* ((ty (%cc-typename-type (car args) env)) (mem (cadr args)))
          (unless (and (%ct-record-p ty) (eq (car mem) :id)) (%cc-error node "offsetof needs a struct type and a member name"))
          (values (cfield-offset (%cc-field ty (cnode-arg mem 0) node)) +ct-ulong+)))
+      ((%string-starts-with-p name "__builtin_clos_") (%cc-clos-special-call name node args env))
       (t (%cc-error node "~A is not available" name)))))
 
 ;;; ---- initializers ---------------------------------------------------------------------------------------------

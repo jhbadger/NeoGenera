@@ -112,8 +112,14 @@ ERRORS a list of C-SYNTAX-ERROR conditions (preprocessor warnings among them) in
 (defun %cy-external-declaration ()
   (let ((start (%cy-start)))
     (cond
-      ((%cy-is :pragma) (let ((tk (%cy-advance))) (list :pragma (ctok-start tk) (ctok-end tk) (ctok-value tk))))
+      ((%cy-is :pragma)
+       (let ((tk (%cy-advance)))
+         ;; #pragma clos (from <clos.h>) makes object the type of any object
+         (when (equal (car (ctok-value tk)) "clos") (%cy-declare-name "object" :typedef))
+         (list :pragma (ctok-start tk) (ctok-end tk) (ctok-value tk))))
       ((%cy-p :semi) (%cy-advance) nil)
+      ((%cy-kw :generic) (%cy-generic start))
+      ((%cy-kw :method) (%cy-method start))
       (t
        (let ((specs (%cy-declaration-specifiers t)))
          (when (and (null (cspecs-types specs)) (null (cspecs-storage specs)) (null (cspecs-quals specs))
@@ -178,6 +184,76 @@ ERRORS a list of C-SYNTAX-ERROR conditions (preprocessor warnings among them) in
     (%cy-expect :semi)
     (%cy-node :decl start specs (nreverse items))))
 
+;;; ---- the object extension (<clos.h>) ----------------------------------------------------------------------------
+;;;
+;;; generic T f(params);                          (:GENERIC s e specs declarator)
+;;; method [before|after|around] T f(params) {}  (:METHOD s e qualifier specs declarator kr body)
+;;; class C [: S1, S2] { T slot [= init]; ... }  a :CLASS-SPEC type specifier (see %CY-CLASS-SPEC)
+
+(defun %cy-generic (start)
+  (%cy-advance)
+  (let* ((specs (%cy-declaration-specifiers nil)) (d (progn (when (null (cspecs-types specs)) (%cy-error "The result type of the generic function is missing"))
+                                                         (%cy-declarator :named))))
+    (%cy-declare-name (%cy-declarator-name d) :object)
+    (%cy-expect :semi)
+    (%cy-node :generic start specs d)))
+
+(defun %cy-method (start)
+  (%cy-advance)
+  (let ((qualifier (and (%cy-is :id) (member (ctok-value (%cy-cur)) '("before" "after" "around") :test #'string=)
+                        (not (%cy-typedef-name-p (ctok-value (%cy-cur))))
+                        (intern (string-upcase (ctok-value (%cy-advance))) "KEYWORD"))))
+    (let ((specs (%cy-declaration-specifiers nil)))
+      (when (null (cspecs-types specs)) (%cy-error "The result type of the method is missing"))
+      (let ((d (%cy-declarator :named)))
+        (let ((f (%cy-name-derivation d)))
+          (unless (and f (eq (car f) :dfunc) (%cy-p :lbrace))
+            (%cy-error "A method needs a parameter list and a body, as a function definition has")))
+        (let ((fn (%cy-function-definition start specs d)))
+          (list* :method start (cnode-end fn) qualifier (cnode-args fn)))))))
+
+(defun %cy-class-spec ()
+  "class TAG [: SUPER, ...] [{ members }]: (:CLASS-SPEC s e tag supers members defined), each member
+(:SLOT s e specs declarator initializer).  TAG becomes a type name, as in C++."
+  (let ((start (%cy-start)) (supers nil) (members nil) (defined nil))
+    (%cy-advance)
+    (let ((tag (%cy-ident)))
+      (%cy-declare-name tag :typedef)
+      (when (%cy-p :colon)
+        (%cy-advance)
+        (loop (push (%cy-ident) supers) (if (%cy-p :comma) (%cy-advance) (return))))
+      (when (%cy-p :lbrace)
+        (%cy-advance) (setq defined t)
+        (loop
+          (when (or (%cy-p :rbrace) (%cy-is :eof)) (return))
+          (handler-case
+              (let* ((s (%cy-start)) (specs (%cy-declaration-specifiers nil)))
+                (when (null (cspecs-types specs)) (%cy-error "Slot declaration expected, not ~A" (%cy-describe (%cy-cur))))
+                (loop
+                  (let* ((d (%cy-declarator :named)) (init (when (%cy-p :assign) (%cy-advance) (%cy-initializer))))
+                    (push (%cy-node :slot s specs d init) members))
+                  (if (%cy-p :comma) (%cy-advance) (return)))
+                (%cy-expect :semi))
+            (c-syntax-error (c) (%cy-note-error c) (%cy-skip-to '(:semi :rbrace)) (when (%cy-p :semi) (%cy-advance)))))
+        (%cy-expect :rbrace))
+      (when (and supers (not defined)) (%cy-error "The superclasses of ~A are given without its slots ({ })" tag))
+      (%cy-node :class-spec start tag (nreverse supers) (nreverse members) defined))))
+
+(defun %cy-make-args (start)
+  "After make(: the class and the slot initializers, \".slot = value\": (:MAKE s e typename ((slot . expr) ...))."
+  (let ((tn (%cy-type-name)) (inits nil))
+    (loop
+      (unless (%cy-p :comma) (return))
+      (%cy-advance)
+      (let ((s (%cy-start)))
+        (unless (%cy-p :dot) (%cy-error "make: \".slot = value\" expected, not ~A" (%cy-describe (%cy-cur))))
+        (%cy-advance)
+        (let ((name (%cy-ident)))
+          (%cy-expect :assign)
+          (push (list name (%cy-assignment) s) inits))))
+    (%cy-expect :rparen)
+    (%cy-node :make start tn (nreverse inits))))
+
 (defun %cy-declaration ()
   "A declaration inside a block (its specifiers come first)."
   (let* ((start (%cy-start)) (specs (%cy-declaration-specifiers nil)))
@@ -194,13 +270,13 @@ ERRORS a list of C-SYNTAX-ERROR conditions (preprocessor warnings among them) in
 (defun %cy-starts-declaration-p (&optional (tk (%cy-cur)))
   "True when TK can begin declaration specifiers."
   (case (ctok-kind tk)
-    (:kw (member (ctok-value tk) (append *cy-storage-classes* *cy-qualifiers* *cy-type-keywords* '(:struct :union :enum :inline))))
+    (:kw (member (ctok-value tk) (append *cy-storage-classes* *cy-qualifiers* *cy-type-keywords* '(:struct :union :enum :inline :class))))
     (:id (%cy-typedef-name-p (ctok-value tk)))
     (t nil)))
 
 (defun %cy-starts-type-name-p (&optional (tk (%cy-cur)))
   (case (ctok-kind tk)
-    (:kw (member (ctok-value tk) (append *cy-qualifiers* *cy-type-keywords* '(:struct :union :enum))))
+    (:kw (member (ctok-value tk) (append *cy-qualifiers* *cy-type-keywords* '(:struct :union :enum :class))))
     (:id (%cy-typedef-name-p (ctok-value tk)))
     (t nil)))
 
@@ -223,6 +299,7 @@ ERRORS a list of C-SYNTAX-ERROR conditions (preprocessor warnings among them) in
           ((and (eq (ctok-kind tk) :kw) (member (ctok-value tk) '(:struct :union)))
            (push (%cy-struct-spec) types))
           ((%cy-tok-p tk :kw :enum) (push (%cy-enum-spec) types))
+          ((%cy-tok-p tk :kw :class) (push (%cy-class-spec) types))
           ((and (eq (ctok-kind tk) :id) (null types) (%cy-typedef-name-p (ctok-value tk))
                 ;; "T x" or "T *x": a typedef name; but in "int T;" T is redeclared
                 )
@@ -536,6 +613,8 @@ ERRORS a list of C-SYNTAX-ERROR conditions (preprocessor warnings among them) in
     (cond
       ((%cy-p :lbrack) (%cy-advance)
        (let ((i (%cy-expression))) (%cy-expect :rbrack) (setq e (%cy-node :index start e i))))
+      ((and (%cy-p :lparen) (eq (car e) :id) (equal (cnode-arg e 0) "__builtin_clos_make"))
+       (%cy-advance) (setq e (%cy-make-args start)))
       ((%cy-p :lparen) (%cy-advance)
        (let ((args nil))
          (unless (%cy-p :rparen)

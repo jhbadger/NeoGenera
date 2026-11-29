@@ -42,6 +42,10 @@
 
 (defun c-reserved-word-p (name) (and (gethash name *c-keyword-table*) t))
 
+(defparameter *c-clos-keywords* '(("class" . :class) ("generic" . :generic) ("method" . :method))
+  "The reserved words of the object extension: reserved only after #pragma clos (which <clos.h> contains), so a
+program that does not include <clos.h> may use them as names.")
+
 (defparameter *c-punctuators*
   '(("<<=" . :shl-assign) (">>=" . :shr-assign) ("..." . :ellipsis)
     ("->" . :arrow) ("++" . :inc) ("--" . :dec) ("<<" . :shl) (">>" . :shr) ("<=" . :le) (">=" . :ge) ("==" . :eq)
@@ -326,7 +330,7 @@ given by an octal or hexadecimal escape (a byte, not a character)."
   (let ((toks (butlast (%cx-raw-lex (format nil "~A ~A" name (or text "")) "<command line>"))))
     (%cx-define cpp toks (car toks))))
 
-(defun %cx-param-index (m name) (and (cmacro-params m) (position name (cmacro-params m) :test #'string=)))
+(defun %cx-param-index (m name) (and (listp (cmacro-params m)) (position name (cmacro-params m) :test #'string=)))
 
 (defun %cx-define (cpp toks at)
   "#define with the tokens TOKS after the directive name."
@@ -700,11 +704,12 @@ returns tokens to splice into the stream (for #include), or NIL."
 errors.  Kinds: :ID (value the name), :KW (a keyword), :INT (value (number . type)), :FLOAT (value (number . type)),
 :CHAR (value the int), :STR (value a list of bytes), :PUNCT (a keyword), :PRAGMA (a list of strings), :EOF."
   (multiple-value-bind (toks errors) (c-preprocess source :file file :directory directory)
-    (let ((out nil))
+    (let ((out nil) (clos nil))
       (dolist (tk toks)
         (handler-case
             (case (ctok-kind tk)
-              (:id (let ((kw (gethash (ctok-text tk) *c-keyword-table*)))
+              (:id (let ((kw (or (gethash (ctok-text tk) *c-keyword-table*)
+                                 (and clos (cdr (assoc (ctok-text tk) *c-clos-keywords* :test #'string=))))))
                      (if kw (progn (setf (ctok-kind tk) :kw (ctok-value tk) kw)) (setf (ctok-value tk) (ctok-text tk)))
                      (push tk out)))
               (:num (multiple-value-bind (kind v type) (%cx-parse-number tk)
@@ -713,6 +718,7 @@ errors.  Kinds: :ID (value the name), :KW (a keyword), :INT (value (number . typ
               (:char (setf (ctok-value tk) (%cx-char-value tk)) (push tk out))
               (:str (setf (ctok-value tk) (%cx-string-bytes tk)) (push tk out))
               (:other (%cx-error-at tk "Unexpected character ~A" (ctok-text tk)))
+              (:pragma (when (equal (car (ctok-value tk)) "clos") (setq clos t)) (push tk out))
               (t (push tk out)))
           (c-syntax-error (c) (push c errors))))
       (values (coerce (nreverse out) 'vector) errors))))

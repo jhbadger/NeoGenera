@@ -251,6 +251,133 @@ int main(int argc, char **argv) { printf(\"argc=%d %s\\n\", argc, argv[2]); retu
 
 ;;; ---- units, files and Lisp ---------------------------------------------------------------------------------------
 
+(defparameter *c-shapes*
+  "#include <stdio.h>
+#include <clos.h>
+class shape { char *name; };
+class circle : shape { double r = 1.0; };
+class rect : shape { double w, h; };
+generic double area(shape *s);
+generic void describe(shape *s);
+method double area(circle *c) { return 3.0 * c->r * c->r; }
+method double area(rect *r) { return r->w * r->h; }
+method void describe(shape *s) { printf(\"%s %g\", s->name, area(s)); }
+method before void describe(shape *s) { printf(\"[%s] \", class_name(s)); }
+method around void describe(circle *c) { printf(\"<\"); call_next_method(); printf(\">\"); }
+method after void describe(shape *s) { printf(\";\"); }
+")
+
+(defun c-shapes (body) (c-run (format nil "~A~A" *c-shapes* body)))
+(defun c-shapes-error (body) (c-run-error (format nil "~A~A" *c-shapes* body)))
+(defun c-shapes-errors (body) (mapcar #'c-error-message (c-errors (format nil "~A~A" *c-shapes* body))))
+
+(deftest c-objects
+  ;; classes, make, inheritance, dispatch and the standard method combination
+  (is-equal "<[circle] disk 12;>[rect] box 7;<[circle] unit 3;>"
+            (c-shapes "int main(void) {
+  shape *s[3] = { make(circle, .name = \"disk\", .r = 2.0), make(rect, .name = \"box\", .w = 2, .h = 3.5), make(circle, .name = \"unit\") };
+  for (int i = 0; i < 3; i++) describe(s[i]);
+  return 0; }"))
+  ;; checked downcasts, is_a, slots as places
+  (is-equal "1 0 300 4"
+            (c-shapes "int main(void) { shape *s = make(circle); rect *t = make(rect, .w = 1, .h = 1);
+  circle *c = (circle *) s; c->r = 10; t->w += 3;
+  printf(\"%d %d %g %g\", is_a(s, circle), is_a(t, circle), area(c), t->w); return 0; }"))
+  ;; multiple dispatch, next_method_p, call_next_method with arguments, multiple inheritance, object
+  (is-equal "11 2 0 | named gold thing | 2 badge 1 | 5"
+            (c-shapes "generic int collide(shape *a, shape *b);
+method int collide(shape *a, shape *b) { return 0; }
+method int collide(circle *a, rect *b) { return 1 + 10 * next_method_p() + 100 * call_next_method(); }
+method int collide(rect *a, circle *b) { return 2; }
+class named { char *label = \"none\"; };
+class badge : circle, named { int n; };
+generic void show(object x);
+method void show(object x) { printf(\"thing\"); }
+method void show(named *x) { printf(\"named %s \", x->label); call_next_method(); }
+generic int twice(shape *s, int n);
+method int twice(shape *s, int n) { return n; }
+method int twice(circle *s, int n) { return 2 + call_next_method(s, n + 1); }
+int main(void) {
+  shape *c = make(circle), *r = make(rect);
+  printf(\"%d %d %d | \", collide(c, r), collide(r, c), collide(c, c));
+  badge *b = make(badge, .r = 2, .label = \"gold\");
+  show(b); printf(\" | \");
+  object o = b;
+  printf(\"%g %s %d | %d\", b->r, class_name(o), is_a(o, named), twice(c, 2));
+  return 0; }"))
+  ;; struct and array slots are fresh for every object and copied on assignment
+  (is-equal "5 3 7"
+            (c-run "#include <stdio.h>
+#include <clos.h>
+struct pt { int x, y; };
+class poly { struct pt pts[3]; int n = 0; struct pt origin; };
+int main(void) { poly *p = make(poly), *q = make(poly); struct pt o = {7, 8};
+  p->pts[1].x = 5; p->n++; p->n += 2; p->origin = o; o.x = 0; q->n = 9;
+  printf(\"%d %d %d\", p->pts[1].x, p->n, p->origin.x); return 0; }"))
+  ;; run-time checks
+  (is (c-has (c-shapes-error "int main(void) { shape *s = make(rect); circle *c = (circle *) s; return 0; }")
+             "the object is a rect, not a circle"))
+  (is (c-has (c-shapes-error "int main(void) { rect *r = make(rect, .w = 1); printf(\"%g\", r->h); return 0; }")
+             "r->h is used before it has been given a value"))
+  (is (c-has (c-shapes-error "int main(void) { rect *r = NULL; r->w = 1; return 0; }") "the object pointer is null"))
+  (is (c-has (c-shapes-error "class tri : shape { }; int main(void) { printf(\"%g\", area(make(tri))); return 0; }")
+             "No applicable method"))
+  ;; compile-time checks
+  (let ((errs (c-shapes-errors "class other { int x; };
+circle c;
+method double perimeter(circle *c) { return 0; }
+method double area(other *o) { return 0; }
+method before double area(circle *c) { return call_next_method(); }
+method int area(rect *r) { return 0; }
+int main(void) { shape *s = make(circle, .z = 1); circle *p = s; other *o = make(other); circle *q = o;
+  p++; double *d = &p->r; int n = sizeof(circle); p.r = 1; object x = make(object); return 0; }")))
+    (dolist (m '("The variable c cannot have the type class circle: objects are used through pointers (circle *)"
+                 "perimeter is not a generic function"
+                 "Parameter 1 of the method is class other *, which is not class shape * or a subclass of it"
+                 "call_next_method cannot be used in a before method"
+                 "The method returns int; the generic function area returns double"
+                 "class circle has no slot z"
+                 "class shape * becomes class circle * only with a cast"
+                 "class other * cannot become class circle * (the classes are not related)"
+                 "++ or -- on class circle *"
+                 "The address of the slot p->r cannot be taken"
+                 "sizeof cannot be applied to class circle"
+                 "p is an object: its slots are reached with ->"
+                 "object is the root class"))
+      (is (find-if (lambda (e) (c-has e m)) errs))))
+  ;; without <clos.h>, class, generic and method are ordinary names
+  (is-equal 7 (nth-value 1 (c-run "int class = 3; int method(int generic) { return generic + class; } int main(void) { return method(4); }")))
+  (is (c-has (c-error-message (car (c-errors "class shape { int x; };"))) "Declaration expected")))
+
+(deftest c-objects-and-lisp
+  ;; the classes and generic functions are CLOS ones: Lisp makes objects, calls methods and adds subclasses
+  (c-compile-string (format nil "~Aint main(void) { return 0; }" *c-shapes*) :package "C-CLOS-TEST")
+  (let ((c (make-instance (intern "circle" "C-CLOS-TEST") :|r| 1d0)))
+    (is-equal 3d0 (funcall (intern "area" "C-CLOS-TEST") c)))
+  (let ((tri (intern "LISP-TRI" "C-CLOS-TEST")))
+    (eval `(defclass ,tri (,(intern "shape" "C-CLOS-TEST")) ()))
+    (eval `(defmethod ,(intern "area" "C-CLOS-TEST") ((x ,tri)) 0.5d0)))
+  (is-equal "0.5 1"
+            (c-run "#include <stdio.h>
+#include <lisp.h>
+#include <clos.h>
+class shape;
+generic double area(shape *s);
+int main(void) { object t = lisp_call(\"cl::make-instance\", lisp_symbol(\"c-clos-test::lisp-tri\"));
+  printf(\"%g %d\", area((shape *) t), is_a(t, shape)); return 0; }" :package "C-CLOS-TEST"))
+  ;; one method recompiled alone (the editor's compile definition)
+  (let ((src "#include <clos.h>
+class a { int v = 1; };
+generic int f(a *x);
+method int f(a *x) { return x->v; }
+int main(void) { return f(make(a)); }"))
+    (c-compile-string src :package "C-CLOS-INC")
+    (is-equal 1 (c-execute :package "C-CLOS-INC"))
+    (let ((src2 (%string-concat (subseq src 0 (search "x->v" src)) "x->v + 41; }
+int main(void) { return f(make(a)); }")))
+      (is-equal '("f") (mapcar #'symbol-name (c-compile-string src2 :package "C-CLOS-INC" :only-at (search "method" src2))))
+      (is-equal 42 (c-execute :package "C-CLOS-INC")))))
+
 (deftest c-units-and-lisp
   ;; two translation units: externs are shared, statics are not
   (c-compile-string "extern int shared; int helper(int); static int priv(void) { return 1; }

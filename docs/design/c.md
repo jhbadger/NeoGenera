@@ -14,6 +14,7 @@ shares Lisp's debugger, editor and functions, and C's undefined behaviour become
 | `30-c-types.lisp` | types, sizes and layout, scopes, declarators, constant expressions |
 | `32-c-expressions.lisp` | expressions, lvalues, conversions, calls, initializers |
 | `35-c-statements.lisp` | statements, functions, file-scope declarations, `c-translate` |
+| `38-c-clos.lisp` | objects after `<clos.h>`: classes, generic functions, methods, `make`, the object conversions |
 | `40-c-toolkit.lisp` | `c-execute`, compiling strings and files, the warnings database, system files, commands |
 | `50-c-editor.lisp` | C mode |
 
@@ -54,3 +55,22 @@ C mode uses the mode properties (`mode-keymap`, `mode-name`, `line-syntax`, `mat
 comment state blanks comments and strings), so it works on text that does not parse; definitions and syntax errors come
 from the parser, cached on the buffer's text. The compile commands are chained (`%c-chain`) so they keep working in Lisp,
 Pascal and the other modes.
+
+## Objects (`<clos.h>`)
+
+`<clos.h>` holds `#pragma clos`; when `c-tokenize` meets it, `class`, `generic` and `method` become keywords for the rest
+of the unit, so programs without the header keep those names. The parser reads `class` as a type specifier like `struct`
+(`:class-spec`), declaring its tag as a typedef name, and `generic` and `method` as external declarations (`:generic`,
+`:method`). `make(C, .slot = v)` is a `:make` node, parsed specially because its arguments are designators.
+
+A class is a type of kind `:class` (`ct-elem` its Lisp class name, `ct-params` its superclasses, `ct-fields` its slots, a
+`cfield`'s index being the slot symbol and its offset the initarg). Objects are Lisp instances, so the C type of an object
+is always a pointer to a class, whose value is the instance itself: `->` compiles to `lclos-slot`/`lclos-set-slot` (checking
+null, non-objects and unbound slots), a conversion to a subclass to `lclos-cast`, and everything that assumes C memory
+(`*`, `[]`, `&`, pointer arithmetic, `sizeof`, values of class type) is a compile-time error. A class becomes `defclass`, a
+generic function `defgeneric`, and a method is compiled by `%cc-function-body` like a function, its `defun` then rewritten
+into `defmethod` with the specializers worked out from the parameter types; `cfninfo-method` lets `call_next_method` and
+`next_method_p` compile to `call-next-method` and `next-method-p`. The forms and the checked operations are in
+`lisp/tools/30-language-clos.lisp`, written so that the Pascal and FORTRAN Tool Kits can share them: each run-time operation
+takes the tool kit's error function.
+

@@ -271,7 +271,9 @@ name of a function being defined, or of a macro) :CONSTANT (NULL, EOF, true, fal
 (defun %c-definition-name (d)
   (case (car d)
     (:function (%cy-declarator-name (cnode-arg d 1)))
-    (:decl (let ((items (cnode-arg d 1))) (if items (%cy-declarator-name (car (car items))) "declaration")))
+    ((:generic :method) (%cy-declarator-name (cnode-arg d (if (eq (car d) :generic) 1 2))))
+    (:decl (let ((items (cnode-arg d 1)) (class (find :class-spec (cspecs-types (cnode-arg d 0)) :key (lambda (x) (and (consp x) (car x))))))
+             (cond (items (%cy-declarator-name (car (car items)))) (class (cnode-arg class 0)) (t "declaration"))))
     (t "#pragma")))
 
 (defun %c-definition-at (b off)

@@ -61,6 +61,7 @@
                         (format nil "~A *~:[~; const~]" (%ct-describe tg) (ct-const ty)))))
         (:array (format nil "~A[~@[~D~]]" (%ct-describe (ct-elem ty)) (ct-count ty)))
         ((:struct :union) (format nil "~:[~;const ~]~(~A~) ~A" (ct-const ty) (ct-kind ty) (or (ct-tag ty) "<anonymous>")))
+        (:class (format nil "~:[~;const ~]class ~A" (ct-const ty) (ct-tag ty)))
         (:function (format nil "function (~{~A~^, ~}~:[~;, ...~]) returning ~A" (mapcar #'%ct-describe (ct-params ty))
                            (ct-variadic ty) (%ct-describe (ct-result ty))))
         (t (string-downcase (symbol-name (ct-kind ty)))))))
@@ -93,6 +94,7 @@
              (:pointer (%ct-same (ct-target a) (ct-target b)))
              (:array (and (or (null (ct-count a)) (null (ct-count b)) (eql (ct-count a) (ct-count b))) (%ct-same (ct-elem a) (ct-elem b))))
              ((:struct :union) (eq (ct-fields a) (ct-fields b)))
+             (:class (eq (ct-elem a) (ct-elem b)))
              (:function (and (%ct-same (ct-result a) (ct-result b))
                              (or (not (ct-prototype a)) (not (ct-prototype b))
                                  (and (= (length (ct-params a)) (length (ct-params b))) (eq (ct-variadic a) (ct-variadic b))
@@ -148,6 +150,7 @@
 (defun %ct-size-of (ty node)
   (case (ct-kind ty)
     (:function (%cc-error node "sizeof cannot be applied to a function"))
+    (:class (%cc-error node "sizeof cannot be applied to ~A: objects are not C memory" (%ct-describe ty)))
     (:void 1)
     (t (or (and (or (not (%ct-record-p ty)) (ct-complete ty)) (ct-size ty))
            (%cc-error node "sizeof cannot be applied to the incomplete type ~A" (%ct-describe ty))))))
@@ -171,7 +174,8 @@
   parent kind (table (make-hash-table :test 'equal)))
 
 (defstruct (cfninfo (:copier nil))
-  name sym type labels (locals nil) cells visible-labels in-loop in-switch node)
+  name sym type labels (locals nil) cells visible-labels in-loop in-switch node
+  method)                               ; for a method: (generic-entry qualifier), for call_next_method
 
 (defun %cc-line-of (offset)
   "(values line column) of the byte OFFSET in the source being compiled."
@@ -258,7 +262,8 @@
                               (unless (and e (eq (car e) :typedef)) (%cc-error node "~A is not a type" (cadr o)))
                               (cadr e)))
                   (:struct-spec (%cc-struct-type o env))
-                  (:enum-spec (%cc-enum-type o env)))))
+                  (:enum-spec (%cc-enum-type o env))
+                  (:class-spec (%cc-class-type o env)))))
              (t (flet ((n (k) (count k kws)))
                   (let ((longs (n :long)) (sign (cond ((> (n :unsigned) 0) :unsigned) ((> (n :signed) 0) :signed))))
                     (when (and (> (n :unsigned) 0) (> (n :signed) 0)) (%cc-error node "Both signed and unsigned"))
@@ -314,6 +319,7 @@
           (multiple-value-bind (name mty) (%cc-apply-declarator d base env)
             (when (and name (find name fields :key #'cfield-name :test #'string=)) (%cc-error m "The member ~A is declared twice" name))
             (when (eq (ct-kind mty) :function) (%cc-error m "A member cannot be a function"))
+            (%cc-no-object-value mty m "a member")
             (when (and (%ct-record-p mty) (not (ct-complete mty))) (%cc-error m "The member ~A has the incomplete type ~A" name (%ct-describe mty)))
             (let ((bits (and width (%cc-constant width env))) (msize (or (ct-size mty) 0)) (malign (or (ct-align mty) 1)))
               (when bits
@@ -362,6 +368,7 @@
     (:darray (destructuring-bind (size inner) (cnode-args d)
                (when (eq (ct-kind base) :function) (%cc-error d "An array of functions is not allowed"))
                (when (eq (ct-kind base) :void) (%cc-error d "An array of void is not allowed"))
+               (%cc-no-object-value base d "an array element")
                (when (and (%ct-record-p base) (not (ct-complete base))) (%cc-error d "An array of the incomplete type ~A" (%ct-describe base)))
                (let ((n (and size (multiple-value-bind (v) (%cc-constant size env) v))))
                  (when (and n (< n 0)) (%cc-error d "The array size ~D is negative" n))
@@ -371,8 +378,16 @@
                    (%cc-apply-declarator inner ty env)))))
     (:dfunc (destructuring-bind (params variadic inner) (cnode-args d)
               (when (member (ct-kind base) '(:function :array)) (%cc-error d "A function cannot return ~A" (%ct-describe base)))
+              (%cc-no-object-value base d "a result")
               (%cc-apply-declarator inner (%cc-function-type base params variadic env d) env)))
     (t (%cc-error d "Bad declarator"))))
+
+(defun %cc-no-object-value (ty node what)
+  "Objects are handled through pointers only: signal an error when TY is a class used as the type of WHAT."
+  (when (eq (ct-kind ty) :class)
+    (%cc-error node "~A cannot have the type ~A: objects are used through pointers (~A *)" (%string-capitalize-first what) (%ct-describe ty) (ct-tag ty))))
+
+(defun %string-capitalize-first (s) (if (> (length s) 0) (%string-concat (string-upcase (subseq s 0 1)) (subseq s 1)) s))
 
 (defun %cc-param-adjust (ty)
   "Array and function parameter types become pointers."
@@ -391,6 +406,7 @@
                                              (destructuring-bind (specs d) (cnode-args p)
                                                (let ((ty (%cc-param-adjust (nth-value 1 (%cc-apply-declarator d (%cc-specs-type specs penv p) penv)))))
                                                  (when (%ct-void-p ty) (%cc-error p "A parameter cannot have type void"))
+                                                 (%cc-no-object-value ty p "a parameter")
                                                  ty)))
                                            params))))))
 

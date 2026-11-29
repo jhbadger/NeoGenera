@@ -254,7 +254,8 @@
 (defun %cc-check-complete (ty name node)
   (when (and (eq (ct-kind ty) :array) (null (ct-count ty))) (%cc-error node "The size of the array ~A is not known" name))
   (when (and (%ct-record-p ty) (not (ct-complete ty))) (%cc-error node "~A has the incomplete type ~A" name (%ct-describe ty)))
-  (when (%ct-void-p ty) (%cc-error node "The variable ~A cannot have type void" name)))
+  (when (%ct-void-p ty) (%cc-error node "The variable ~A cannot have type void" name))
+  (%cc-no-object-value ty node (format nil "the variable ~A" name)))
 
 ;;; ---- functions ------------------------------------------------------------------------------------------------
 
@@ -337,8 +338,8 @@
                        (push (cons (cnode-arg n 0) (%cc-temp (%string-concat "L-" (cnode-arg n 0)))) acc))))
     acc))
 
-(defun %cc-function-body (node name fty sym pnames ptypes old-style body penv)
-  (let* ((*cc-fn* (make-cfninfo :name name :sym sym :type fty :node node))
+(defun %cc-function-body (node name fty sym pnames ptypes old-style body penv &optional method)
+  (let* ((*cc-fn* (make-cfninfo :name name :sym sym :type fty :node node :method method))
          (cells (%cc-address-taken body)) (lambda-list nil) (entry-forms nil) (cell-bindings nil))
     (setf (cfninfo-cells *cc-fn*) cells (cfninfo-labels *cc-fn*) (%cc-collect-labels body))
     (loop for n in pnames for ty in ptypes
@@ -421,6 +422,9 @@
 (defun %cc-pragma (node env)
   "#pragma lisp NAME \"package::symbol\": calls of the C function NAME call the Lisp function.  Other pragmas are ignored."
   (let ((words (cnode-arg node 0)))
+    (when (equal (car words) "clos")
+      ;; <clos.h>: object is the type of any object (a pointer to the root class)
+      (setf (gethash "object" (cenv-table env)) (list :typedef (%ct-pointer +ct-object-class+))))
     (when (and words (string= (car words) "lisp"))
       (unless (and (cadr words) (caddr words))
         (%cc-error node "#pragma lisp needs a C name and a Lisp function: #pragma lisp name \"package::symbol\""))
@@ -492,6 +496,8 @@ function definition (or declaration) containing that offset is translated: incre
                         (case (car d)
                           (:function (%cc-function d env (or (null selected) (eq d selected))))
                           (:decl (%cc-file-decl d env))
+                          (:generic (%cc-generic d env))
+                          (:method (%cc-method d env (or (null selected) (eq d selected))))
                           (:pragma (%cc-pragma d env))))))
               (when (or (null selected) (eq d selected) (eq (car d) :pragma))
                 (setq forms (append forms (reverse *cc-top-forms*) fs)))))))

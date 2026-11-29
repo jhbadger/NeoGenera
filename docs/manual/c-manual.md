@@ -14,6 +14,7 @@ The Tool Kit has these parts:
 * the **standard library** with its headers: `<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<ctype.h>`, `<math.h>`,
   `<stdarg.h>`, `<limits.h>`, `<float.h>`, `<stddef.h>`, `<stdint.h>`, `<stdbool.h>`, `<assert.h>`, `<errno.h>`,
   `<time.h>` and `<iso646.h>`, plus `<lisp.h>` for calling Lisp;
+* **objects**, after `#include <clos.h>`: classes, generic functions and methods in a C-like syntax, compiled into CLOS;
 * **run-time checks** on every pointer and array access, on memory from `malloc`, and on variables read before they are
   given a value: the errors C leaves undefined are reported where they happen;
 * **C mode** in the editor: colouring, indentation, bracket matching, motion by function, syntax-error finding, and
@@ -234,6 +235,82 @@ In the Listener it enters the debugger, where the backtrace shows the C function
 the context of the error, and `:abort` returns. A Lisp error inside a C program gets the C context too
 (`c-error-original` is the original condition). Compile errors are `c-syntax-error`s with the file, line and column.
 
+## Objects: classes, generic functions and methods
+
+`#include <clos.h>` adds objects to C. They are CLOS objects: a class is a Lisp class, a generic function a Lisp generic
+function and a method a Lisp method, so Lisp can make and use C's objects, add subclasses and methods of its own, and
+the Inspector and debugger show them like any instance. The words `class`, `generic` and `method` are reserved only
+after the include; a program without it may use them as names.
+
+```c
+#include <stdio.h>
+#include <clos.h>
+
+class shape { char *name = "shape"; };          /* a slot may have an initial value */
+class circle : shape { double r = 1.0; };       /* circle inherits from shape */
+class rect : shape { double w, h; };
+
+generic double area(shape *s);                  /* declare the generic function first */
+generic const char *meet(shape *a, shape *b);
+
+method double area(circle *c) { return 3.14159265 * c->r * c->r; }
+method double area(rect *r)   { return r->w * r->h; }
+method const char *meet(shape *a, shape *b) { return "pass by"; }
+method const char *meet(circle *a, rect *b) { return "rolls off"; }   /* chosen by both arguments */
+
+int main(void) {
+    shape *s = make(circle, .name = "wheel", .r = 0.5);
+    printf("%s %g %s\n", s->name, area(s), meet(s, make(rect)));
+    return 0;
+}
+```
+
+| Construct | Meaning |
+|---|---|
+| `class C { T slot [= value]; ... };` | A class with slots; `C` becomes a type name, as in C++ |
+| `class C : S1, S2 { ... };` | A class with superclasses (more than one is allowed; a slot name may not repeat an inherited one) |
+| `class C;` | Declares the class before its definition, for pointers to it |
+| `generic T f(params);` | A generic function: its result type, and the parameter types every method must agree with |
+| `method T f(params) { ... }` | A method: each parameter that is a pointer to a class may name a subclass of the generic function's class there, and the method is chosen by the classes of all such arguments (multiple dispatch) |
+| `method before`, `after`, `around` | Qualified methods, combined as CLOS's standard method combination does: `around` methods wrap everything, `before` methods run most specific first, then the primary method, then `after` methods least specific first |
+| `call_next_method()` | In a primary or `around` method: run the next method with the same arguments, or with new ones: `call_next_method(s, n + 1)` |
+| `next_method_p()` | 1 when there is a next method |
+| `make(C, .slot = value, ...)` | A new object of class `C`, a `C *`; slots not given take their initial values |
+| `is_a(p, C)` | 1 when the object `p` is of class `C` or a subclass of it |
+| `class_name(p)` | The name of the class of the object `p`, as a `char *` |
+| `object` | A pointer to any object (the root class, `T` in Lisp); every object pointer converts to it |
+
+**Objects are used through pointers.** An object lives in Lisp, not in C memory, so a variable, parameter, member or
+result has the type `circle *`, never `circle`, and the pointer is the object itself. Slots are reached with `->` and are
+places like any other: `c->r = 2`, `c->n++`, `c->pts[1].x = 5`. There is no pointer arithmetic on objects, no `&` of a
+slot and no `sizeof` of a class. A struct or array slot is fresh for each object and copied on assignment, as a struct
+member is.
+
+**Conversions.** A pointer to a class converts to a pointer to any of its superclasses, to `object`, to `void *` and to
+`lispobject`. The other way, to a subclass, needs a cast, `(circle *) s`, and the cast is checked when the program runs;
+a conversion from `void *` or `lispobject` is checked the same way. Pointers to unrelated classes do not convert.
+
+**Checks.** As with C variables, a slot read before it has a value (it has no initial value and `make` did not give
+one) is an error naming it, and so are `->` on a null pointer, a failed cast, and a call for which no method applies:
+
+```
+The conversion to class circle *: the object is a rect, not a circle
+  (in C function main, line 12)
+```
+
+**In Lisp**, a class `circle` is the Lisp class `|circle|` in the program's package, its slot `r` is the slot `|r|` with
+the initarg `:|r|`, and the generic function `area` is `|area|`:
+
+```lisp
+(c-user::|area| (make-instance 'c-user::|circle| :|r| 2d0))      ; => 12.566370...
+(defclass ring (c-user::|shape|) ())                             ; a Lisp subclass of a C class
+(defmethod c-user::|area| ((x ring)) 0d0)                        ; called by C code that calls area
+```
+
+Classes and generic functions are usually declared in a header that every file using them includes; compiling a class
+or a generic function again leaves its methods in place, so `C-c C-c` on one method in the editor replaces just that
+method.
+
 ## Calling Lisp from C
 
 `#pragma lisp` makes a C function call a Lisp function; give it a prototype so the arguments are converted:
@@ -270,4 +347,4 @@ A compiled C function is a Lisp function: integers and doubles pass as themselve
 
 The Genera Tool Kit had its own Listener (the C Listener), a C debugger with source-level stepping, and an interface to
 Genera's flavors. Here C programs run in the ordinary Listener and debugger, and the interface to Lisp is `#pragma lisp`
-and `<lisp.h>`. Integers are fixed-size, as in C, not unbounded as in the Pascal and FORTRAN Tool Kits.
+and `<lisp.h>`, and objects are CLOS objects (`<clos.h>`). Integers are fixed-size, as in C, not unbounded as in the Pascal and FORTRAN Tool Kits.

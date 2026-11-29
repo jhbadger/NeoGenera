@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **Objects in C.** `#include <clos.h>` adds classes, generic functions and methods to the C Tool Kit, compiled into
+  CLOS (`:doc c-manual`, "Objects"; `examples/c/shapes.c`). `class circle : shape { double r = 1.0; };` defines a class
+  with slots, initial values and (multiple) inheritance; `generic double area(shape *s);` a generic function;
+  `method [before|after|around] double area(circle *c) { ... }` its methods, chosen by the classes of all object
+  arguments, with `call_next_method()` and `next_method_p()`; `make(circle, .r = 2)`, `is_a` and `class_name` work on
+  objects. Objects are used through pointers; `->` on slots is checked for null objects and unset slots, conversions to a
+  subclass need a cast that is checked at run time, and objects are ordinary CLOS instances that Lisp can use, subclass
+  and specialize. The words are reserved only after the include. The forms and checked operations are shared in
+  `lisp/tools/30-language-clos.lisp`, for the Pascal and FORTRAN Tool Kits to use later.
+  * **Fixed:** a function-like macro with an empty parameter list (`#define f() x`) failed when its body held an identifier.
+
 * **The C Tool Kit.** As on Genera, C compiles into Lisp (`lisp/c/`, `:doc c-manual`, `examples/17-c.lisp`).
   * **Language:** ANSI C (C89/C90) with `//` comments, declarations mixed with statements and in `for`, `long long`,
     `_Bool`, `inline`, designated initializers, compound literals, `__func__` and `case` ranges; old-style definitions

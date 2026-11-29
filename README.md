@@ -27,7 +27,8 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
 * **The C Tool Kit.** ANSI C (with `//` comments, mixed declarations, `long long`, `_Bool`, designated initializers and
   variadic macros) compiles into Lisp with a full preprocessor and standard library. Pointers, arrays and `malloc`ed
   memory are checked, so overruns, null and dangling pointers, double frees and uninitialised variables are errors that
-  name the function and line; C calls Lisp through `#pragma lisp` and `<lisp.h>`, and C mode in the editor compiles the
+  name the function and line; C calls Lisp through `#pragma lisp` and `<lisp.h>`, `<clos.h>` adds classes, generic
+  functions and methods compiled into CLOS, and C mode in the editor compiles the
   function at point. See `:doc c-manual` and `examples/17-c.lisp`.
 * **The Prolog Tool Kit.** Edinburgh/ISO Prolog integrated with Lisp: unbounded integers, the usual built-ins, `findall`/`bagof`/`setof`,
   exceptions, definite clause grammars, a library of lists, association lists and lambdas, a tracer, the `:Prolog` top level, the `PROLOG`

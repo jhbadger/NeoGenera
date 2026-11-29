@@ -17,6 +17,10 @@ it was the age of foolishness, it was the epoch of belief, it was the epoch of i
 (c-load-file "examples/c/stats.c")
 (c-execute)
 
+;; <clos.h> gives C classes, generic functions and methods, compiled into CLOS.
+(c-load-file "examples/c/shapes.c")
+(c-execute)
+
 ;; A compiled C function is a Lisp function.
 (c-compile-string "unsigned long fib(unsigned n) { unsigned long a = 0, b = 1; while (n--) { unsigned long t = a + b; a = b; b = t; } return a; }")
 (format t "~&From Lisp: fib(90) = ~D~%" (c-user::|fib| 90))

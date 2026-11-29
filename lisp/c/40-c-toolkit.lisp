@@ -114,7 +114,8 @@ accepted for compatibility (static variables always start at zero, as C says).  
 (defun %c-form-names (forms)
   (let ((acc nil))
     (dolist (f forms (nreverse acc))
-      (when (and (consp f) (eq (car f) 'defun)) (push (cadr f) acc)))))
+      ;; functions, and the classes, generic functions and methods of <clos.h>
+      (when (and (consp f) (member (car f) '(defun defclass defgeneric defmethod))) (pushnew (cadr f) acc)))))
 
 (defun c-compile-string (source &key (package *c-default-package*) file (directory "") only-at (warnings-key file))
   "Compile the C SOURCE into the running world: (values names errors warnings).  NAMES are the Lisp symbols of the
