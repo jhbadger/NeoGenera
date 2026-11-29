@@ -457,7 +457,8 @@ void print_to_buf(Buf *b, Obj o, int escape, int readable) {
    print it flat); STREAM is NIL when printing to a string.  *PRINT-LEVEL* and *PRINT-CIRCLE* are honoured only by the
    flat printer, so when either is set the list is printed flat. */
 static Obj pretty_string(Obj o, int escape, Obj stream) {
-  if (!CONSP(o) || SYM_VALUE(Q_print_pretty) == NIL) return NIL;
+  if (SYM_VALUE(Q_print_pretty) == NIL) return NIL;
+  if (!CONSP(o) && SYM_VALUE(Q_pp_dispatch_on) == NIL) return NIL;   /* atoms go to Lisp only for *PRINT-PPRINT-DISPATCH* */
   if (SYM_VALUE(Q_print_circle) != NIL || SYM_VALUE(Q_print_level) != NIL) return NIL;
   Obj hook = SYM_FUNC(Q_pp_hook);
   if (hook == NIL || CONSP(hook)) return NIL;

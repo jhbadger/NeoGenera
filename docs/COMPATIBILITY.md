@@ -4,7 +4,7 @@ NeoGenera implements a large, practical subset of Common Lisp, written to be rea
 a drop-in replacement for SBCL or CCL. This document lists the deliberate deviations. `make conformance` runs
 `tests/conformance/cases.lisp` (about 600 cases written against the specification) and writes
 [`CONFORMANCE.md`](CONFORMANCE.md). `make ansi-test` runs the ANSI `ansi-test` suite and writes
-[`ANSI-TEST.md`](ANSI-TEST.md): 19,064 of 21,920 tests pass (87.0%) as of 2026-11-28. Every standard symbol now has a
+[`ANSI-TEST.md`](ANSI-TEST.md): 19,109 of 21,920 tests pass (87.2%) as of 2026-11-28. Every standard symbol now has a
 definition; the remaining failures are operators that behave differently from the standard (`ANSI-TEST.md` ranks them
 by operator). The deviations below are the deliberate ones.
 
@@ -144,8 +144,9 @@ a definition. Some are simplified:
   expand compiler macros (the standard allows this).
 * `define-symbol-macro` makes the symbol a special variable holding the expansion's value, read once, so an expansion
   with side effects or one that is a place behaves differently.
-* The pretty-print dispatch table (`set-pprint-dispatch`, `pprint-dispatch`, `copy-pprint-dispatch`) can be built and
-  queried, but the printer does not consult it. `*print-lines*` exists but is not acted on; `*read-default-float-format*` is
+* The pretty-print dispatch table (`set-pprint-dispatch`, `pprint-dispatch`, `copy-pprint-dispatch`) is consulted by the
+  printer when `*print-pretty*` is true (the function writes to a string, so it does not see the stream's column).
+  `*print-lines*` exists but is not acted on; `*read-default-float-format*` is
   `single-float`, the same type as `double-float` here.
 * `no-next-method` is called with NIL for the generic function and the method, because a method body does not know them.
 * `stream-element-type` is always `character`; `read-byte`, `write-byte` and byte vectors with `read-sequence` and

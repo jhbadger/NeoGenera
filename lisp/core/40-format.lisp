@@ -671,7 +671,10 @@ printed before the field only when the field would not fit on the line."
   (let ((out nil) (fill (%make-fdir #\_ nil t nil)))
     (dolist (it items (nreverse out))
       (if (not (stringp it))
-          (push it out)
+          (progn
+            (when (and (%fdir-p it) (%fdir-clauses it) (char/= (%fdir-char it) #\<))   ; text inside ~{ ~[ ~( counts too
+              (setf (%fdir-clauses it) (mapcar #'%fmt-fill-items (%fdir-clauses it))))
+            (push it out))
           (let ((i 0) (n (length it)))
             (loop (when (>= i n) (return))
                   (let* ((sp (or (position #\Space it :start i) n))

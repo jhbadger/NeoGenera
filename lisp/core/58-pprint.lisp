@@ -28,9 +28,13 @@
 (defun %pp-flat (x) (if *pp-escape* (prin1-to-string x) (princ-to-string x)))
 
 (defun %pp-hook (obj escape stream)
-  "Called by the printer when *PRINT-PRETTY* is true: OBJ (a list) laid out from STREAM's current column."
-  (let ((*print-pretty* nil) (*pp-escape* escape))
-    (%pp-string obj (if stream (%stream-column stream) 0) (or *print-right-margin* 80))))
+  "Called by the printer when *PRINT-PRETTY* is true: OBJ laid out from STREAM's current column, by the function
+*PRINT-PPRINT-DISPATCH* gives for it, or (a list) by the built-in layout; NIL to print OBJ flat."
+  (let ((fn (and %pprint-dispatch-on (fboundp '%pprint-dispatch-function) (funcall '%pprint-dispatch-function obj))))
+    (cond (fn (let ((*print-escape* escape)) (with-output-to-string (s) (funcall fn s obj))))
+          ((not (consp obj)) nil)
+          (t (let ((*print-pretty* nil) (*pp-escape* escape))
+               (%pp-string obj (if stream (%stream-column stream) 0) (or *print-right-margin* 80)))))))
 
 (defun write (obj &key stream (escape *print-escape*) (base *print-base*) (radix *print-radix*)
                     (pretty *print-pretty*) (length *print-length*) (level *print-level*) (circle *print-circle*)
@@ -241,24 +245,32 @@
           (setq fast (cddr fast) slow (cdr slow))
           (when (eq fast slow) (return t)))))
 
+(defvar *pp-depth* 0 "How many logical blocks enclose the one being printed (for *PRINT-LEVEL*).")
+
 (defun %pprint-logical-block (stream object prefix per-line-prefix suffix body)
   "Run BODY (a function of the pretty stream) as a logical block printing OBJECT."
+  (unless (stringp prefix) (error 'type-error :datum prefix :expected-type 'string))
+  (unless (stringp suffix) (error 'type-error :datum suffix :expected-type 'string))
+  (unless (or (null per-line-prefix) (stringp per-line-prefix)) (error 'type-error :datum per-line-prefix :expected-type 'string))
+  (when (and per-line-prefix (string/= prefix "")) (error "PPRINT-LOGICAL-BLOCK: both :PREFIX and :PER-LINE-PREFIX"))
   (let ((s (cond ((null stream) *standard-output*) ((eq stream t) *terminal-io*) (t stream))))
     (cond ((not (listp object)) (write object :stream s))
+          ((and *print-level* (>= *pp-depth* *print-level*)) (write-char #\# s))   ; nested deeper than *PRINT-LEVEL*
           ((and *print-circle* (%circular-list-p object))   ; a circular list: the flat printer labels it
            (let ((*print-pretty* nil)) (write object :stream s)))
           ((typep s '%pretty-stream)
            (let ((b (%make-ppblock prefix per-line-prefix suffix)))
              (%pps-add s b)
              (setf (slot-value s 'stack) (cons b (%pps-stack s)))
-             (unwind-protect (funcall body s) (setf (slot-value s 'stack) (cdr (%pps-stack s))))))
+             (unwind-protect (let ((*pp-depth* (+ *pp-depth* 1))) (funcall body s))
+               (setf (slot-value s 'stack) (cdr (%pps-stack s))))))
           (t
            (let* ((ps (make-instance '%pretty-stream :target s)) (root (%make-ppblock "" nil "")))
              (setf (slot-value ps 'stack) (list root))
              (let ((b (%make-ppblock prefix per-line-prefix suffix)))
                (%pps-add ps b)
                (setf (slot-value ps 'stack) (cons b (%pps-stack ps)))
-               (funcall body ps))
+               (let ((*pp-depth* (+ *pp-depth* 1))) (funcall body ps)))
              (let ((*pp-col* (%stream-column s)) (*pp-lines* 0) (*pp-margin* (or *print-right-margin* 80)) (*pp-line-prefixes* nil)
                    (*pp-line* (make-string-output-stream)))
                (dolist (it (reverse (%ppblock-items root))) (when (%ppblock-p it) (%pp-lay-block it s)))
@@ -291,25 +303,28 @@ are none left; *PRINT-LENGTH* is respected and a dotted tail is printed after \"
 (defun pprint-newline (kind &optional stream)
   "A conditional newline of KIND (:LINEAR :FILL :MISER :MANDATORY) in the logical block being printed."
   (let ((s (%out stream)))
-    (unless (member kind '(:linear :fill :miser :mandatory)) (error "Bad newline kind ~S" kind))
-    (when (typep s '%pretty-stream) (%pps-add s (list :newline kind)))
+    (unless (member kind '(:linear :fill :miser :mandatory)) (error 'type-error :datum kind :expected-type '(member :linear :fill :miser :mandatory)))
+    (when (and *print-pretty* (typep s '%pretty-stream)) (%pps-add s (list :newline kind)))
     nil))
 
 (defun pprint-indent (relative-to n &optional stream)
   "Indent the following lines of the logical block N columns from its start (:BLOCK) or from here (:CURRENT)."
   (let ((s (%out stream)))
-    (unless (member relative-to '(:block :current)) (error "Bad indentation kind ~S" relative-to))
-    (when (typep s '%pretty-stream) (%pps-add s (list :indent relative-to n)))
+    (unless (member relative-to '(:block :current)) (error 'type-error :datum relative-to :expected-type '(member :block :current)))
+    (unless (realp n) (error 'type-error :datum n :expected-type 'real))
+    (when (and *print-pretty* (typep s '%pretty-stream)) (%pps-add s (list :indent relative-to (round n))))
     nil))
 
 (defun pprint-tab (kind colnum colinc &optional stream)
   "Move to column COLNUM (:LINE, :SECTION) or COLNUM columns on (:LINE-RELATIVE, :SECTION-RELATIVE), then to a
 multiple of COLINC."
   (let ((s (%out stream)))
-    (if (typep s '%pretty-stream)
-        (%pps-add s (list :tab kind colnum colinc))
-        (let ((col (%stream-column s)))
-          (dotimes (i (if (member kind '(:line :section)) (max 0 (- colnum col)) colnum)) (write-char #\Space s))))
+    (unless (member kind '(:line :section :line-relative :section-relative))
+      (error 'type-error :datum kind :expected-type '(member :line :section :line-relative :section-relative)))
+    (unless (and (integerp colnum) (>= colnum 0)) (error 'type-error :datum colnum :expected-type '(integer 0)))
+    (unless (and (integerp colinc) (>= colinc 0)) (error 'type-error :datum colinc :expected-type '(integer 0)))
+    (when (and *print-pretty* (typep s '%pretty-stream))     ; outside a logical block it does nothing
+      (%pps-add s (list :tab kind colnum colinc)))
     nil))
 
 (defun %pprint-list (stream list colon-p kind)

@@ -272,7 +272,7 @@ Obj   fn_symbol(Obj name);                      /* (setf x) -> symbol       */
   X(readtable,"*READTABLE*") X(print_base,"*PRINT-BASE*") X(print_radix,"*PRINT-RADIX*") \
   X(print_pretty,"*PRINT-PRETTY*") X(pp_hook,"%PP-HOOK") X(pkg_locks_off,"*PACKAGE-LOCKS-DISABLED*") \
   X(print_level,"*PRINT-LEVEL*") X(print_length,"*PRINT-LENGTH*") X(print_circle,"*PRINT-CIRCLE*") X(print_case,"*PRINT-CASE*") \
-  X(read_suppress,"*READ-SUPPRESS*") X(read_base,"*READ-BASE*") X(print_array,"*PRINT-ARRAY*") X(print_readably,"*PRINT-READABLY*") \
+  X(read_suppress,"*READ-SUPPRESS*") X(read_base,"*READ-BASE*") X(print_array,"*PRINT-ARRAY*") X(print_readably,"*PRINT-READABLY*") X(pp_dispatch_on,"%PPRINT-DISPATCH-ON") \
   X(funcall_instance,"%FUNCALL-INSTANCE") X(funcallable_p,"%FUNCALLABLE-INSTANCE-P")
 #define X(id, str) extern Obj Q_##id;
 SYMBOL_LIST(X)

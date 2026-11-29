@@ -350,6 +350,12 @@ of FROM matched."
 
 (defun directory (pathspec &key)
   "The pathnames of the files matching the (possibly wild) PATHSPEC, sorted; ** matches any directories."
+  (let ((dir (%pn-directory (pathname pathspec))))   ; ** followed by .. cannot be resolved (CLHS 19.2.2.4.3)
+    (do ((l (cdr dir) (cdr l))) ((null (cdr l)))
+      (when (and (eq (car l) :wild-inferiors) (member (cadr l) '(:back :up)))
+        (error 'simple-file-error :pathname pathspec
+                                  :format-control "DIRECTORY: ~A has ** followed by .., which cannot be resolved"
+                                  :format-arguments (list (namestring pathspec))))))
   (let* ((p (translate-logical-pathname (merge-pathnames pathspec))) (dir (or (%pn-directory p) (list :relative)))
          (results nil))
     (labels ((walk (path comps)

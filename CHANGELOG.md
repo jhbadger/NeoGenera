@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+* **The pretty printer and a hang.** ansi-test: **87.2% (19,109 of 21,920)**, with no test crashing or hanging any more.
+  * `pprint-newline`, `pprint-indent` and `pprint-tab` act only while `*print-pretty*` is true (CLHS 22.2.1), and `pprint-tab`
+    outside a logical block does nothing. **Behaviour change:** a `~<...~:>` logical block or `~_` now breaks lines only
+    when `*print-pretty*` is true; with it false (the default) the text prints on one line.
+  * `~<...~:@>` inserts fill newlines after the blanks inside nested directives too (`~@{...~}` and the like), as other
+    implementations do.
+  * `*print-pprint-dispatch*` is consulted: with `*print-pretty*` true, the printer calls the function the table gives for
+    the object being printed (any object, not only lists).
+  * Logical blocks honour `*print-level*` (a block nested too deep prints as `#`); `:prefix`, `:suffix` and
+    `:per-line-prefix` are checked (`type-error`); `pprint-indent` takes any real; the `pprint-newline`, `pprint-indent` and
+    `pprint-tab` arguments are checked.
+  * `directory` on a pathname with `**` followed by `..` signals `file-error` instead of walking the whole file system (the
+    last test that hung).
+  * The GC root in `p_unwind_protect` (src/prims_core.c) is initialized before it is registered: an uninitialized root made
+    the CI sanitizers job abort on Linux.
+
 * **ansi-test: FORMAT, LOOP, OPEN, SUBTYPEP, the reader, the printer, ADJUST-ARRAY and PARSE-INTEGER.** The pass rate goes from 72.3% to **87.0% (19,064 of 21,920)**; no test crashes the system any more and one hangs (a wild-pathname test).
   * **A crash fixed:** `#(1 . 2)` made the reader walk a dotted list as a proper one (a segmentation fault); it is now a `reader-error`.
   * **FORMAT** is rewritten: the control string is parsed into a tree of directives, run over an argument state that `~:*` and `~@*`

@@ -619,8 +619,8 @@ the end.  The entries are those of the table when the iteration starts."
   (:documentation "Printing an object readably was asked for, and it cannot be printed readably.")
   (:report (lambda (c s) (format s "~S cannot be printed readably" (print-not-readable-object c)))))
 
-;;; The pretty-print dispatch table: an alist of (type-specifier priority . function), highest priority first.  PPRINT
-;;; and the pretty printer here do not consult it; the operators that manage it work.
+;;; The pretty-print dispatch table: an alist of (type-specifier priority . function), highest priority first.  When
+;;; *PRINT-PRETTY* is true the printer calls the function an entry gives for the object being printed.
 (defstruct (%pprint-dispatch-table (:constructor %make-pprint-dispatch-table (&optional entries)) (:copier nil))
   (entries nil))
 (defvar *print-pprint-dispatch* (%make-pprint-dispatch-table) "The pretty-print dispatch table in use.")
@@ -633,7 +633,16 @@ the end.  The entries are those of the table when the iteration starts."
   (let ((entries (remove type-specifier (%pprint-dispatch-table-entries table) :key #'car :test #'equal)))
     (when function (push (list* type-specifier priority function) entries))
     (setf (%pprint-dispatch-table-entries table) (stable-sort entries #'> :key #'cadr))
+    (when entries (setq %pprint-dispatch-on t))      ; the printer now asks Lisp about every object it prints
     nil))
+(defvar %pprint-dispatch-on nil)
+(defun %pprint-dispatch-function (object)
+  ;; the function *PRINT-PPRINT-DISPATCH* gives for OBJECT, or NIL
+  (let ((table *print-pprint-dispatch*))
+    (and table (%pprint-dispatch-table-entries table)
+         (let ((e (find-if (lambda (e) (ignore-errors (typep object (car e)))) (%pprint-dispatch-table-entries table))))
+           (and e (cddr e))))))
+
 (defun pprint-dispatch (object &optional (table *print-pprint-dispatch*))
   "Two values: the function TABLE gives for printing OBJECT, and whether there was one."
   (let ((e (find-if (lambda (e) (ignore-errors (typep object (car e)))) (%pprint-dispatch-table-entries (or table (copy-pprint-dispatch nil))))))

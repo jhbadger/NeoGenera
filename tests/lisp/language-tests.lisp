@@ -28,6 +28,8 @@
     (is-equal (car c) (apply #'format nil (cadr c) (cddr c)))))
 
 (deftest logical-blocks
+  ;; conditional newlines act only while *PRINT-PRETTY* is true (CLHS 22.2.1)
+  (let ((*print-pretty* t))
   (is-equal "A B" (format nil "~<~A ~A~:>" '(a b)))
   (is-equal "(X)" (format nil "~:<~A~:>" '(x)))
   (is-equal (format nil ";; A~%;; B") (format nil "~<;; ~@;~A~:@_~A~:>" '(a b)))
@@ -53,7 +55,7 @@
   (is-equal "(1 2 3 ...)" (with-output-to-string (s) (let ((*print-length* 3)) (pprint-fill s '(1 2 3 4 5)))))
   (is-equal "(1 2 . 3)" (with-output-to-string (s) (pprint-fill s '(1 2 . 3))))
   (is-equal "5" (with-output-to-string (s) (pprint-logical-block (s 5) (write-string "x" s))))
-  (is-equal (format nil "x~%  y") (with-output-to-string (s) (pprint-logical-block (s nil) (write-string "x" s) (pprint-indent :block 2 s) (pprint-newline :mandatory s) (write-string "y" s)))))
+  (is-equal (format nil "x~%  y") (with-output-to-string (s) (pprint-logical-block (s nil) (write-string "x" s) (pprint-indent :block 2 s) (pprint-newline :mandatory s) (write-string "y" s))))))
 
 (deftest readtables-and-reader-macros
   (is-equal '(a) (read-from-string "(a #|x|#)"))                         ; comments and skipped features before )
