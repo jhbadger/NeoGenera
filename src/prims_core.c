@@ -479,7 +479,7 @@ PRIM(p_return_from_mv) {
 }
 PRIM(p_unwind_protect) {
   UNUSED_ARGS;
-  Obj r, mvl = UNBOUND;
+  Obj r = NIL, mvl = UNBOUND;                       /* initialised before PROTECT: a GC in the body forwards both */
   PROTECT(r); PROTECT(mvl);
   Frame f;
   frame_push(&f, F_UNWIND, NIL);
