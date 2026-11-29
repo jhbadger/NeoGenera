@@ -12,6 +12,7 @@ colour themes and a Genera-style status line.
 | F8 | next colour theme: classic, green, amber, mono |
 | F9, then a letter | **select** an activity, like Genera's SELECT key: `L` Listener, `E` Editor, `P` Peek, `F` Files, `D` Documentation, `I` Inspector, `S` Settings |
 | F10 | quit: asks first (and mentions modified buffers and background processes); F10 again or `y` quits, any other key cancels |
+| F11 | **copy/paste**: give the mouse back to the terminal so you can select and copy text; any key returns it |
 
 F9 followed by a letter brings the most recent window of that kind to the front; if one is already selected
 it goes to the next one, and if there is none it opens one (the Inspector only opens with `:inspect`).
@@ -22,6 +23,32 @@ so Alt cannot serve as the Select key: Alt+letter arrives as Meta+letter, which 
 
 Drag a title bar to move a window, the bottom-right corner to resize it, and the scrollbar thumb to scroll.
 Click `[x]` to close. The mouse wheel scrolls the window under the pointer.
+
+## Copy and paste
+
+The window system turns on the terminal's mouse reporting, so the terminal sends clicks and drags to NeoGenera
+and does not select text itself. There are three ways around that:
+
+* **Paste** with the terminal's own paste key (Cmd-V on a Mac, Ctrl-Shift-V on most Linux terminals). NeoGenera
+  asks the terminal for *bracketed paste*, so a paste arrives as one block: in the Listener, line ends and Tabs in
+  it go into the input line and are not run or completed; in the editor it is inserted as it is, and one undo
+  removes it.
+* **F11**, or the *F11 copy/paste* button on the mouse documentation line, turns mouse reporting off. Drag to
+  select, copy with the terminal's copy key, or right-click to get the terminal's menu. The next key (or a paste)
+  turns it back on. Escape and F11 only turn it back on; any other key is typed as well.
+* Most terminals also skip mouse reporting while a modifier is held. Drag with **Option** in iTerm2,
+  **Fn** in macOS Terminal, and **Shift** in kitty, Ghostty, WezTerm, Alacritty, GNOME Terminal and xterm.
+
+To **copy** an object, right-click it and choose *Copy to clipboard*, which copies its printed form. Text you kill
+or copy in the editor (C-k, C-w, M-w) goes to the system clipboard too. Both use the terminal's OSC 52 sequence,
+which kitty, Ghostty, iTerm2, WezTerm, Alacritty and xterm accept, some only once it is enabled in their settings.
+In macOS Terminal, which ignores OSC 52, NeoGenera uses `pbcopy`.
+
+**Android (Termux).** A quick tap is a left click. A long press always starts Termux's own text selection: Termux
+does this even while the program has the mouse, and it never tells the program, so NeoGenera cannot stop it.
+Tap briefly, and if a selection starts, tap again to dismiss it before the next click. Or skip the taps: C-o
+(CTRL on the extra-keys row, then `o`) chooses presentations from the keyboard, as described under Presentations. A drag with one finger
+scrolls (it arrives as the mouse wheel). A mouse or touchpad connected to the device works fully, drags included.
 
 ## Presentations
 
@@ -34,6 +61,17 @@ windows (the *mouse documentation line*) tells you what a click will do.
   inspect, trace, and so on.
 
 Frames of a backtrace, test failures, manual references and examples in the documentation are presentations too.
+
+**From the keyboard.** Press **C-o** in the Listener, the debugger, the Inspector, a browser or the documentation,
+and the newest presentation in view is highlighted. Tab and Shift-Tab (or the arrow keys, `n` and `p`) move to the
+next and previous one, and Page Up and Page Down scroll without leaving. Then:
+
+| Key | Same as |
+|---|---|
+| Return | left click: the default action (or the answer to a prompt) |
+| Space or `m` | right click: the menu of actions |
+| `c` | middle click: copy to the Listener input |
+| Escape, `q`, C-g or C-o | stop choosing; any other key also stops, and is then typed as usual |
 
 ## Commands
 

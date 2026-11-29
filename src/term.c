@@ -4,8 +4,10 @@
  *   (:KEY code mods)                      code = code point, or a keyword (:UP :F5 ...)
  *   (:MOUSE kind col row button mods)     kind :PRESS :RELEASE :DRAG :MOVE :WHEEL-UP :WHEEL-DOWN; 0-based
  *   (:RESIZE rows cols)   (:EOF)
+ *   (:PASTE string)                       text pasted while bracketed paste (2004) is on
  * mods is a bit mask: 1 shift, 2 meta/alt, 4 control.  Mouse reporting uses the
- * SGR (1006) encoding with any-motion tracking (1003).  The input parser works on
+ * SGR (1006) encoding with any-motion tracking (1003); 1002 (button-motion) is asked for too, for
+ * terminals such as Termux that have no 1003.  Bracketed paste (2004) makes a paste one event.  The input parser works on
  * an internal byte buffer, so it can be tested without a terminal (%TERM-PARSE).
  */
 #include "neogenera.h"
@@ -22,6 +24,16 @@ static int term_active, atexit_set;
 static volatile sig_atomic_t winch_flag;
 static unsigned char ibuf[8192];
 static size_t ilen;
+static int in_paste;                      /* between ESC [ 200 ~ and ESC [ 201 ~ */
+static char *pbuf; static size_t plen, pcap;
+
+static void paste_append(const unsigned char *p, size_t n) {
+  if (plen + n > pcap) { size_t c = pcap ? pcap : 1024; while (c < plen + n) c *= 2; char *nb = realloc(pbuf, c); if (!nb) return; pbuf = nb; pcap = c; }
+  memcpy(pbuf + plen, p, n); plen += n;
+}
+
+#define MOUSE_ON  "\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
+#define MOUSE_OFF "\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 
 static void on_winch(int s) { (void)s; winch_flag = 1; }
 
@@ -35,7 +47,7 @@ static void write_all(const char *p, size_t n) {
 
 void term_cleanup(void) {
   if (!term_active) return;
-  const char *s = "\033[?1006l\033[?1003l\033[?1000l\033[0m\033[?25h\033[?1049l";
+  const char *s = "\033[?2004l" MOUSE_OFF "\033[0m\033[?25h\033[?1049l";
   write_all(s, strlen(s));
   tcsetattr(0, TCSAFLUSH, &saved_tio);
   term_active = 0;
@@ -56,14 +68,21 @@ PRIM(p_term_init) {
   struct sigaction sa; memset(&sa, 0, sizeof sa);
   sa.sa_handler = on_winch; sigaction(SIGWINCH, &sa, NULL);
   if (!atexit_set) { atexit(term_cleanup); atexit_set = 1; }
-  const char *s = "\033[?1049h\033[?1000h\033[?1003h\033[?1006h\033[2J";
+  const char *s = "\033[?1049h" MOUSE_ON "\033[?2004h\033[2J";
   write_all(s, strlen(s));
   term_active = 1;
-  ilen = 0;
+  ilen = 0; in_paste = 0; plen = 0;
   return TT;
 }
 
 PRIM(p_term_restore) { UNUSED_ARGS; term_cleanup(); return NIL; }
+
+PRIM(p_term_mouse) {
+  /* (%term-mouse on): turn mouse reporting on or off.  Off, the terminal's own selection, copy and paste work. */
+  UNUSED_ARGS;
+  if (term_active) { const char *s = argv[0] != NIL ? MOUSE_ON : MOUSE_OFF; write_all(s, strlen(s)); }
+  return argv[0] != NIL ? TT : NIL;
+}
 
 static void get_size(int *rows, int *cols) {
   struct winsize ws;
@@ -119,9 +138,18 @@ static const char *tilde_key(int n) {
 static void consume(size_t n) { memmove(ibuf, ibuf + n, ilen - n); ilen -= n; }
 
 /* returns 1 event produced (*out; NIL if the bytes were ignored), 0 need more, 2 lone ESC pending */
+static Obj take_paste(void) { Obj s = make_string_utf8(pbuf ? pbuf : "", plen); plen = 0; in_paste = 0; return list2(kw("PASTE"), s); }
+
 static int parse_one(Obj *out) {
   *out = NIL;
   if (ilen == 0) return 0;
+  if (in_paste) {                          /* collect the pasted bytes up to ESC [ 201 ~ */
+    for (size_t i = 0; i + 6 <= ilen; i++)
+      if (memcmp(ibuf + i, "\033[201~", 6) == 0) { paste_append(ibuf, i); consume(i + 6); *out = take_paste(); return 1; }
+    size_t keep = ilen < 5 ? ilen : 5;      /* the end marker may be split across reads */
+    paste_append(ibuf, ilen - keep); consume(ilen - keep);
+    return 0;
+  }
   unsigned char b = ibuf[0];
   if (b != 0x1b) {
     int need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
@@ -173,6 +201,8 @@ static int parse_one(Obj *out) {
     case '~': name = tilde_key(p1); break;
     default: break;
     }
+    if (fin == '~' && p1 == 200) { in_paste = 1; plen = 0; return 1; }
+    if (fin == '~' && p1 == 201) return 1;   /* a stray end marker */
     if (name) *out = mk_keysym(name, mods);
     return 1;
   }
@@ -212,6 +242,11 @@ PRIM(p_term_parse) {
     Obj cell = cons(ev, NIL);
     if (head == NIL) head = cell; else CDR(tail) = cell;
     tail = cell;
+  }
+  if (in_paste) {                          /* an unterminated paste: what came of it */
+    paste_append(ibuf, ilen);
+    Obj cell = cons(take_paste(), NIL);
+    if (head == NIL) head = cell; else CDR(tail) = cell;
   }
   ilen = 0;
   return head;
@@ -376,6 +411,26 @@ PRIM(p_term_image_inline) {
   return NIL;
 }
 
+PRIM(p_term_clipboard_set) {
+  /* (%term-clipboard-set string): put STRING on the system clipboard with OSC 52 (kitty, Ghostty, iTerm2,
+     WezTerm, Alacritty, xterm, Termux...).  Terminals without it ignore the sequence. */
+  UNUSED_ARGS;
+  if (!STRINGP(argv[0])) type_error("STRING", argv[0]);
+  size_t n; const unsigned char *u = (const unsigned char *)str_c(argv[0], &n);
+  char *enc = malloc((n + 2) / 3 * 4 + 16);
+  size_t k = 0;
+  memcpy(enc, "\033]52;c;", 7); k = 7;
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned v = (unsigned)u[i] << 16 | (i + 1 < n ? (unsigned)u[i + 1] << 8 : 0) | (i + 2 < n ? u[i + 2] : 0);
+    enc[k++] = b64[(v >> 18) & 63]; enc[k++] = b64[(v >> 12) & 63];
+    enc[k++] = i + 1 < n ? b64[(v >> 6) & 63] : '='; enc[k++] = i + 2 < n ? b64[v & 63] : '=';
+  }
+  enc[k++] = 0x1b; enc[k++] = '\\';
+  if (term_active) write_all(enc, k);
+  free(enc);
+  return argv[0];
+}
+
 PRIM(p_term_image_delete) {
   /* (%term-image-delete id) frees an image in the terminal; id 0 frees all of them */
   UNUSED_ARGS;
@@ -387,7 +442,8 @@ PRIM(p_term_image_delete) {
 
 void init_prims_term(void) {
   defprim("%TERM-ISATTY", p_term_isatty, 0, 0); defprim("%TERM-INIT", p_term_init, 0, 0);
-  defprim("%TERM-RESTORE", p_term_restore, 0, 0); defprim_mv("%TERM-SIZE", p_term_size, 0, 0);
+  defprim("%TERM-RESTORE", p_term_restore, 0, 0); defprim("%TERM-MOUSE", p_term_mouse, 1, 1);
+  defprim("%TERM-CLIPBOARD-SET", p_term_clipboard_set, 1, 1); defprim_mv("%TERM-SIZE", p_term_size, 0, 0);
   defprim("%TERM-WRITE-CODES", p_term_write_codes, 1, 1); defprim("%TERM-PARSE", p_term_parse, 1, 1);
   defprim("%TERM-READ-EVENT", p_term_read_event, 1, 1);
   defprim("%TERM-GRAPHICS-PROBE", p_term_graphics_probe, 1, 1);

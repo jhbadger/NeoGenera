@@ -45,6 +45,71 @@
   (is-equal '((:key 120 0) (:key :up 0) (:key 121 0)) (%term-parse (%string-concat "x" (esc "[A") "y")))
   (is-equal nil (%term-parse "")))
 
+(deftest bracketed-paste
+  (let ((nl (string (code-char 10))) (cr (string (code-char 13))))
+    (is-equal (list (list :paste (%string-concat "(a" cr "b)"))) (%term-parse (%string-concat (esc "[200~") "(a" cr "b)" (esc "[201~"))))
+    ;; escape sequences inside a paste are text, and keys around it are keys
+    (is-equal (list '(:key 120 0) (list :paste (%string-concat "p" (esc "[A") "q")) '(:key 121 0))
+              (%term-parse (%string-concat "x" (esc "[200~") "p" (esc "[A") "q" (esc "[201~") "y")))
+    (is-equal (list (list :paste (%string-concat "x" nl (string (code-char 955)))))
+              (%term-parse (%string-concat (esc "[200~") "x" nl (%utf8-encode 955) (esc "[201~"))))
+    (is-equal '((:paste "")) (%term-parse (%string-concat (esc "[200~") (esc "[201~"))))
+    (is-equal (list (list :paste (%string-concat "a" nl "b" nl "c"))) (list (list :paste (%clean-paste (%string-concat "a" cr nl "b" cr "c"))))))
+  ;; in the Listener a multi-line paste lands in the input whole: Return and Tab inside it do nothing
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (wm-feed wm (%string-concat (esc "[200~") "(list 1" (string (code-char 13)) (string (code-char 9)) "2)" (esc "[201~")))
+    (is-equal (%string-concat "(list 1" (string #\Newline) (string (code-char 9)) "2)") (lw-input lw))
+    (type-line wm "")
+    (is (screen-has wm "(1 2)"))))
+
+(deftest copy-paste-mode
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (wm-feed wm (esc "[23~"))                                       ; F11
+    (is (wm-text-select wm))
+    (is (screen-has wm "Any key: back to NeoGenera"))
+    (wm-feed wm (string (code-char 27)))                            ; Escape ends it and is not typed
+    (is (not (wm-text-select wm)))
+    (wm-feed wm (esc "[23~"))
+    (wm-feed wm "a")                                                ; any other key ends it and is typed
+    (is (not (wm-text-select wm)))
+    (is-equal "a" (lw-input lw))
+    (wm-feed wm (esc "[23~"))
+    (wm-feed wm (%string-concat (esc "[200~") "bc" (esc "[201~")))  ; so is a paste
+    (is (not (wm-text-select wm)))
+    (is-equal "abc" (lw-input lw))
+    (is (find "Copy to clipboard" (applicable-pcommands 'integer) :key #'pcmd-label :test #'equal))))
+
+(deftest keyboard-presentations
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (let ((c-o (string (code-char 15))) (tab (string (code-char 9))))
+      (type-line wm "(quote alpha)")
+      (type-line wm "(quote beta)")
+      (wm-feed wm c-o)                                              ; C-o picks the newest presentation
+      (is (eq 'beta (pres-object (lw-kbd-sel lw))))
+      (is (screen-has wm "Return: Describe"))
+      (wm-feed wm (esc "[Z"))                                       ; Shift-Tab goes back
+      (is (eq 'alpha (pres-object (lw-kbd-sel lw))))
+      (wm-feed wm tab)                                              ; Tab forward
+      (is (eq 'beta (pres-object (lw-kbd-sel lw))))
+      (wm-feed wm "c")                                              ; c: copy to input, like the middle button
+      (is (null (lw-kbd-sel lw)))
+      (is-equal "'BETA" (lw-input lw))
+      (wm-feed wm (string (code-char 21)))                          ; C-u clears the input
+      (wm-feed wm c-o)
+      (wm-feed wm " ")                                              ; Space: the menu, like the right button
+      (is (wm-popups wm))
+      (wm-feed wm (string (code-char 27)))
+      (wm-feed wm c-o)
+      (wm-feed wm (string (code-char 13)))                          ; Return: the default action
+      (is (screen-has wm "is of type symbol"))
+      (wm-feed wm c-o)
+      (wm-feed wm (string (code-char 27)))                          ; Escape leaves, and types nothing
+      (is (null (lw-kbd-sel lw)))
+      (wm-feed wm c-o)
+      (wm-feed wm "x")                                              ; another key leaves and is typed
+      (is (null (lw-kbd-sel lw)))
+      (is-equal "x" (lw-input lw)))))
+
 (deftest key-names
   (is-equal '(120 4) (normalize-key 24 0))
   (is-equal '(:return 0) (normalize-key 13 0))

@@ -866,3 +866,13 @@ world" (buffer-string b))
     (is-equal "*Macroexpansion*" (buffer-name (ed-buffer ed)))
     (is (> (buf-nlines (ed-buffer ed)) 1))
     (is (not (fboundp 'zz-long-name)))))                                  ; expanding does not evaluate
+
+(deftest editor-paste
+  (multiple-value-bind (wm ed) (make-editor-wm)
+    (ed-type wm "(defun f ()")
+    ;; a paste is inserted as it is (no auto-indent, Tab not run), and one undo removes it
+    (wm-feed wm (%string-concat (string (code-char 27)) "[200~" (string (code-char 13)) "  1" (string (code-char 9)) "2)"
+                                (string (code-char 27)) "[201~"))
+    (is-equal (%string-concat "(defun f ()" (string #\Newline) "  1" (string (code-char 9)) "2)") (buffer-string (ed-buffer ed)))
+    (ed-keys wm "C-/")
+    (is-equal "(defun f ()" (buffer-string (ed-buffer ed)))))

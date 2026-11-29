@@ -228,6 +228,25 @@ def demo_session():
     check("half-block frames keep coming", len(s.term.raw) - n > 20000 and "▀" in s.term.text())
     check("F10 quits while a demo runs", clean_exit(quit_session(s)))
 
+def paste_session():
+    """Bracketed paste and F11 (give the mouse to the terminal for its own copy and paste)."""
+    s = Session(30, 100)
+    s.wait_for("CL-USER>")
+    check("bracketed paste and button-motion tracking are turned on", b"\x1b[?2004h" in s.term.raw and b"\x1b[?1002h" in s.term.raw)
+    s.send("\x1b[200~(list 1\r 2\r 3)\x1b[201~")
+    s.pump(0.5)
+    check("a multi-line paste is not evaluated line by line", not s.term.has("=> ("))
+    s.send("\r")
+    check("the pasted form evaluates whole", s.wait_for("(1 2 3)"))
+    before = len(s.term.raw)
+    s.send("\x1b[23~")                                       # F11
+    check("F11 turns mouse reporting off", s.wait_for("Terminal has the mouse") and b"\x1b[?1000l" in s.term.raw[before:])
+    before = len(s.term.raw)
+    s.send("\x1b")
+    s.pump(0.5)
+    check("a key gives the mouse back to NeoGenera", b"\x1b[?1000h" in s.term.raw[before:])
+    check("paste session exits cleanly", clean_exit(quit_session(s)))
+
 def main():
     home = tempfile.mkdtemp(prefix="ng-pty-")
     s = Session(30, 100, home)
@@ -352,6 +371,7 @@ def main():
     try: settings_persistence(home)
     finally: shutil.rmtree(home, ignore_errors=True)
     graphics_session()
+    paste_session()
     demo_session()
     print("\n%d failure(s)" % len(failures))
     if failures:

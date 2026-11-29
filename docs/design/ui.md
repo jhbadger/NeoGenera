@@ -6,7 +6,7 @@ Status: implemented in `src/term.c` and `lisp/ui/`.
 
 | Layer | File | Contents |
 |---|---|---|
-| Terminal | `src/term.c` | raw mode, alternate screen, SGR mouse (1006, any-motion 1003), SIGWINCH, UTF-8 output, key/mouse/resize event parser |
+| Terminal | `src/term.c` | raw mode, alternate screen, SGR mouse (1006, any-motion 1003, button-motion 1002 for Termux), bracketed paste (2004), OSC 52 clipboard, SIGWINCH, UTF-8 output, key/mouse/paste/resize event parser |
 | Screen | `lisp/ui/00-screen.lisp` | double-buffered cell grid, clipping, themes, key normalization, diff flush |
 | Window manager | `lisp/ui/10-wm.lisp` | windows (CLOS), overlap and tiled layouts, drag/resize, scrollbars, popups, who-line |
 | Presentations | `lisp/ui/20-present.lisp` | output records, presentation types and commands, pane output stream |
@@ -22,7 +22,14 @@ output through a small VT emulator.
 
 ## Input events
 
-`(:KEY code mods)`, `(:MOUSE kind col row button mods)`, `(:RESIZE rows cols)`, `(:EOF)`.
+`(:KEY code mods)`, `(:MOUSE kind col row button mods)`, `(:PASTE string)`, `(:RESIZE rows cols)`, `(:EOF)`.
+A paste goes to the focused window's `WINDOW-PASTE`, which by default types it a character at a time; the
+Listener and the editor insert it whole. F11 (`WM-SET-TEXT-SELECT`) turns mouse reporting off (`%TERM-MOUSE`)
+until the next key, so the terminal can select text. Before its own keys the manager offers each key to the
+focused window's `WINDOW-PRE-KEY`; the Listener family uses it for C-o, which chooses presentations from the
+keyboard (`LW-KBD-SEL`, drawn as the hover highlight; Return, Space and `c` act like the three buttons).
+`CLIPBOARD-COPY` sends OSC 52 (and uses `pbcopy` in macOS Terminal).
+
 `mods` is a bit mask (1 shift, 2 meta, 4 control). The parser handles CSI/SS3 sequences with
 modifiers, SGR mouse reports, UTF-8, Meta as an ESC prefix, and a lone ESC (30 ms timeout).
 `NORMALIZE-KEY` maps control codes to `(letter ctrl)` and names the special keys, so a key is

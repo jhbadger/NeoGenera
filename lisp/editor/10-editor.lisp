@@ -806,6 +806,17 @@ BACKWARD, the last ending there or earlier.  Returns (line start end groups), or
   (ed-update-hint w)
   t)
 
+(defmethod window-paste ((w editor-window) text)
+  (cond ((or (ed-minibuf w) (ed-isearch w) (ed-query w))       ; one line: line ends become spaces
+         (call-next-method w (substitute #\Space #\Newline text)))
+        (t (let ((b (ed-buffer w)))
+             (buf-undo-boundary b)
+             (setf (buf-local b 'yank-start) (cons (point-line b) (point-col b)) (buf-local b 'yank-index) 0)
+             (buf-insert b text)
+             (buf-undo-boundary b)
+             (setf (ed-last-command w) 'paste)
+             (ed-update-hint w)))))
+
 ;;; ---- commands: motion --------------------------------------------------------------------------------------------------
 
 (defun %n (arg) (if (integerp arg) arg 1))

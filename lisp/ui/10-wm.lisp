@@ -42,9 +42,21 @@
 (defgeneric window-tick (window))
 (defgeneric window-resized (window))
 (defgeneric window-package (window))
+(defgeneric window-pre-key (window key)
+  (:documentation "A look at KEY before the window manager's own keys: true if WINDOW took it."))
+(defgeneric window-paste (window text)
+  (:documentation "TEXT was pasted into WINDOW (bracketed paste).  The default types it, a character at a time."))
 
 (defmethod window-draw-content ((w window) screen ix iy iw ih focused) (declare (ignore w screen ix iy iw ih focused)) nil)
 (defmethod window-key ((w window) key) (declare (ignore w key)) nil)
+(defmethod window-pre-key ((w window) key) (declare (ignore w key)) nil)
+(defmethod window-paste ((w window) text)
+  (let ((i 0) (n (length text)))
+    (loop (when (>= i n) (return))
+          (let ((c (char-code (char text i))))
+            (unless (and (= c 10) (> i 0) (= (char-code (char text (- i 1))) 13))     ; CR LF is one Return
+              (window-key w (normalize-key c 0))))
+          (setq i (+ i 1)))))
 (defmethod window-mouse ((w window) kind lx ly button mods) (declare (ignore w kind lx ly button mods)) nil)
 (defmethod window-hover-doc ((w window) lx ly) (declare (ignore w lx ly)) nil)
 (defmethod window-scroll-by ((w window) n) (declare (ignore w n)) nil)
@@ -158,7 +170,8 @@
    (last-clock :initform "" :accessor wm-last-clock)
    (last-tick :initform 0 :accessor wm-last-tick)          ; real time of the last tick, while animating
    (frame-times :initform nil :accessor wm-frame-times)    ; (window . real time of its next frame)
-   (pending :initform nil :accessor wm-pending)))      ; :quit or :select while that prompt is up
+   (pending :initform nil :accessor wm-pending)      ; :quit or :select while that prompt is up
+   (text-select :initform nil :accessor wm-text-select)))  ; F11: the mouse belongs to the terminal
 
 (defun make-wm (rows cols) (setq *wm* (make-instance 'wm :screen (make-screen rows cols))))
 (defun wm-rows (wm) (scr-rows (wm-screen wm)))
@@ -300,7 +313,8 @@
 (defun %pad-to (str n) (if (>= (length str) n) (subseq str 0 n) (%string-concat str (make-string (- n (length str)) #\Space))))
 
 (defvar *wm-buttons*
-  '(("F6 next window" . :f6) ("F7 tile" . :f7) ("F8 theme" . :f8) ("F9 select" . :f9) ("F10 quit" . :f10))
+  '(("F6 next window" . :f6) ("F7 tile" . :f7) ("F8 theme" . :f8) ("F9 select" . :f9) ("F10 quit" . :f10)
+    ("F11 copy/paste" . :f11))
   "Clickable commands shown on the mouse-documentation line: (label . key it stands for).")
 
 (defun wm-button-spans ()
@@ -388,7 +402,47 @@
            (setf (wm-message wm) (format nil "Theme: ~A" (symbol-name (theme-name *theme*)))) t)
           ((eq c :f9) (wm-begin-select wm) t)
           ((eq c :f10) (wm-request-quit wm) t)
+          ((eq c :f11) (wm-set-text-select wm t) t)
           (t nil))))
+
+;;; ---- F11: give the mouse to the terminal, for its own selection, copy and paste ----------------------------
+;;; While the window system has mouse reporting on, the terminal sends every click and drag to it, so the
+;;; terminal cannot select text (and its right-click menu, with Paste, does not appear).  F11 turns reporting
+;;; off until the next key.
+
+(defvar *wm-live* nil "True in the process running WM-RUN on a terminal.")
+
+(defun wm-set-text-select (wm on)
+  (setf (wm-text-select wm) on (wm-dirty wm) t)
+  (when *wm-live* (%term-mouse (not on)))
+  (setf (wm-message wm)
+        (and on "Terminal has the mouse: select, copy, paste.  Any key: back to NeoGenera")))
+
+(defun %clean-paste (text)
+  "TEXT with CR LF and lone CR line ends made Newlines."
+  (let ((out (make-string-output-stream)) (i 0) (n (length text)))
+    (loop (when (>= i n) (return))
+          (let ((ch (char text i)))
+            (cond ((char= ch (code-char 13))
+                   (write-char #\Newline out)
+                   (when (and (< (+ i 1) n) (char= (char text (+ i 1)) (code-char 10))) (setq i (+ i 1))))
+                  (t (write-char ch out))))
+          (setq i (+ i 1)))
+    (get-output-stream-string out)))
+
+(defun wm-paste (wm text)
+  (cond ((wm-pending wm) nil)
+        ((wm-popups wm) nil)
+        ((wm-focus wm) (window-paste (wm-focus wm) text))))
+
+(defun clipboard-copy (text)
+  "Put TEXT on the system clipboard: OSC 52, which most terminals take, and pbcopy in macOS Terminal (which does
+not take OSC 52).  Only on a live terminal."
+  (when (and *wm-live* (stringp text) (> (length text) 0))
+    (%term-clipboard-set text)
+    (when (equal (getenv "TERM_PROGRAM") "Apple_Terminal")
+      (ignore-errors (%run-program "pbcopy" nil text))))
+  text)
 
 ;;; ---- F10: quit, after a confirmation ---------------------------------------------------------------------
 
@@ -462,6 +516,7 @@ one, or is NIL when the activity cannot be started from the key."
   (setf (wm-message wm) nil)
   (cond ((wm-pending wm) (wm-pending-key wm key))
         ((wm-popups wm) (window-key (car (wm-popups wm)) key))
+        ((and (wm-focus wm) (window-pre-key (wm-focus wm) key)) t)
         ((wm-global-key wm key) t)
         ((wm-focus wm) (window-key (wm-focus wm) key))))
 
@@ -533,8 +588,16 @@ one, or is NIL when the activity cannot be started from the key."
 (defun wm-handle-event (wm ev)
   (handler-case
       (case (car ev)
-        (:key (wm-key wm (normalize-key (cadr ev) (caddr ev))) (setf (wm-dirty wm) t))
-        (:mouse (wm-mouse wm (cadr ev) (caddr ev) (cadddr ev) (nth 4 ev) (nth 5 ev)) (setf (wm-dirty wm) t))
+        (:key (let ((key (normalize-key (cadr ev) (caddr ev))))
+                (if (wm-text-select wm)       ; any key ends copy/paste mode; Escape and F11 do nothing else
+                    (progn (wm-set-text-select wm nil)
+                           (unless (member (key-code key) '(:escape :f11)) (wm-key wm key)))
+                    (wm-key wm key)))
+              (setf (wm-dirty wm) t))
+        (:paste (when (wm-text-select wm) (wm-set-text-select wm nil))
+                (wm-paste wm (%clean-paste (cadr ev))) (setf (wm-dirty wm) t))
+        (:mouse (when (wm-text-select wm) (wm-set-text-select wm nil))
+                (wm-mouse wm (cadr ev) (caddr ev) (cadddr ev) (nth 4 ev) (nth 5 ev)) (setf (wm-dirty wm) t))
         (:resize (wm-resize wm (cadr ev) (caddr ev)))
         (:eof (setf (wm-quit wm) t))
         (:tick (wm-tick wm))
@@ -545,7 +608,6 @@ one, or is NIL when the activity cannot be started from the key."
 (defvar *wm-script* nil
   "While scripted events run headless (WM-RUN-EVENTS): a cons whose car is the events still to come, so that a
 nested event loop (the window debugger) takes its input from the same script.")
-(defvar *wm-live* nil "True in the process running WM-RUN on a terminal.")
 
 (defun wm-next-scripted-event ()
   "The next scripted event, removed from the script, or NIL when there is none."

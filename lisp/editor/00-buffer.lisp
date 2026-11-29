@@ -219,6 +219,7 @@
       (setf (car *kill-ring*) (if prepend (%string-concat text (car *kill-ring*)) (%string-concat (car *kill-ring*) text)))
       (progn (setq *kill-ring* (cons text *kill-ring*))
              (when (> (length *kill-ring*) *kill-ring-max*) (setq *kill-ring* (subseq *kill-ring* 0 *kill-ring-max*)))))
+  (clipboard-copy (car *kill-ring*))           ; what is killed or copied is on the system clipboard too
   text)
 
 (defun current-kill (n) (and *kill-ring* (nth (mod n (length *kill-ring*)) *kill-ring*)))

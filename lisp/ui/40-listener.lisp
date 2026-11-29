@@ -23,6 +23,7 @@
    (pending :initform nil :accessor lw-pending)
    (scroll-back :initform 0 :accessor lw-scroll-back)
    (hover :initform nil :accessor lw-hover)
+   (kbd-sel :initform nil :accessor lw-kbd-sel)     ; C-o: the presentation chosen with the keyboard
    (pkg :initform nil :accessor lw-pkg)
    (rows :initform nil :accessor lw-rows)           ; display rows from the last draw
    (vis-start :initform 0 :accessor lw-vis-start)
@@ -151,6 +152,7 @@
         (and ch (third ch))))))
 
 (defmethod window-hover-doc ((w listener-window) lx ly)
+  (setf (lw-kbd-sel w) nil)                           ; the mouse takes over from the keyboard
   (let ((p (%pres-at w lx ly)))
     (setf (lw-hover w) p)
     (and p (or (%accept-hover-doc p) (presentation-doc p)))))
@@ -158,23 +160,81 @@
 (defun %run-pcmd (w cmd obj)
   (%in-listener w (lambda () (funcall (pcmd-fn cmd) obj)) (format nil "~A" (pcmd-label cmd))))
 
+(defun %pres-act (w p button lx ly)
+  "What a click with BUTTON (0 left, 1 middle, 2 right) on presentation P, at LX,LY in W, does."
+  (cond ((= button 0)
+         (unless (%accept-click p)              ; a click answers the input wanted, if it can
+           (let ((c (default-pcommand (pres-type p)))) (when c (%run-pcmd w c (pres-object p))))))
+        ((= button 1) (%insert-text w (%input-text-for (pres-object p))))
+        (t (let ((cmds (applicable-pcommands (pres-type p))) (wm (window-wm w)))
+             (wm-popup-menu wm (mapcar (lambda (c) (cons (pcmd-label c) c)) cmds)
+                            (+ (window-x w) lx 1) (+ (window-y w) ly 1)
+                            (lambda (c) (%run-pcmd w c (pres-object p)))
+                            :title (string-downcase (symbol-name (pres-type p))))))))
+
 (defmethod window-mouse ((w listener-window) kind lx ly button mods)
   (declare (ignore mods))
   (when (eq kind :press)
+    (setf (lw-kbd-sel w) nil)
     (let ((p (%pres-at w lx ly)))
-      (cond (p (cond ((= button 0)
-                      (unless (%accept-click p)              ; a click answers the input wanted, if it can
-                        (let ((c (default-pcommand (pres-type p)))) (when c (%run-pcmd w c (pres-object p))))))
-                     ((= button 1) (%insert-text w (%input-text-for (pres-object p))))
-                     (t (let ((cmds (applicable-pcommands (pres-type p))) (wm (window-wm w)))
-                          (wm-popup-menu wm (mapcar (lambda (c) (cons (pcmd-label c) c)) cmds)
-                                         (+ (window-x w) lx 1) (+ (window-y w) ly 1)
-                                         (lambda (c) (%run-pcmd w c (pres-object p)))
-                                         :title (string-downcase (symbol-name (pres-type p))))))))
+      (cond (p (%pres-act w p button lx ly))
             ((>= ly (lw-input-top w))
              (let ((col (- lx (length (%prompt-string w)))))
                (when (and (= ly (lw-input-top w)) (>= col 0)) (setf (lw-cursor-pos w) (min col (length (lw-input w)))))))))
     t))
+
+;;; ---- choosing presentations with the keyboard (C-o) -----------------------------------------------------------
+;;; For touch screens, where a long press is the terminal's own (Termux selects text), and for anyone who would
+;;; rather not reach for the mouse: C-o picks the newest presentation in view, Tab and Shift-Tab (or the arrow
+;;; keys, n and p) move between them, and Return, Space and c do what a left, right and middle click would.
+
+(defun %visible-presentations (w)
+  "(presentation lx ly) for each presentation in view, in reading order, once each (where it starts)."
+  (let ((rows (lw-rows w)) (acc nil))
+    (when rows
+      (dotimes (i (lw-vis-count w))
+        (dolist (ch (aref rows (+ (lw-vis-start w) i)))
+          (let ((p (third ch)))
+            (when (and p (not (find p acc :key #'car)))
+              (setq acc (cons (list p (fourth ch) i) acc)))))))
+    (nreverse acc)))
+
+(defun %kbd-select (w entry n count)
+  (setf (lw-kbd-sel w) (car entry) (lw-hover w) (car entry))
+  (let* ((p (car entry)) (d (default-pcommand (pres-type p)))
+         (left (cond ((%accept-hover-doc p) "use this") (d (pcmd-label d)) (t "-"))))
+    (setf (wm-doc (window-wm w))
+          (format nil "~D/~D  Return: ~A   Space: menu   c: copy to input   Tab: next   Esc: done"
+                  (+ n 1) count left))))
+
+(defun %kbd-done (w)
+  (setf (lw-kbd-sel w) nil (lw-hover w) nil)
+  (when (window-wm w) (setf (wm-doc (window-wm w)) nil)))
+
+(defmethod window-pre-key ((w listener-window) key)
+  (let* ((c (key-code key)) (m (key-mods key)) (ctrl (/= 0 (logand m +ctrl+))) (plain (zerop m))
+         (entering (and ctrl (eql c 111))))
+    (when (or entering (lw-kbd-sel w))
+      (let* ((all (%visible-presentations w)) (n (length all))
+             (i (position (lw-kbd-sel w) all :key #'car)))
+        (cond ((and entering (lw-kbd-sel w)) (%kbd-done w) t)
+              ((= n 0) (%kbd-done w)
+               (when entering (setf (wm-message (window-wm w)) "No presentations in view (PageUp scrolls back)"))
+               entering)
+              (entering (%kbd-select w (car (last all)) (- n 1) n) t)
+              ((member c '(:pgup :pgdn)) nil)              ; scroll, and stay
+              ((or (and (eq c :tab) (zerop (logand m +shift+))) (eq c :down) (eq c :right) (and plain (eql c 110)) (and ctrl (eql c 110)))
+               (let ((j (if i (mod (+ i 1) n) 0))) (%kbd-select w (nth j all) j n)) t)
+              ((or (eq c :tab) (eq c :up) (eq c :left) (and plain (eql c 112)) (and ctrl (eql c 112)))
+               (let ((j (if i (mod (- i 1) n) (- n 1)))) (%kbd-select w (nth j all) j n)) t)
+              ((null i) (%kbd-done w) nil)                 ; the chosen one has gone: an ordinary key
+              ((or (eq c :return) (and plain (member c '(32 109 99))))
+               (let ((e (nth i all)))
+                 (%kbd-done w)
+                 (%pres-act w (first e) (cond ((eq c :return) 0) ((eql c 99) 1) (t 2)) (second e) (third e)))
+               t)
+              ((or (eq c :escape) (and ctrl (eql c 103)) (and plain (eql c 113))) (%kbd-done w) t)
+              (t (%kbd-done w) nil))))))
 
 ;;; ---- editing ---------------------------------------------------------------------------------------------------------
 
@@ -304,6 +364,11 @@
       ((and meta (eql c 62)) (setf (lw-scroll-back w) 0) t)
       ((eq c :escape) (%delete-range w 0 (length in)) t)
       (t nil))))
+
+(defmethod window-paste ((w listener-window) text)
+  ;; pasted text goes into the input as it is: its line ends do not submit it, nor do Tabs complete
+  (setf (lw-hist-pos w) nil)
+  (%insert-text w text))
 
 (defun %history-step (w dir)
   (let* ((h (lw-history w)) (n (length h)) (p (lw-hist-pos w)))
