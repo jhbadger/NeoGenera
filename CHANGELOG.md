@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Games.** `:games` pops up a menu of games, each in its own window, played with the keyboard or the mouse and drawn
+  with terminal graphics or half blocks (`:doc window-system`, "Games"). Blockfall: pieces of four squares fall into a
+  well and complete rows disappear, with a landing outline, hold, levels and a best score. Minichess: Martin Gardner's
+  5x5 chess against the computer, with drawn pieces; click, drag or use the arrow keys to move, with undo, hints, either
+  side and four levels of play. `game-window` and `define-game` add new games; `image-fill-polygon` fills polygons.
+
 * **Objects in FORTRAN.** `INCLUDE 'CLOS'` adds types, generic functions and methods to the FORTRAN Tool Kit in a Fortran
   2003-like fixed-form syntax, compiled into CLOS through the layer the C and Pascal Tool Kits use (`:doc fortran-manual`,
   "Objects"; `examples/fortran/shapes.f`). `TYPE, EXTENDS(SHAPE) :: CIRCLE` ... `END TYPE` declares a type with

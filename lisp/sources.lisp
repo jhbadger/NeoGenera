@@ -58,6 +58,7 @@
     "lisp/ui/70-peek.lisp"
     "lisp/ui/75-files.lisp"
     "lisp/ui/80-demos.lisp"
+    "lisp/ui/85-games.lisp"
     "lisp/pascal/00-lexer.lisp"
     "lisp/pascal/10-parser.lisp"
     "lisp/pascal/20-runtime.lisp"

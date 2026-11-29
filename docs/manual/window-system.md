@@ -256,3 +256,50 @@ A new demo is a subclass of `demo-window` with methods on `demo-setup` (start on
 `demo-step` (draw the next frame), and optionally `demo-key`, `demo-keys-help` and `demo-base-interval`; `define-demo` adds it
 to the menu. Any window can be animated the same way: `window-frame-interval` returns how many milliseconds apart its
 frames are, and `window-animate` draws one. After drawing on an image that is already shown, call `image-changed`.
+
+## Games
+
+`:games` pops up a menu of games; choose one and it opens in its own window. `:games minichess` (or any game's name,
+abbreviated) starts one directly. Like the demos, the games draw with terminal graphics in kitty and Ghostty and with half
+blocks elsewhere, and every game can be played with either the keyboard or the mouse. `Q` closes a game's window.
+
+**Blockfall.** Pieces of four squares fall into a well 10 squares wide and 20 deep. Complete a row and it disappears;
+every ten rows the level goes up and the pieces fall faster. Pieces come from a shuffled bag of all seven shapes, and the
+outline below the falling piece shows where it will land.
+
+| Key | Mouse | Does |
+|---|---|---|
+| Left, Right | click left or right of the piece | move the piece |
+| Up, `X` / `Z` | click on the piece | turn it clockwise / anticlockwise |
+| Down | wheel down | move it down a row |
+| Space | right button | drop it |
+| `C` | `[Hold]` | put the piece aside, or swap it with the one held |
+| `P`, Escape | `[Pause]`, or a click on the well | pause and resume |
+| `N` | `[New]` | start again |
+
+A row scores 100, two 300, three 500 and four 800, times the level; dropping a piece adds two points a row. The best score
+is kept until NeoGenera exits.
+
+**Minichess.** Martin Gardner's 5x5 chess, against the computer. Each side starts with king, queen, bishop, knight, rook
+and five pawns. There is no castling and no en passant, pawns move one square at a time and become queens on the last
+rank, and stalemate is a draw, as are three repetitions of a position and a board with only the kings left. To move, click
+a piece and then a marked square, drag the piece there, or move the cursor with the arrow keys and press Enter (or Space)
+on the piece and on the square. The squares the chosen piece can reach are marked, and the last move is highlighted.
+
+| Key | Button | Does |
+|---|---|---|
+| `U` | `[Undo]` | take back your last move and the computer's reply |
+| `H` | `[Hint]` | suggest a move, drawn as a green arrow |
+| `N` | `[New]` | start a new game |
+| `W`, `B` | `[Play Black]` / `[Play White]` | start a new game playing that side (as Black the board is turned round) |
+| `1` to `4` | `Level` | how hard the computer plays: Beginner, Casual, Club and Strong |
+| Escape | | put down the chosen piece |
+
+The computer searches with alpha-beta pruning: Beginner and Casual look one and two moves ahead and choose at random among
+moves that are nearly as good as the best, and Club and Strong deepen their search until about one and four seconds have
+passed. The pieces are drawn with polygons and discs (`mc-draw-piece`); `image-fill-polygon` fills any polygon on an image.
+
+A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`
+draws a view, `game-draw-text` writes the text around them (`game-button` makes buttons the mouse can press),
+`game-key` and `game-click` handle input, and `game-interval` and `game-tick` move it along by itself. It calls
+`game-changed` when its views must be drawn again; `define-game` adds it to the menu.

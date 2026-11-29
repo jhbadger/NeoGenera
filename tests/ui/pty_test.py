@@ -34,7 +34,7 @@ class Term:
             if ch == "\x1b":
                 m = re.compile(r"\x1b\[([?0-9;]*)([A-Za-z])").match(s, i)
                 if not m:
-                    if len(s) - i < 24 and "[" in s[i:i+2] + "[": self.buf = s[i:].encode("utf-8"); return
+                    if len(s) - i < 64 and "[" in s[i:i+2] + "[": self.buf = s[i:].encode("utf-8"); return
                     i += 1; continue
                 params, final = m.group(1), m.group(2); i = m.end()
                 if final == "H":
@@ -101,7 +101,7 @@ class Session:
         os.write(self.fd, data.encode() if isinstance(data, str) else data)
     def locate(self, text):
         for r, row in enumerate(self.term.grid):
-            line = "".join(row); c = line.find(text)
+            line = "".join(cell[:1] for cell in row); c = line.find(text)   # one character per cell (no combining marks)
             if c >= 0: return r, c
         return None
 
@@ -227,6 +227,42 @@ def demo_session():
     s.pump(0.3); n = len(s.term.raw); s.pump(1.0)
     check("half-block frames keep coming", len(s.term.raw) - n > 20000 and "▀" in s.term.text())
     check("F10 quits while a demo runs", clean_exit(quit_session(s)))
+
+def games_session():
+    """The :Games menu; Minichess played with the keyboard and the mouse; Blockfall falling by itself."""
+    s = Session(30, 100, env_extra={"TERM": "xterm-kitty"}, kitty=True)
+    s.wait_for("CL-USER>")
+    s.send(":games\r")
+    check("the games menu pops up", s.wait_for("Blockfall") and s.wait_for("Minichess"))
+    s.send("\x1b[B\r")
+    check("choosing Minichess opens it", s.wait_for("Gardner's Minichess") and s.wait_for("Your move."))
+    s.pump(0.5)
+    idle = len([a for a in s.term.apcs if a.startswith("Ga=T")])
+    s.pump(1.0)
+    check("an idle game sends no images", len([a for a in s.term.apcs if a.startswith("Ga=T")]) == idle)
+    s.send("\x1b[A\x1b[B\r\x1b[A\r")                  # the cursor to c2, pick up the pawn, up to c3, put it down
+    check("a move made with the keyboard is listed", s.wait_for(" 1. c2-c3"))
+    check("the computer replies", s.wait_for("Your move.") and re.search(r" 1\. c2-c3 +\S", s.term.text()) is not None)
+    pos = s.locate("[Hint]")
+    if pos:
+        r, c = pos
+        s.send("\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (c + 2, r + 1, c + 2, r + 1))
+        check("clicking [Hint] suggests a move", s.wait_for("Hint: "))
+    else:
+        check("found the [Hint] button", False)
+    s.send("q")
+    check("q closes the game", s.wait_for("CL-USER>") and not s.term.has("Minichess"))
+    check("games session exits cleanly", clean_exit(quit_session(s)))
+
+    s = Session(30, 100)
+    s.wait_for("CL-USER>")
+    s.send(":games block\r")
+    check("Blockfall opens by name", s.wait_for("BLOCKFALL") and s.wait_for("Score  0"))
+    s.pump(0.3); n = len(s.term.raw); s.pump(1.5)
+    check("pieces fall by themselves", len(s.term.raw) - n > 500)
+    s.send(" ")
+    check("Space drops the piece and scores", s.wait_for("Score  ") and not s.term.has("Score  0 "))
+    check("F10 quits while a game runs", clean_exit(quit_session(s)))
 
 def paste_session():
     """Bracketed paste and F11 (give the mouse to the terminal for its own copy and paste)."""
@@ -373,6 +409,7 @@ def main():
     graphics_session()
     paste_session()
     demo_session()
+    games_session()
     print("\n%d failure(s)" % len(failures))
     if failures:
         print("--- final screen ---"); print(final_screen)

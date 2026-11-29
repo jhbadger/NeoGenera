@@ -653,7 +653,8 @@ no window is animated."
           (when (handler-case (window-animate w)
                   (error (e) (setf (wm-message wm) (format nil "Error in ~A: ~A" (window-title w) e)) t))
             (setf (wm-dirty wm) t))
-          (setq due (max (+ due (window-frame-interval w)) (+ now 1))))
+          ;; a window may stop animating in its frame (a game waiting for the player): it drops out next time
+          (setq due (max (+ due (or (window-frame-interval w) 0)) (+ now 1))))
         (setq times (cons (cons w due) times))
         (setq next (if next (min next (- due now)) (- due now)))))
     (setf (wm-frame-times wm) times)
