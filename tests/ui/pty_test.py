@@ -240,7 +240,7 @@ def paste_session():
     check("the pasted form evaluates whole", s.wait_for("(1 2 3)"))
     before = len(s.term.raw)
     s.send("\x1b[23~")                                       # F11
-    check("F11 turns mouse reporting off", s.wait_for("Terminal has the mouse") and b"\x1b[?1000l" in s.term.raw[before:])
+    check("F11 turns mouse reporting off", s.wait_for("Copy/paste mode") and b"\x1b[?1000l" in s.term.raw[before:])
     before = len(s.term.raw)
     s.send("\x1b")
     s.pump(0.5)

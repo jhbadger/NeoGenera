@@ -25,7 +25,8 @@ output through a small VT emulator.
 `(:KEY code mods)`, `(:MOUSE kind col row button mods)`, `(:PASTE string)`, `(:RESIZE rows cols)`, `(:EOF)`.
 A paste goes to the focused window's `WINDOW-PASTE`, which by default types it a character at a time; the
 Listener and the editor insert it whole. F11 (`WM-SET-TEXT-SELECT`) turns mouse reporting off (`%TERM-MOUSE`)
-until the next key, so the terminal can select text. Before its own keys the manager offers each key to the
+until the next key, so the terminal can select text, and draws the focused window alone without a frame
+(`DRAW-WINDOW-ALONE`), so the selection holds nothing else. Before its own keys the manager offers each key to the
 focused window's `WINDOW-PRE-KEY`; the Listener family uses it for C-o, which chooses presentations from the
 keyboard (`LW-KBD-SEL`, drawn as the hover highlight; Return, Space and `c` act like the three buttons).
 `CLIPBOARD-COPY` sends OSC 52 (and uses `pbcopy` in macOS Terminal).

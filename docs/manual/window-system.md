@@ -12,7 +12,7 @@ colour themes and a Genera-style status line.
 | F8 | next colour theme: classic, green, amber, mono |
 | F9, then a letter | **select** an activity, like Genera's SELECT key: `L` Listener, `E` Editor, `P` Peek, `F` Files, `D` Documentation, `I` Inspector, `S` Settings |
 | F10 | quit: asks first (and mentions modified buffers and background processes); F10 again or `y` quits, any other key cancels |
-| F11 | **copy/paste**: give the mouse back to the terminal so you can select and copy text; any key returns it |
+| F11 | **copy/paste**: show the focused window alone and give the mouse to the terminal, to select and copy its text; any key returns |
 
 F9 followed by a letter brings the most recent window of that kind to the front; if one is already selected
 it goes to the next one, and if there is none it opens one (the Inspector only opens with `:inspect`).
@@ -33,8 +33,10 @@ and does not select text itself. There are three ways around that:
   asks the terminal for *bracketed paste*, so a paste arrives as one block: in the Listener, line ends and Tabs in
   it go into the input line and are not run or completed; in the editor it is inserted as it is, and one undo
   removes it.
-* **F11**, or the *F11 copy/paste* button on the mouse documentation line, turns mouse reporting off. Drag to
-  select, copy with the terminal's copy key, or right-click to get the terminal's menu. The next key (or a paste)
+* **F11**, or the *F11 copy/paste* button on the mouse documentation line, turns mouse reporting off and shows
+  the focused window alone, over the whole screen and without its frame, so a selection picks up only its text
+  (no borders, no neighbouring windows). Drag to select, copy with the terminal's copy key, or right-click to get
+  the terminal's menu. The next key (or a paste)
   turns it back on. Escape and F11 only turn it back on; any other key is typed as well.
 * Most terminals also skip mouse reporting while a modifier is held. Drag with **Option** in iTerm2,
   **Fn** in macOS Terminal, and **Shift** in kitty, Ghostty, WezTerm, Alacritty, GNOME Terminal and xterm.

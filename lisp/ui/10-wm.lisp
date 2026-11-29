@@ -275,6 +275,16 @@
         (window-draw-content win s ix iy iw ih focused)))
     (when (window-border win) (draw-window-frame wm win focused menu))))
 
+(defun draw-window-alone (wm win)
+  "Draw WIN over the whole window area with no frame, for copy/paste mode: then what the terminal selects is that
+window's text and nothing else (no borders, no neighbouring windows).  Its own size and place are kept."
+  (let ((x (window-x win)) (y (window-y win)) (w (window-w win)) (h (window-h win)) (b (window-border win)))
+    (unwind-protect
+         (progn (setf (window-x win) 0 (window-y win) 0 (window-w win) (wm-cols wm) (window-h win) (wm-area-height wm)
+                      (window-border win) nil)
+                (draw-window wm win t))
+      (setf (window-x win) x (window-y win) y (window-w win) w (window-h win) h (window-border win) b))))
+
 (defun draw-window-frame (wm win focused menu)
   (let* ((s (wm-screen wm)) (x (window-x win)) (y (window-y win)) (w (window-w win)) (h (window-h win))
          (fg (cond (menu (tc :menu-fg)) (focused (tc :active-border)) (t (tc :border))))
@@ -371,8 +381,11 @@
 (defun wm-draw (wm)
   (let ((s (wm-screen wm)))
     (screen-clear s (tc :desktop-fg) (tc :desktop-bg))
-    (dolist (w (reverse (wm-windows wm))) (draw-window wm w (and (eq w (wm-focus wm)) (null (wm-popups wm)))))
-    (dolist (p (reverse (wm-popups wm))) (draw-window wm p t))
+    (if (and (wm-text-select wm) (wm-focus wm))
+        (draw-window-alone wm (wm-focus wm))
+        (progn
+          (dolist (w (reverse (wm-windows wm))) (draw-window wm w (and (eq w (wm-focus wm)) (null (wm-popups wm)))))
+          (dolist (p (reverse (wm-popups wm))) (draw-window wm p t))))
     (draw-bottom-lines wm)
     (let* ((fw (wm-focus wm)) (cur (and fw (null (wm-popups wm)) (window-cursor fw))))
       (if cur
@@ -416,7 +429,7 @@
   (setf (wm-text-select wm) on (wm-dirty wm) t)
   (when *wm-live* (%term-mouse (not on)))
   (setf (wm-message wm)
-        (and on "Terminal has the mouse: select, copy, paste.  Any key: back to NeoGenera")))
+        (and on "Copy/paste mode: select with the mouse.  Any key: back to NeoGenera")))
 
 (defun %clean-paste (text)
   "TEXT with CR LF and lone CR line ends made Newlines."

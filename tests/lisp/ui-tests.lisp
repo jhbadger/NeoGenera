@@ -64,11 +64,19 @@
 
 (deftest copy-paste-mode
   (multiple-value-bind (wm lw) (make-test-wm)
-    (wm-feed wm (esc "[23~"))                                       ; F11
-    (is (wm-text-select wm))
-    (is (screen-has wm "Any key: back to NeoGenera"))
-    (wm-feed wm (string (code-char 27)))                            ; Escape ends it and is not typed
-    (is (not (wm-text-select wm)))
+    (type-line wm "(quote copy-me)")
+    (let ((frame (car (screen-cell (wm-screen wm) 0 0))) (x (window-x lw)) (w (window-w lw)))
+      (wm-feed wm (esc "[23~"))                                     ; F11
+      (is (wm-text-select wm))
+      (is (screen-has wm "Any key: back to NeoGenera"))
+      ;; the focused window is drawn alone, without its frame, so the terminal selects only its text
+      (is (/= frame (car (screen-cell (wm-screen wm) 0 0))))
+      (is (screen-has wm "COPY-ME"))
+      (wm-feed wm (string (code-char 27)))                          ; Escape ends it and is not typed
+      (is (not (wm-text-select wm)))
+      (is (= frame (car (screen-cell (wm-screen wm) 0 0))))         ; frames are back, the window where it was
+      (is (and (= x (window-x lw)) (= w (window-w lw)))))
+    (wm-feed wm (string (code-char 21)))                            ; C-u: an empty input again
     (wm-feed wm (esc "[23~"))
     (wm-feed wm "a")                                                ; any other key ends it and is typed
     (is (not (wm-text-select wm)))
