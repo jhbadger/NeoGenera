@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+* **CLOS definitions, MISMATCH, COMPILE-FILE and LOAD; a GC-stress CI job.** ansi-test: **88.0% (19,293 of 21,920)**, no crashes or hangs. A literal CLOS instance in a compiled file is refused with an error (it made the fasl writer exhaust the C stack); `make-load-form` is not yet used by `compile-file`.
+  * **CI:** a `gc-stress` job (nightly and on demand) runs eleven test files under ASan+UBSan with a collection at every
+    safe point (`make stress-file FILE=...`), which finds a missing GC root whatever the stack happens to hold.
+  * **DEFCLASS** signals `program-error` for a duplicate slot, a repeated slot option, unknown slot and class options
+    (allowed with a `:metaclass`, which may accept its own), and duplicate default initargs.
+  * **DEFGENERIC** checks its options (including `:argument-precedence-order` and repeated `:documentation`), the
+    congruence of `:method` lambda lists, and refuses a macro, a special operator or a program's ordinary function; it
+    returns the generic function; evaluating it again replaces the methods its `:method` options made and an
+    incompatible lambda list. **DEFMETHOD** checks congruence (CLHS 7.6.4) and its target; method bodies have an
+    implicit block named like the generic function; `&key` methods accept the keywords of the other methods (CLHS 7.6.5).
+  * **MISMATCH** takes `:from-end`, `:key`, `:test-not` and the `:start`/`:end` bounds.
+  * **COMPILE-FILE** takes pathname designators, `:verbose`, `:print` and `:external-format`, binds
+    `*compile-file-pathname*`/`*compile-file-truename*`, and returns the output truename, warnings-p and failure-p.
+    **LOAD** takes pathnames and streams, tries `.nfasl`, `.lisp` and `.lsp` for a name without a type, honours
+    `:if-does-not-exist`, and binds `*load-truename*` and `*readtable*`. `with-output-to-string` accepts a string to
+    append to (and then returns the body's values).
+
 * **The pretty printer and a hang.** ansi-test: **87.2% (19,109 of 21,920)**, with no test crashing or hanging any more.
   * `pprint-newline`, `pprint-indent` and `pprint-tab` act only while `*print-pretty*` is true (CLHS 22.2.1), and `pprint-tab`
     outside a logical block does nothing. **Behaviour change:** a `~<...~:>` logical block or `~_` now breaks lines only

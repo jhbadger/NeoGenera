@@ -162,15 +162,26 @@ difference (NIL when equal) and ORDER is -1, 0 or 1.  CI compares ignoring case.
     (when (or (null l) (not (eql x (car l)))) (return nil))
     (setq l (cdr l))))
 
-(defun mismatch (a b &key test)
-  (let ((f (%test-fn test nil)) (la (%elt-list a)) (lb (%elt-list b)) (i 0))
-    (block nil
-      (tagbody top
-         (cond ((and (null la) (null lb)) (return nil))
-               ((or (null la) (null lb)) (return i))
-               ((not (funcall f (car la) (car lb))) (return i)))
-         (setq la (cdr la) lb (cdr lb) i (+ i 1))
-         (go top)))))
+(defun mismatch (sequence-1 sequence-2 &key from-end test test-not key (start1 0) end1 (start2 0) end2)
+  "The index in SEQUENCE-1 where it first differs from SEQUENCE-2 (comparing START1-END1 with START2-END2 through KEY
+and TEST or TEST-NOT), or NIL if they match.  With FROM-END, one plus the index of the last place they differ."
+  (let* ((n1 (length sequence-1)) (n2 (length sequence-2)) (e1 (or end1 n1)) (e2 (or end2 n2)))
+    (unless (<= 0 start1 e1 n1) (error 'type-error :datum start1 :expected-type (list 'integer 0 e1)))
+    (unless (<= 0 start2 e2 n2) (error 'type-error :datum start2 :expected-type (list 'integer 0 e2)))
+    (let* ((v1 (coerce (subseq sequence-1 start1 e1) 'simple-vector)) (v2 (coerce (subseq sequence-2 start2 e2) 'simple-vector))
+           (l1 (length v1)) (l2 (length v2)) (i 0))
+      (flet ((same (x y)
+               (let ((x (if key (funcall key x) x)) (y (if key (funcall key y) y)))
+                 (cond (test (funcall test x y)) (test-not (not (funcall test-not x y))) (t (eql x y))))))
+        (if from-end
+            (progn
+              (loop (when (or (>= i l1) (>= i l2) (not (same (svref v1 (- l1 1 i)) (svref v2 (- l2 1 i))))) (return))
+                    (setq i (+ i 1)))
+              (if (and (= i l1) (= i l2)) nil (+ start1 (- l1 i))))
+            (progn
+              (loop (when (or (>= i l1) (>= i l2) (not (same (svref v1 i) (svref v2 i)))) (return))
+                    (setq i (+ i 1)))
+              (if (and (= i l1) (= i l2)) nil (+ start1 i))))))))
 
 (defun %starts-with (s prefix)
   (let ((n (length prefix)))

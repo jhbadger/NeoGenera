@@ -266,7 +266,33 @@
                (%process-toplevel form emit)))
            (go top))))))
 
-(defun compile-file (path &key output-file ((:format fmt) :binary))
+(defun compile-file (input-file &key output-file (verbose *compile-verbose*) (print *compile-print*) external-format
+                                    ((:format fmt) :binary))
+  "Compile the file INPUT-FILE (a pathname designator; a missing type means .lisp or .lsp) to OUTPUT-FILE (by default
+the input with type nfasl).  Three values: the output file's truename, whether warnings were signalled, and whether
+an error or a warning other than a style warning was.  :FORMAT :TEXT writes the older text fasl format."
+  (declare (ignore print external-format))
+  (let* ((in (let ((p (merge-pathnames input-file)))
+               (cond ((probe-file p) p)
+                     ((null (pathname-type p))
+                      (or (probe-file (make-pathname :type "lisp" :defaults p)) (probe-file (make-pathname :type "lsp" :defaults p)) p))
+                     (t p))))
+         (path (if (stringp input-file) input-file (%native-namestring in)))   ; the name recorded in the fasl
+         (out (%native-namestring (if output-file              ; relative to the current directory, not to INPUT-FILE's
+                                      (let ((o (merge-pathnames output-file)))
+                                        (if (pathname-type o) o (make-pathname :type "nfasl" :defaults o)))
+                                      (compile-file-pathname in))))
+         (warnings nil) (failure nil))
+    (unless (probe-file in) (error 'simple-file-error :pathname input-file :format-control "COMPILE-FILE: ~A does not exist"
+                                                      :format-arguments (list (namestring input-file))))
+    (when verbose (format t "~&; compiling ~A~%" (namestring in)))
+    (let ((*compile-file-pathname* (pathname in)) (*compile-file-truename* (truename in)))
+      (handler-bind ((warning (lambda (c) (setq warnings t) (unless (typep c 'style-warning) (setq failure t)))))
+        (%compile-file-1 path out fmt)))
+    (when verbose (format t "~&; wrote ~A~%" out))
+    (values (truename out) warnings failure)))
+
+(defun %compile-file-1 (path output-file fmt)
   (let* ((out (or output-file
                   (let ((p (%string-position-char (reverse path) #\. 0)))
                     (if p (%string-concat (subseq path 0 (- (length path) p 1)) ".nfasl") (%string-concat path ".nfasl")))))
@@ -336,22 +362,45 @@ entry may create the package that the symbols of a later one live in)."
   (let ((n (length suffix)) (m (length s)))
     (and (>= m n) (string= (subseq s (- m n)) suffix))))
 
-(defun load (path &key verbose print if-does-not-exist)
-  (declare (ignore if-does-not-exist))
-  (if (%ends-with path ".nfasl")
-      (load-fasl path)
-      (let ((*package* *package*) (*load-pathname* path) (*compile-file-name* path) (*policy* *policy*))
-        (with-open-file (s path)
-          (let ((eof (list nil)))
-            (block nil
-              (tagbody top
-                 (let ((form (read s nil eof)))
-                   (when (eq form eof) (return))
-                   (let ((pos (%last-read-start)))
-                     (let ((v (eval form)))
-                       (multiple-value-bind (name kind) (%definition-info form)
-                         (when name (%note-definition name kind path pos)))
-                       (when print (format t "~&; ~S~%" v)))))
-                 (go top)))))
-        (when verbose (format *error-output* "~&; loaded ~A~%" path))
-        t)))
+(defun %load-forms (s path print)
+  ;; evaluate the forms read from the stream S; PATH (a string or NIL) names their file for source locations
+  (let ((eof (list nil)))
+    (block nil
+      (tagbody top
+         (let ((form (read s nil eof)))
+           (when (eq form eof) (return))
+           (let ((pos (%last-read-start)))
+             (let ((v (eval form)))
+               (when path
+                 (multiple-value-bind (name kind) (%definition-info form)
+                   (when name (%note-definition name kind path pos))))
+               (when print (format t "~&; ~S~%" v)))))
+         (go top)))))
+
+(defun load (filespec &key (verbose *load-verbose*) (print *load-print*) (if-does-not-exist t) external-format)
+  "Load FILESPEC: a stream (its forms are read and evaluated), or a pathname designator naming a source file or a
+compiled .nfasl file (merged with *DEFAULT-PATHNAME-DEFAULTS*; without a type, .nfasl, .lisp and .lsp are tried).
+True when it was loaded; NIL when the file does not exist and IF-DOES-NOT-EXIST is NIL."
+  (declare (ignore external-format))
+  (let ((*package* *package*) (*readtable* *readtable*) (*policy* *policy*))
+    (if (streamp filespec)
+        (let ((*load-pathname* nil) (*load-truename* nil) (*compile-file-name* nil))
+          (%load-forms filespec nil print)
+          t)
+        (let* ((p (merge-pathnames filespec))
+               (found (cond ((probe-file p) p)
+                            ((null (pathname-type p))
+                             (some (lambda (ty) (probe-file (make-pathname :type ty :defaults p))) '("nfasl" "lisp" "lsp")))
+                            (t nil))))
+          (cond ((null found)
+                 (if if-does-not-exist
+                     (error 'simple-file-error :pathname filespec :format-control "LOAD: ~A does not exist"
+                                               :format-arguments (list (namestring filespec)))
+                     nil))
+                (t (let* ((path (if (and (stringp filespec) (probe-file filespec)) filespec (%native-namestring found)))
+                          (*load-pathname* (pathname p)) (*load-truename* (truename found)) (*compile-file-name* path))
+                     (if (%ends-with path ".nfasl")
+                         (load-fasl path)
+                         (with-open-file (s path) (%load-forms s path print)))
+                     (when verbose (format *error-output* "~&; loaded ~A~%" path))
+                     t)))))))

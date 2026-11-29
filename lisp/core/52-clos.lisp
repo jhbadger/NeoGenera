@@ -476,7 +476,41 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
                :writers (getf plist :writers) :allocation (getf plist :allocation) :initfn (getf plist :initfn)
                :type (getf plist :type) :documentation (getf plist :documentation)))
 
+(defun %clos-syntax-error (fmt &rest args)
+  (error 'simple-program-error :format-control fmt :format-arguments args))
+
+(defun %check-defclass-syntax (name slots options)
+  ;; the errors CLHS DEFCLASS requires: duplicate slots, repeated slot options, unknown slot and class options (unknown
+  ;; options are allowed when a :METACLASS is given, which may accept its own)
+  (let ((seen nil) (custom (assoc :metaclass options)))
+    (dolist (spec slots)
+      (let ((sname (if (consp spec) (car spec) spec)) (opts (if (consp spec) (cdr spec) nil)))
+        (unless (and sname (symbolp sname)) (%clos-syntax-error "DEFCLASS ~S: ~S is not a slot name" name sname))
+        (when (member sname seen) (%clos-syntax-error "DEFCLASS ~S: the slot ~S is given twice" name sname))
+        (push sname seen)
+        (unless (evenp (length opts)) (%clos-syntax-error "DEFCLASS ~S: the options of slot ~S are not a property list" name sname))
+        (let ((once nil))
+          (do ((o opts (cddr o))) ((null o))
+            (let ((k (car o)))
+              (unless (or custom (member k '(:reader :writer :accessor :allocation :initarg :initform :type :documentation)))
+                (%clos-syntax-error "DEFCLASS ~S: ~S is not a slot option" name k))
+              (when (member k '(:allocation :initform :type :documentation))
+                (when (member k once) (%clos-syntax-error "DEFCLASS ~S: the slot option ~S is given twice for ~S" name k sname))
+                (push k once))))))))
+  (let ((once nil) (custom (assoc :metaclass options)))
+    (dolist (o options)
+      (unless (and (consp o) (or custom (member (car o) '(:default-initargs :documentation :metaclass))))
+        (%clos-syntax-error "DEFCLASS ~S: ~S is not a class option" name o))
+      (when (member (car o) once) (%clos-syntax-error "DEFCLASS ~S: the class option ~S is given twice" name (car o)))
+      (push (car o) once)
+      (when (eq (car o) :default-initargs)
+        (let ((keys nil))
+          (do ((p (cdr o) (cddr p))) ((null p))
+            (when (member (car p) keys) (%clos-syntax-error "DEFCLASS ~S: the default initarg ~S is given twice" name (car p)))
+            (push (car p) keys)))))))
+
 (defmacro defclass (name supers slots &rest options)
+  (%check-defclass-syntax name slots options)
   (let ((accessor-forms nil) (default-initargs nil) (metaclass nil) (doc nil) (extra nil))
     (%symbol-lock-check name "define a class named")
     (dolist (spec slots)
@@ -613,13 +647,85 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
   (%ensure-gf name (%required-count lambda-list) lambda-list)
   (symbol-function (%fn-symbol name)))
 
+(defun %ll-shape (ll)
+  ;; (values required optional rest-or-key-p key-p keys allow-other-keys-p) of a lambda list
+  (let ((req 0) (opt 0) (mode :req) (rest nil) (key nil) (keys nil) (allow nil))
+    (dolist (x ll)
+      (case x
+        (&optional (setq mode :opt)) ((&rest &body) (setq rest t mode :rest)) (&key (setq key t mode :key))
+        (&allow-other-keys (setq allow t)) (&aux (setq mode :aux))
+        (t (case mode
+             (:req (setq req (+ req 1))) (:opt (setq opt (+ opt 1)))
+             (:key (push (let ((v (if (consp x) (car x) x))) (if (consp v) (car v) (intern (symbol-name v) "KEYWORD"))) keys))))))
+    (values req opt (or rest key) key keys allow)))
+
+(defun %check-congruent (name gf-ll method-ll)
+  ;; CLHS 7.6.4: the lambda list of a method must be congruent with the generic function's
+  (multiple-value-bind (gr go grk gk gkeys) (%ll-shape gf-ll)
+    (multiple-value-bind (mr mo mrk mk mkeys mallow) (%ll-shape (mapcar (lambda (p) (if (consp p) (car p) p)) method-ll))
+      (declare (ignore mk))
+      (unless (and (= gr mr) (= go mo) (eq (and grk t) (and mrk t)))
+        (%clos-syntax-error "DEFGENERIC ~S: the method lambda list ~S is not congruent with ~S" name method-ll gf-ll))
+      (when (and gk gkeys (not mallow) (not (member '&rest method-ll)) (not (subsetp gkeys mkeys)))
+        (%clos-syntax-error "DEFGENERIC ~S: the method lambda list ~S does not accept the keywords ~S" name method-ll gkeys)))))
+
+(defun %check-defgeneric (name ll options)
+  ;; the errors CLHS DEFGENERIC requires
+  (let ((sym (%fn-symbol name)))
+    (when (and (symbolp name) (or (special-operator-p name)
+                                  (member name '(block catch eval-when flet function go if labels let let* load-time-value
+                                                 locally macrolet multiple-value-call multiple-value-prog1 progn progv quote
+                                                 return-from setq symbol-macrolet tagbody the throw unwind-protect))))
+      (%clos-syntax-error "DEFGENERIC: ~S is a special operator" name))
+    (when (and (symbolp name) (macro-function name)) (%clos-syntax-error "DEFGENERIC: ~S is a macro" name))
+    (when (and (fboundp sym) (not (%find-gf name)) (not (eq (symbol-package sym) (find-package "COMMON-LISP"))))
+      (%clos-syntax-error "DEFGENERIC: ~S is an ordinary function" name)))
+  (let ((once nil) (req (loop for x in ll until (member x '(&optional &rest &body &key &aux &allow-other-keys)) collect x)))
+    (dolist (o options)
+      (unless (and (consp o) (member (car o) '(:argument-precedence-order declare :documentation :method-combination
+                                               :generic-function-class :method-class :method)))
+        (%clos-syntax-error "DEFGENERIC ~S: ~S is not an option" name o))
+      (unless (eq (car o) :method)
+        (when (member (car o) once) (%clos-syntax-error "DEFGENERIC ~S: the option ~S is given twice" name (car o)))
+        (push (car o) once))
+      (case (car o)
+        (:argument-precedence-order
+         (unless (and (= (length (cdr o)) (length req)) (every (lambda (v) (member v (cdr o))) req)
+                      (= (length (remove-duplicates (cdr o))) (length req)))
+           (%clos-syntax-error "DEFGENERIC ~S: ~S is not a permutation of the required parameters ~S" name (cdr o) req)))
+        (:method (let ((m (cdr o)))
+                   (loop while (and m (not (listp (car m)))) do (pop m))   ; qualifiers
+                   (%check-congruent name ll (car m))))))))
+
+(defvar *%defgeneric-methods* nil "The methods made by :METHOD options of DEFGENERIC forms (a weak table).")
+(defvar *%in-defgeneric* nil "True while a DEFGENERIC form's :METHOD options are being defined.")
+
+(defun %redefine-gf (name nreq ll)
+  ;; DEFGENERIC of an existing generic function: the new lambda list replaces the old one; methods whose required
+  ;; parameters no longer match are removed, and so are those an earlier DEFGENERIC's :METHOD options made
+  (let ((gf (%find-gf name)))
+    (when (and gf *%defgeneric-methods*)
+      (let ((old (remove-if-not (lambda (m) (gethash m *%defgeneric-methods*)) (gf-methods gf))))
+        (when old (setf (gf-methods gf) (set-difference (gf-methods gf) old)) (%recompute-gf gf))))
+    (when (and gf (/= (gf-nreq gf) nreq))
+      (setf (gf-nreq gf) nreq
+            (gf-methods gf) (remove-if (lambda (m) (/= (length (method-specializers m)) nreq)) (gf-methods gf)))
+      (%recompute-gf gf))
+    (when gf (setf (gf-lambda-list gf) ll))))
+
 (defmacro defgeneric (name ll &rest options)
+  "Define the generic function NAME with the lambda list LL, its options and :METHOD definitions; return it."
   (let ((mc (cdr (assoc :method-combination options))) (doc (cadr (assoc :documentation options))))
     (list* 'progn
+           (list '%check-defgeneric (list 'quote name) (list 'quote ll) (list 'quote options))
+           (list '%redefine-gf (list 'quote name) (%required-count ll) (list 'quote ll))
            (list '%ensure-gf (list 'quote name) (%required-count ll) (list 'quote ll))
            (list '%set-gf-options (list 'quote name) (list 'quote mc) doc)
-           (append (mapcar (lambda (o) (if (eq (car o) :method) (cons 'defmethod (cons name (cdr o))) nil)) options)
-                   (list (list 'quote name))))))
+           (append (mapcar (lambda (o) (if (eq (car o) :method)
+                                            (list 'let '((*%in-defgeneric* t)) (cons 'defmethod (cons name (cdr o))))
+                                            nil))
+                           options)
+                   (list (list 'symbol-function (list 'quote (%fn-symbol name))))))))
 
 (defun %set-gf-options (name combination doc)
   (let ((gf (%find-gf name)))
@@ -651,7 +757,15 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
            (setq qualifiers (cons (car rest) qualifiers))
            (setq rest (cdr rest))
            (go top))))
-    (let* ((ll (car rest)) (body (cdr rest))
+    (let* ((ll (let ((l (car rest)))            ; &key methods also accept the keywords of the other applicable methods (CLHS 7.6.5)
+                 (if (and (member '&key l) (not (member '&allow-other-keys l)))
+                     (let ((aux (member '&aux l))) (append (ldiff l aux) (list '&allow-other-keys) aux))
+                     l)))
+           (body (let ((b (cdr rest)) (head nil))        ; the body is in a block named like the generic function
+                   (loop (cond ((and (consp (car b)) (eq (caar b) 'declare)) (push (pop b) head))
+                               ((and (stringp (car b)) (cdr b)) (push (pop b) head))
+                               (t (return))))
+                   (append (nreverse head) (list (list* 'block (if (consp name) (cadr name) name) b)))))
            (plain nil) (specs nil) (in-required t))
       (dolist (p ll)
         (cond ((and in-required (member p '(&optional &rest &key &aux &body &allow-other-keys)))
@@ -682,10 +796,28 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
 
 (defun %resolve-spec (s) (if (symbolp s) (find-class s) s))
 
+(defun %check-defmethod-target (name)
+  ;; DEFMETHOD may not turn a macro, a special operator or a program's ordinary function into a generic function
+  (unless (%find-gf name)
+    (let ((sym (%fn-symbol name)))
+      (when (and (symbolp name) (or (special-operator-p name) (macro-function name)))
+        (%clos-syntax-error "DEFMETHOD: ~S is a macro or special operator" name))
+      (when (and (fboundp sym) (not (eq (symbol-package sym) (find-package "COMMON-LISP"))) (not (%find-gf name)))
+        (%clos-syntax-error "DEFMETHOD: ~S is an ordinary function" name)))))
+
 (defun %add-method (name qualifiers specs fn &optional lambda-list)
-  (let* ((gf (or (%find-gf name) (%ensure-gf name (length specs))))
+  (%check-defmethod-target name)
+  (let ((gf (%find-gf name)))                         ; CLHS 7.6.4: congruent with the generic function (or its first method)
+    (when (and gf lambda-list)
+      (if (gf-lambda-list gf)
+          (%check-congruent name (gf-lambda-list gf) lambda-list)
+          (setf (gf-lambda-list gf) lambda-list))))
+  (let* ((gf (or (%find-gf name) (%ensure-gf name (length specs) lambda-list)))
          (specs (mapcar #'%resolve-spec specs))
          (m (%make-method :gf gf :qualifiers qualifiers :specializers specs :fn fn :lambda-list lambda-list)))
+    (when *%in-defgeneric*
+      (unless *%defgeneric-methods* (setq *%defgeneric-methods* (make-hash-table :test 'eq :weakness :key)))
+      (setf (gethash m *%defgeneric-methods*) t))
     (when (and *mop-loaded* (member name *slot-hook-generics* :test #'equal)) (setq *slot-hooks* t))
     (setf (gf-methods gf)
           (cons m (remove-if (lambda (o) (and (equal (method-qualifiers o) qualifiers)

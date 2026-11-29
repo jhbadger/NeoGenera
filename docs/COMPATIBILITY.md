@@ -4,7 +4,7 @@ NeoGenera implements a large, practical subset of Common Lisp, written to be rea
 a drop-in replacement for SBCL or CCL. This document lists the deliberate deviations. `make conformance` runs
 `tests/conformance/cases.lisp` (about 600 cases written against the specification) and writes
 [`CONFORMANCE.md`](CONFORMANCE.md). `make ansi-test` runs the ANSI `ansi-test` suite and writes
-[`ANSI-TEST.md`](ANSI-TEST.md): 19,109 of 21,920 tests pass (87.2%) as of 2026-11-28. Every standard symbol now has a
+[`ANSI-TEST.md`](ANSI-TEST.md): 19,293 of 21,920 tests pass (88.0%) as of 2026-11-28. Every standard symbol now has a
 definition; the remaining failures are operators that behave differently from the standard (`ANSI-TEST.md` ranks them
 by operator). The deviations below are the deliberate ones.
 
@@ -149,6 +149,9 @@ a definition. Some are simplified:
   `*print-lines*` exists but is not acted on; `*read-default-float-format*` is
   `single-float`, the same type as `double-float` here.
 * `no-next-method` is called with NIL for the generic function and the method, because a method body does not know them.
+* `compile-file` does not use `make-load-form`: a literal CLOS instance in a file being compiled is an error. Generic
+  functions ignore `:argument-precedence-order` in dispatch and do not check keyword arguments at call time; `defclass`
+  needs its superclasses to be defined first.
 * `stream-element-type` is always `character`; `read-byte`, `write-byte` and byte vectors with `read-sequence` and
   `write-sequence` work on any file stream. `file-position` is a byte offset for files and a character index for
   string streams. `file-author`, `machine-version` and the site names return NIL. `hash-table-size`,

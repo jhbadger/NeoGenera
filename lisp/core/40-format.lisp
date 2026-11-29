@@ -25,10 +25,19 @@
 
 ;;; ---- streams and file I/O -------------------------------------------------------
 
-(defmacro with-output-to-string ((var) &body body)
-  `(let ((,var (make-string-output-stream)))
-     ,@body
-     (get-output-stream-string ,var)))
+(defmacro with-output-to-string ((var &optional string &key element-type) &body body)
+  "Run BODY with VAR bound to a string output stream and return what was written.  With STRING (a string with a fill
+pointer), the output is added to it instead and the values of BODY are returned."
+  (declare (ignore element-type))
+  (if string
+      (let ((target (gensym "STRING")))
+        `(let* ((,target ,string) (,var (make-string-output-stream)))
+           (multiple-value-prog1 (progn ,@body)
+             (let ((text (get-output-stream-string ,var)))
+               (dotimes (i (length text)) (vector-push-extend (char text i) ,target))))))
+      `(let ((,var (make-string-output-stream)))
+         ,@body
+         (get-output-stream-string ,var))))
 (defmacro with-input-from-string ((var string) &body body)
   `(let ((,var (make-string-input-stream ,string))) ,@body))
 

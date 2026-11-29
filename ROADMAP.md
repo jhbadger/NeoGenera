@@ -46,9 +46,9 @@ FORTRAN, Prolog and bytecode-assembler tool kits.
   characters, readtable case, `set-syntax-from-char`), but only for characters below 128.
 
 **Phase 4**
-* **`ansi-test`:** 19,109 of 21,920 tests pass (87.2%, `make ansi-test`, `docs/ANSI-TEST.md`), past the plan's target of
+* **`ansi-test`:** 19,293 of 21,920 tests pass (88.0%, `make ansi-test`, `docs/ANSI-TEST.md`), past the plan's target of
   80% by Phase 6 and short of 90% by 1.0 (the first baseline was 57.0%). Every standard symbol is defined; the largest
-  remaining groups are DEFGENERIC/DEFCLASS option checking, MISMATCH and COMPILE-FILE.
+  remaining groups are MAKE-LOAD-FORM in COMPILE-FILE, MAKE-PACKAGE, READ-FROM-STRING and MACROLET.
 * Numbers: one float type (double); no single/short/long-float distinction.
 * Conditions: `define-condition` slot options beyond the usual ones.
 * CLOS: generic functions are not instances (no `:generic-function-class`, no custom

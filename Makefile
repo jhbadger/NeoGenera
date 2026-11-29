@@ -9,7 +9,7 @@ NG       = $(BIN) --no-toplevel
 LISP_SRC = $(wildcard lisp/*/*.lisp lisp/prolog/*.pl lisp/sources.lisp docs/manual/*.md)
 
 .PHONY: all kernel stage0 stage1 stage2 selfhost world test test-c test-lisp test-pty test-stress asan clean \
-        bench soak fuzz conformance ansi-test install dist deb repro-check examples docs site release-check
+        bench soak fuzz stress-file conformance ansi-test install dist deb repro-check examples docs site release-check
 
 all: world
 
@@ -76,6 +76,12 @@ bench: world
 
 soak: world
 	NG_SOAK_SECONDS=$${NG_SOAK_SECONDS:-60} $(BIN) -i build/neogenera.img --no-toplevel --load tests/soak/soak.lisp
+
+# one Lisp test file under ASan+UBSan with a collection at every safe point: finds missing GC roots whatever the
+# stack happens to hold (slow: minutes per file).  make stress-file FILE=core-tests
+stress-file: world asan
+	ASAN_OPTIONS=detect_leaks=0 NG_STRESS=1 build/neogenera-asan -i build/neogenera.img --gc-stress --no-toplevel \
+	  --eval '(progn (load "tests/lisp/$(FILE).lisp") (exit (if (run-tests) 0 1)))'
 
 # the fuzz tests are part of `make test`; this runs them under ASan+UBSan as well
 fuzz: world asan

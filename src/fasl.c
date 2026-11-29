@@ -153,6 +153,8 @@ static void enc_obj(Enc *e, Obj o) {
     }
     case T_STRUCT: {
       size_t n = OBJ_NWORDS(o);
+      if (n > 0 && IS_TYPE(SLOT(o, 0), T_STRUCT))   /* a CLOS instance or class: its class is full of cycles */
+        lisp_error("Cannot dump an instance of a CLOS class to a fasl file (MAKE-LOAD-FORM is not supported by COMPILE-FILE)");
       put_byte(e, FT_STRUCT); put_uvar(e, n);
       for (size_t i = 0; i < n; i++) enc_obj(e, SLOT(o, i));
       return;

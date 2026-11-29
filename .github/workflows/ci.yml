@@ -2,6 +2,7 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: '17 3 * * *'
 
@@ -37,6 +38,22 @@ jobs:
         run: SAN=1 sh tests/c/run.sh
       - name: Whole Lisp suite, fuzzers included, under ASan and UBSan
         run: make fuzz
+
+  gc-stress:
+    # A collection at every safe point under ASan+UBSan finds a missing GC root deterministically, where the sanitizers
+    # job finds it only when the stack happens to hold something that looks like a pointer.  Nightly and on demand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [core-tests, compiler-tests, phase4-tests, language-tests, ansi-additions-tests, array-tests,
+               mop-tests, package-tests, flavors-tests, process-tests, specialize-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: ${{ matrix.file }} with a collection at every safe point
+        run: make stress-file FILE=${{ matrix.file }}
 
   reproducible:
     runs-on: ubuntu-latest
