@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **MAKE-LOAD-FORM in COMPILE-FILE; forward-referenced superclasses.** ansi-test: **88.1% (19,313 of 21,920)**, no crashes or hangs.
+  * **COMPILE-FILE** uses `make-load-form` for literal CLOS instances (and structures with their own method): the
+    creation form runs before anything refers to the object, and the initialization form once the objects it names
+    exist, in the order CLHS 3.2.4.4 gives; a literal class is dumped as `(find-class 'name)`. `load-time-value` in a
+    compiled file is evaluated once, at load time.
+  * **DEFCLASS** accepts superclasses that are not defined yet: the class is finalized, and can be instantiated, once
+    they are (`make-instance` signals an error before then). `defclass` now returns the class object, not its name.
+
 * **CLOS definitions, MISMATCH, COMPILE-FILE and LOAD; a GC-stress CI job.** ansi-test: **88.0% (19,293 of 21,920)**, no crashes or hangs. A literal CLOS instance in a compiled file is refused with an error (it made the fasl writer exhaust the C stack); `make-load-form` is not yet used by `compile-file`.
   * **CI:** a `gc-stress` job (nightly and on demand) runs eleven test files under ASan+UBSan with a collection at every
     safe point (`make stress-file FILE=...`), which finds a missing GC root whatever the stack happens to hold.

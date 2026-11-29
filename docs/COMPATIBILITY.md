@@ -149,9 +149,9 @@ a definition. Some are simplified:
   `*print-lines*` exists but is not acted on; `*read-default-float-format*` is
   `single-float`, the same type as `double-float` here.
 * `no-next-method` is called with NIL for the generic function and the method, because a method body does not know them.
-* `compile-file` does not use `make-load-form`: a literal CLOS instance in a file being compiled is an error. Generic
-  functions ignore `:argument-precedence-order` in dispatch and do not check keyword arguments at call time; `defclass`
-  needs its superclasses to be defined first.
+* Generic functions ignore `:argument-precedence-order` in dispatch and do not check keyword arguments at call time.
+  A class whose superclasses are not all defined yet is accepted by `defclass` but cannot be instantiated until they
+  are; `find-class` returns the placeholder for an undefined superclass (there is no `forward-referenced-class`).
 * `stream-element-type` is always `character`; `read-byte`, `write-byte` and byte vectors with `read-sequence` and
   `write-sequence` work on any file stream. `file-position` is a byte offset for files and a character index for
   string streams. `file-author`, `machine-version` and the site names return NIL. `hash-table-size`,

@@ -97,7 +97,7 @@ NOTINLINE to the policy."
 
 (defun an (form env)
   (cond ((symbolp form) (an-symbol form env))
-        ((not (consp form)) (list :const form))
+        ((not (consp form)) (%file-constant form env))
         (t (let ((head (car form)))
              (cond ((and (consp head) (eq (car head) 'lambda))
                     (an (cons 'funcall (cons (list 'function head) (cdr form))) env))
@@ -109,9 +109,73 @@ NOTINLINE to the policy."
 
 (defun an-args (args env) (mapcar (lambda (a) (an a env)) args))
 
+;;; ---- literal objects in COMPILE-FILE (CLHS 3.2.4.4) ------------------------------------------------------------
+;;; A literal that is or contains a CLOS instance (or a structure with a MAKE-LOAD-FORM method) cannot be written to a
+;;; fasl: it is rebuilt when the file is loaded.  Each such object gets a cell, an interned symbol whose value it
+;;; becomes; the forms that create it and initialize it (from MAKE-LOAD-FORM) are compiled as top-level forms of their
+;;; own, emitted before the form that refers to the object (*MLF-PENDING*).  A LOAD-TIME-VALUE form gets a cell too.
+
+(defvar *compiling-file* nil "True while COMPILE-FILE compiles a file.")
+(defvar *mlf-pending* nil "Top-level forms to emit before the one being compiled (newest first).")
+(defvar *mlf-cells* nil "The cells of the objects rebuilt by MAKE-LOAD-FORM in the file being compiled (an EQ table).")
+(defvar *mlf-counter* 0)
+(defvar *mlf-found* nil "The objects needing MAKE-LOAD-FORM met while analysing the current form (newest first).")
+(defvar *mlf-state* nil "Object -> :CREATING, :CREATED or :DONE, as its forms are emitted.")
+(defvar *mlf-deferred* nil "Object -> initialization code waiting until that object has been dumped.")
+
+(defun %mlf-cell-symbol ()
+  (let ((pkg (or (find-package "NG-LOAD-FORMS") (make-package "NG-LOAD-FORMS" :use nil))))
+    (intern (format nil "~A/~D" (or *compile-file-name* "") (setq *mlf-counter* (+ *mlf-counter* 1))) pkg)))
+
+(defun %needs-load-form-p (x)
+  (and (not (classp x))
+       (structp x)
+       (or (classp (%struct-type x))                    ; a CLOS instance (its type slot holds its class)
+           (%user-load-form-p x))))                     ; a structure whose class has a MAKE-LOAD-FORM method
+(defun %user-load-form-p (x)
+  (and (fboundp 'make-load-form)
+       (> (length (ignore-errors (compute-applicable-methods (symbol-function 'make-load-form) (list x)))) 1)))
+
+(defun %named-class-p (x) (and (classp x) (class-name x) (eq (find-class (class-name x) nil) x)))
+
+(defun %contains-load-form-object-p (x)
+  (let ((seen nil))
+    (labels ((walk (y)
+               (cond ((or (%needs-load-form-p y) (%named-class-p y)) (return-from %contains-load-form-object-p t))
+                     ((or (consp y) (simple-vector-p y))
+                      (unless (memq y seen)
+                        (push y seen)
+                        (if (consp y) (progn (walk (car y)) (walk (cdr y))) (dotimes (i (length y)) (walk (svref y i)))))))))
+      (walk x)
+      nil)))
+
+(defun %mlf-object-cell (x)
+  ;; the cell of the object X; the form being compiled needs X dumped before it (%MLF-DUMP)
+  (unless (memq x *mlf-found*) (push x *mlf-found*))
+  (or (gethash x *mlf-cells*) (setf (gethash x *mlf-cells*) (%mlf-cell-symbol))))
+
+(defun %rebuild-form (x)
+  ;; a form that builds X at load time, with each object needing MAKE-LOAD-FORM taken from its cell
+  (cond ((%named-class-p x) (list 'find-class (list 'quote (class-name x))))   ; a class is found by name at load time
+        ((%needs-load-form-p x) (list 'symbol-value (list 'quote (%mlf-object-cell x))))
+        ((and (consp x) (%contains-load-form-object-p x)) (list 'cons (%rebuild-form (car x)) (%rebuild-form (cdr x))))
+        ((and (simple-vector-p x) (%contains-load-form-object-p x)) (cons 'vector (map 'list #'%rebuild-form x)))
+        ((or (consp x) (and (symbolp x) x (not (eq x t)) (not (keywordp x)))) (list 'quote x))
+        (t x)))
+
+(defun %load-time-cell (form)
+  (let ((cell (%mlf-cell-symbol)))
+    (push (list 'setf (list 'symbol-value (list 'quote cell)) form) *mlf-pending*)
+    cell))
+
+(defun %file-constant (value env)
+  (if (and *compiling-file* *mlf-cells* (%contains-load-form-object-p value))
+      (an (%rebuild-form value) env)
+      (list :const value)))
+
 (defun an-global (head form env)
   (case head
-    (quote (list :const (cadr form)))
+    (quote (%file-constant (cadr form) env))
     (function (an-function (cadr form) env))
     (if (list :if (an (cadr form) env) (an (caddr form) env)
               (if (cdddr form) (an (cadddr form) env) (list :const nil))))
@@ -152,7 +216,9 @@ NOTINLINE to the policy."
     (eval-when (if (or (memq :execute (cadr form)) (memq :load-toplevel (cadr form)))
                    (an-body (cddr form) env)
                    (list :const nil)))
-    (load-time-value (list :const (eval (copy-tree (cadr form)))))
+    (load-time-value (if *compiling-file*                ; in COMPILE-FILE: evaluated when the file is loaded
+                         (an (list 'symbol-value (list 'quote (%load-time-cell (cadr form)))) env)
+                         (list :const (eval (copy-tree (cadr form))))))
     (declare (list :const nil))
     (funcall (if (cdr form)
                  (list* :call (an (cadr form) env) (an-args (cddr form) env))

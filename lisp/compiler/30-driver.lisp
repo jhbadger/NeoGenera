@@ -233,6 +233,44 @@
   "Recorded source locations of NAME: a list of (kind file position)."
   (get (if (consp name) (%fn-symbol name) name) '%source))
 
+(defun %compile-collecting (form emit)
+  ;; compile FORM: (values code objects-it-needs); its LOAD-TIME-VALUE forms are emitted first
+  (let* ((*mlf-found* nil) (*mlf-pending* nil) (code (%compile-root form nil)))
+    (dolist (p (reverse *mlf-pending*)) (%compile-with-load-forms p emit))
+    (values code (reverse *mlf-found*))))
+
+(defun %compile-with-load-forms (form emit)
+  ;; compile FORM and emit it, after the objects its literals need (CLHS 3.2.4.4)
+  (multiple-value-bind (code found) (%compile-collecting form emit)
+    (dolist (o found) (%mlf-dump o emit))
+    (funcall emit code)))
+
+(defun %mlf-dump (x emit)
+  ;; emit the creation form of X (after the objects it needs, fully dumped), then its initialization form as soon as
+  ;; the objects that one needs exist; if one of those is itself still being created (a cycle), the initialization
+  ;; waits until that object is done
+  (unless (gethash x *mlf-state*)
+    (setf (gethash x *mlf-state*) :creating)
+    (multiple-value-bind (creation init) (make-load-form x)
+      (let ((cell (gethash x *mlf-cells*)))
+        (multiple-value-bind (code found) (%compile-collecting (list 'setf (list 'symbol-value (list 'quote cell)) creation) emit)
+          (dolist (o found)
+            (when (eq (gethash o *mlf-state*) :creating)
+              (error "COMPILE-FILE: the creation forms of ~S and ~S depend on each other" x o))
+            (%mlf-dump o emit))
+          (funcall emit code))
+        (setf (gethash x *mlf-state*) :created)
+        (when init
+          (multiple-value-bind (code found) (%compile-collecting init emit)
+            (dolist (o found) (unless (gethash o *mlf-state*) (%mlf-dump o emit)))
+            (let ((blocker (find-if (lambda (o) (eq (gethash o *mlf-state*) :creating)) found)))
+              (if blocker
+                  (push code (gethash blocker *mlf-deferred*))
+                  (funcall emit code)))))
+        (setf (gethash x *mlf-state*) :done)
+        (dolist (c (reverse (gethash x *mlf-deferred*))) (funcall emit c))
+        (remhash x *mlf-deferred*)))))
+
 (defun %process-toplevel (form emit)
   (cond ((and (consp form) (eq (car form) 'progn))
          (dolist (f (cdr form)) (%process-toplevel f emit)))
@@ -246,7 +284,7 @@
              (let ((expanded (macroexpand form)))
                (if (and (consp expanded) (eq (car expanded) 'progn) (not (eq expanded form)))
                    (%process-toplevel expanded emit)
-                   (funcall emit (%compile-root expanded nil)))
+                   (%compile-with-load-forms expanded emit))
                ;; the note is written for the ORIGINAL form: macros, structures, classes and generic
                ;; functions expand into PROGN and would otherwise lose their source location
                (when (and name *compile-file-name*)
@@ -293,7 +331,9 @@ an error or a warning other than a style warning was.  :FORMAT :TEXT writes the 
     (values (truename out) warnings failure)))
 
 (defun %compile-file-1 (path output-file fmt)
-  (let* ((out (or output-file
+  (let* ((*compiling-file* t) (*mlf-cells* (make-hash-table :test 'eq)) (*mlf-counter* 0)
+         (*mlf-state* (make-hash-table :test 'eq)) (*mlf-deferred* (make-hash-table :test 'eq))
+         (out (or output-file
                   (let ((p (%string-position-char (reverse path) #\. 0)))
                     (if p (%string-concat (subseq path 0 (- (length path) p 1)) ".nfasl") (%string-concat path ".nfasl")))))
          (*package* *package*) (*compile-file-name* path) (*policy* *policy*))

@@ -68,7 +68,7 @@ STANDARD-GENERIC-FUNCTION.")
 (defun class-direct-subclasses (c) (%cls-subclasses c))
 (defun class-slots (c) (%cls-slots c))
 (defun class-direct-slots (c) (%cls-direct-slots c))
-(defun class-finalized-p (c) (declare (ignore c)) t)
+(defun class-finalized-p (c) (not (%class-forward-p c)))
 (defun finalize-inheritance (c) (%finalize-class c) c)
 (defun slot-definition-name (s) (slotd-name s))
 (defun slot-definition-initargs (s) (slotd-initargs s))
@@ -117,7 +117,24 @@ STANDARD-GENERIC-FUNCTION.")
                 (setq order (cons (slotd-name sd) order)))))))
     (mapcar (lambda (n) (cdr (assq n table))) (nreverse order))))
 
+(defun %class-forward-p (c)
+  ;; a forward-referenced class (named as a superclass before its DEFCLASS), or a class that inherits from one:
+  ;; it cannot be finalized or instantiated until every superclass is defined
+  (or (eq (%cls-kind c) :forward) (some #'%class-forward-p (%cls-supers c))))
+
+(defun %forward-class (name)
+  ;; the placeholder for a superclass that is not defined yet; its DEFCLASS later fills in this same object
+  (let ((c (%make-class :name name)))
+    (setf (%cls-kind c) :forward (%cls-id c) (setq *class-counter* (+ *class-counter* 1)))
+    (%register-class c)))
+
 (defun %finalize-class (class)
+  (when (%class-forward-p class)
+    (dolist (s (%cls-supers class))
+      (unless (memq class (%cls-subclasses s))
+        (setf (%cls-subclasses s) (cons class (%cls-subclasses s)))))
+    (setf (%cls-cpl class) nil)
+    (return-from %finalize-class class))
   (let* ((hooked (and *mop-loaded* (%cls-meta class)))      ; a class with its own metaclass: ask the MOP generics
          (cpl (cond ((get (%cls-name class) '%flavor-def)
                      (%flavor-class-cpl class))             ; a flavor: Flavors component order (55-flavors.lisp)
@@ -542,14 +559,14 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
                  (cons 'list (mapcar (lambda (s) (list '%make-slotd-from-plist (%slotd-form s))) slots))
                  (cons 'list (nreverse default-initargs))
                  (list 'quote metaclass) doc (cons 'list (nreverse extra)))
-           (append (nreverse accessor-forms) (list (list 'quote name))))))
+           (append (nreverse accessor-forms) (list (list 'find-class (list 'quote name)))))))
 
 (defun %ensure-class (name supers slotds default-initargs &optional metaclass doc meta-initargs)
   (let* ((old (get name '%class))
          (class (if (and old (not (eq (%cls-kind old) :builtin))) old (%make-class :name name)))
          (meta (and metaclass (not (eq metaclass 'standard-class))
                     (or (find-class metaclass nil) (error "The metaclass ~S of ~S is not defined" metaclass name))))
-         (super-classes (mapcar (lambda (s) (or (find-class s nil) (error "Superclass ~S of ~S is not defined" s name))) supers))
+         (super-classes (mapcar (lambda (s) (or (find-class s nil) (%forward-class s))) supers))
          (fso (find-class 'funcallable-standard-object))
          ;; a class is funcallable (its instances can be called as functions) if its metaclass is, or a superclass is
          (funcallable (or (and meta (%subclass-p meta (find-class 'funcallable-standard-class)))
@@ -584,7 +601,7 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
                (%shared-init m t (%add-default-initargs meta meta-initargs)))))
     (when *mop-loaded*
       (dolist (s super-classes)
-        (unless (validate-superclass class s)
+        (unless (or (eq (%cls-kind s) :forward) (validate-superclass class s))
           (error "Class ~S cannot have ~S as a superclass: their metaclasses are not compatible (see VALIDATE-SUPERCLASS)"
                  name (%cls-name s)))))
     (%register-class class)
@@ -1149,6 +1166,9 @@ otherwise a slot named by SLOT-NAMES (T: all of them) that is unbound gets its i
 (defmethod allocate-instance ((c class) &rest initargs)
   (declare (ignore initargs))
   (when (eq (%cls-kind c) :builtin) (error "Cannot instantiate the built-in class ~S" (%cls-name c)))
+  (when (%class-forward-p c)
+    (error "Cannot instantiate the class ~S: ~:[it~;a superclass~] is not defined yet" (%cls-name c)
+           (not (eq (%cls-kind c) :forward))))
   (%allocate-std-instance c))
 (defmethod allocate-instance ((c symbol) &rest initargs) (apply #'allocate-instance (find-class c) initargs))
 
