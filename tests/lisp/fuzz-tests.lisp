@@ -340,3 +340,41 @@ break") *fuzz-rng*))
     (is-equal 0 other)
     (is (> accepted 500))
     (is (> ran 5000))))
+
+(deftest fuzz-c
+  ;; the C Tool Kit: preprocessor, parser, translation, printf and scanf
+  (let ((seed "int printf(const char *, ...);
+#define SQ(x) ((x) * (x))
+#define CAT(a, b) a ## b
+typedef struct node { int v; struct node *next; } Node;
+static int tab[4] = {1, 2, [3] = 4};
+int f(int n, char *s, ...) {
+  int i, t = 0;
+  for (i = 0; i < n && s[i]; i++) { switch (s[i]) { case 'a': t += SQ(i); break; default: t--; } }
+  while (t > 100) t /= 2;
+  return t ? tab[t & 3] : CAT(t, ab)[0];
+}
+int main(void) { Node n = { 1, 0 }; printf(\"%d %s\\n\", f(3, \"abc\"), n.next ? \"x\" : \"y\"); return 0; }
+"))
+    (multiple-value-bind (ok errors) (fuzz-each (s 1000 (fuzz-string 60)) (c-tokenize s))
+      (is (> (+ ok errors) 999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 600 (fuzz-mutate seed)) (c-parse s))
+      (is (> (+ ok errors) 599)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 300 (fuzz-mutate seed)) (c-translate s :package "C-FUZZ"))
+      (is (> (+ ok errors) 299)) (is (> ok 30)))
+    ;; printf with mutated formats and arguments of every kind; scanf on random text
+    (let ((args (list 42 (c-string "str") 3.5d0 255 8 65 1d300 -1d-300 nil 5 7 9)))
+      (multiple-value-bind (ok errors)
+          (fuzz-each (s 1000 (fuzz-mutate "%d|%-5.3s|%+08.3f|%x|%#o|%c|%10.4e|%g|%p|%%|%*d|%lu"))
+            (%cf-format (%cr-lisp->bytes s) args))
+        (is (> (+ ok errors) 999)) (is (> ok 50))))
+    (multiple-value-bind (ok errors)
+        (fuzz-each (s 800 (fuzz-string 30))
+          (let ((buf (c-array (make-list 64 :initial-element 0) :type :char)) (i (c-array '(0))) (d (c-array '(0) :type :double)))
+            (%clib-sscanf (c-string s) (c-string "%d %lf %s %[a-z] %c %x") i d buf buf buf i)))
+      (is (> (+ ok errors) 799)))
+    ;; huge sizes are errors, not allocations
+    (is (null (c-translate "int a[2000000000]; int main(void) { return 0; }")))
+    (is (null (c-translate "char b[100000][100000];")))
+    (is (null (let ((*c-max-expansion* 20000)) (c-translate (format nil "#define A B B~%#define B C C~%#define C D D~%#define D E E~%#define E F F~%#define F G G~%#define G H H~%#define H I I~%#define I J J~%#define J K K~%#define K L L~%#define L M M~%#define M N N~%#define N O O~%#define O P P~%#define P Q Q~%#define Q R R~%#define R S S~%#define S T T~%#define T U U~%#define U V V~%#define V W W~%A")))))
+    (is (null (%cr-malloc 1000000000)))))

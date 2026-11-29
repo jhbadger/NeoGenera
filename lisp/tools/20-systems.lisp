@@ -60,7 +60,7 @@ directory of the file being loaded), loaded in order after the systems in DEPEND
 (defvar *system-file-handlers* nil
   "Handlers for system files that are not Lisp source: a list of (predicate load-function compile-function).
 PREDICATE is called with a file name; LOAD-FUNCTION loads the source; COMPILE-FUNCTION is called with the source and
-the compiled file to write.  The Pascal Tool Kit adds one for .pas files.")
+the compiled file to write.  The Pascal, FORTRAN and C Tool Kits add them for their source files.")
 
 (defun %system-file-handler (file)
   (find-if (lambda (h) (funcall (car h) (namestring file))) *system-file-handlers*))

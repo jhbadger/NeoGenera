@@ -24,6 +24,11 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
 * **The FORTRAN Tool Kit.** ANSI FORTRAN 77 with the Symbolics extensions compiles into Lisp: arbitrary-size integers, detection of
   uninitialised values, stronger type checks, `DO WHILE`/`ENDDO`/`INCLUDE`, bit operations and binary patterns, packages, full
   formatted and list-directed I/O, and a fixed-format FORTRAN mode in the editor. See `:doc fortran-manual` and `examples/12-fortran.lisp`.
+* **The C Tool Kit.** ANSI C (with `//` comments, mixed declarations, `long long`, `_Bool`, designated initializers and
+  variadic macros) compiles into Lisp with a full preprocessor and standard library. Pointers, arrays and `malloc`ed
+  memory are checked, so overruns, null and dangling pointers, double frees and uninitialised variables are errors that
+  name the function and line; C calls Lisp through `#pragma lisp` and `<lisp.h>`, and C mode in the editor compiles the
+  function at point. See `:doc c-manual` and `examples/17-c.lisp`.
 * **The Prolog Tool Kit.** Edinburgh/ISO Prolog integrated with Lisp: unbounded integers, the usual built-ins, `findall`/`bagof`/`setof`,
   exceptions, definite clause grammars, a library of lists, association lists and lambdas, a tracer, the `:Prolog` top level, the `PROLOG`
   package to query Prolog from Lisp and `lisp/2` to call Lisp from Prolog, and a PROLOG mode in the editor with incremental compilation.
@@ -65,7 +70,7 @@ Welch Two Sample t-test
 statistic = -1.86081, df = 17.77647, p-value = 0.07939
 ```
 
-More in [`examples/`](examples/) (fifteen annotated programs, including a Mandelbrot renderer and a boids flocking simulation; `make examples` runs them and writes a gallery).
+More in [`examples/`](examples/) (seventeen annotated programs, including a Mandelbrot renderer and a boids flocking simulation; `make examples` runs them and writes a gallery).
 
 ## Install and packages
 

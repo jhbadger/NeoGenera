@@ -38,7 +38,7 @@ tables and finalization; complex numbers in the numeric tower; `with-condition-r
 `:allocation :class`, user-defined method combinations and most of the MOP; debugger return-from-frame and retry, and
 the interactive debugger in the window Listener; `format` `~R ~E ~G ~<..~:>` and `pprint-logical-block`; wide and
 combining characters in display widths; editor query-replace, regexp search, split windows and syntax colouring;
-specialised and displaced arrays; compiler type declarations. Also added beyond the plan: Flavors, and the Pascal,
+specialised and displaced arrays; compiler type declarations. Also added beyond the plan: Flavors, and the Pascal, C,
 FORTRAN, Prolog and bytecode-assembler tool kits.
 
 **Phase 2-3 (earlier)**

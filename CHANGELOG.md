@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+* **The C Tool Kit.** As on Genera, C compiles into Lisp (`lisp/c/`, `:doc c-manual`, `examples/17-c.lisp`).
+  * **Language:** ANSI C (C89/C90) with `//` comments, declarations mixed with statements and in `for`, `long long`,
+    `_Bool`, `inline`, designated initializers, compound literals, `__func__` and `case` ranges; old-style definitions
+    and implicit declarations (with a warning). A full preprocessor: object- and function-like macros with `#`, `##` and
+    `__VA_ARGS__`, `#include`, `#if`/`#elif`/`#ifdef`, `#error`, `#pragma`.
+  * **Checks:** every object is a Lisp vector and a pointer is an object and an index, so subscripts and pointer
+    arithmetic outside an object, null, uninitialised and dangling pointers, double or bad `free`, comparisons of pointers
+    into different objects, reads of unset variables, division by zero, oversized shifts and bad `printf` arguments are
+    run-time errors naming the C function and line. Integers wrap as in C; sizes are LP64.
+  * **Library:** `stdio.h` (`printf`/`scanf` families with every conversion, files), `stdlib.h` (`malloc` and its kin,
+    `qsort`, `bsearch`, `strtol`...), `string.h`, `ctype.h`, `math.h`, `stdarg.h`, `limits.h`, `float.h`, `stdint.h`,
+    `stdbool.h`, `assert.h`, `errno.h`, `time.h`, with the headers as C text; UTF-8 text round-trips through `char`s.
+  * **Lisp:** C functions are Lisp functions in `C-USER` (or the file's package); `#pragma lisp` and `<lisp.h>` call
+    Lisp from C; `c-string`, `c-lisp-string` and `c-array` pass data from Lisp. `c-execute` runs `main` with fresh static
+    variables, `argv` and redirectable standard files; translation units link by package; `c-compile-file` writes
+    `.nfasl` files and `.c` files are `defsystem` components.
+  * **Editor:** C mode colours, indents by braces (electric `{`, `}` and case labels), matches brackets, moves over
+    definitions, steps through syntax errors and compiles the definition at point, the region or the buffer.
+  * **Tests:** `tests/lisp/c-tests.lisp`, and the preprocessor, parser, translator, `printf` and `scanf` in the fuzz tests.
+
 * **Packages, keyword arguments, DEFSTRUCT options and backquote.** ansi-test: **92.1% (20,198 of 21,920)**, no crashes or hangs.
   * **Packages:** `find-package` (and so every package function) accepts a string with a fill pointer, an adjustable
     or displaced string, or a character as a name; `make-package` and `rename-package` keep a simple copy of it.

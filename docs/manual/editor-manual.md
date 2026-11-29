@@ -157,6 +157,14 @@ indented statement line, `C-M-j` opens a continuation card, Electric FORTRAN mod
 cards, `C-M-a`/`C-M-e`/`C-M-f`/`C-M-b`/`C-M-h` move over and mark routines and statements, and `C-c C-c` compiles the
 routine at point. See [The FORTRAN Tool Kit](topic:fortran-manual).
 
+## C mode
+
+Files ending in `.c` or `.h` are edited in C mode: it colours reserved words, preprocessor directives and the names of
+functions being defined, indents by the nesting of braces (reindenting a line when a `{`, `}` or case label's `:` begins
+it), highlights the bracket matching the one at point, moves over function definitions with `C-M-a`/`C-M-e`, steps
+through syntax errors with `C-c C-n`/`C-c C-p`, compiles the function at point with `C-c C-c`, and runs `main` with
+`C-c C-e`. See [The C Tool Kit](topic:c-manual).
+
 ## PROLOG mode
 
 Files ending in `.pl`, `.pro` or `.prolog` are edited in PROLOG mode: it colours comments, quoted text, variables, clause heads and
