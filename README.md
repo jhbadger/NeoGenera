@@ -82,8 +82,13 @@ make install PREFIX=/usr/local      # binary, image, sources, HTML manuals, man 
 make dist                           # build/dist/neogenera-1.0.0-<os>-<arch>.tar.gz + SHA256SUMS (a prebuilt world)
 make deb                            # build/deb/neogenera_1.0.0_<arch>.deb
 docker build -t neogenera . && docker run -it --rm neogenera --ui
-brew install --build-from-source packaging/homebrew/neogenera.rb
 ```
+
+[`packaging/homebrew/neogenera.rb`](packaging/homebrew/neogenera.rb) is a template formula, not something to install
+directly: Homebrew only installs formulae from a tap. To publish one, copy it to a tap repository
+(`homebrew-neogenera/Formula/neogenera.rb`), fill in `url` and `sha256` for a tagged release tarball, and install with
+`brew install <user>/neogenera/neogenera`. On macOS without a tap, use `make install` (for example
+`PREFIX=/opt/homebrew` or `PREFIX=$HOME/.local`).
 
 The binary and the world image travel together (the image is a heap dump for that binary). `make repro-check` builds twice in different directories and requires
 byte-identical images and binaries.
