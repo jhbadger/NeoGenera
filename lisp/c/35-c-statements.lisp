@@ -8,6 +8,8 @@
 
 (in-package :cl)
 
+(defvar *c-last-recorded* nil "What the last successful translation defined: (:function name type calls start) and (:variable name type) entries.")
+
 (defvar *c-init-locals-to-zero* nil
   "When true, local variables without an initializer start at zero instead of holding an uninitialised value.")
 
@@ -41,7 +43,41 @@
 
 ;;; ---- statements --------------------------------------------------------------------------------------------
 
+;;; setjmp: a statement whose head calls setjmp (an expression statement, a declaration, or the condition of if, switch,
+;;; while, do or for) starts a region that runs to the end of its block, compiled inside a CATCH.  setjmp registers its
+;;; jmp_buf in the region's cell and evaluates to the jump value (0 at first); longjmp throws to the cell, and the region
+;;; runs again from that statement with the new value, so `int r = setjmp(e);' gets r again and `if (setjmp(e) == 0) ...
+;;; else ...' takes the branch for the jump.  (%CC-COMPOUND builds the regions; a statement that is not directly in a
+;;; block, like the body of an if without braces, is wrapped alone by %CC-STMT.)
+
+(defun %cc-setjmp-wrap (forms)
+  `(let ((%jc (list nil)) (%jv 0))
+     (block %cjmp
+       (loop
+         (let ((%jr (catch %jc (let ((*c-jump-cells* (cons %jc *c-jump-cells*))) ,@forms :%c-done))))
+           (if (eq %jr :%c-done) (return-from %cjmp nil) (setq %jv %jr)))))))
+
+(defun %cc-head-has-setjmp-p (node)
+  (flet ((has (x)
+           (and x (consp x)
+                (progn (%cc-walk x (lambda (n) (when (and (eq (car n) :id) (equal (cnode-arg n 0) "__builtin_setjmp"))
+                                                 (return-from %cc-head-has-setjmp-p t))))
+                       nil))))
+    (let ((args (cnode-args node)))
+      (case (car node)
+        ((:expr :return :switch :if :while) (has (car args)))
+        (:decl (has node))
+        (:do (has (cadr args)))
+        (:for (or (has (car args)) (has (cadr args)) (has (caddr args))))
+        (t nil)))))
+
 (defun %cc-stmt (node env)
+  "Compile the statement NODE: a form (or NIL).  A statement whose head calls setjmp is wrapped to catch longjmp."
+  (if (and (member (car node) '(:expr :return :switch :if :while :do :for :decl)) (%cc-head-has-setjmp-p node))
+      (%cc-setjmp-wrap (list (let ((*cc-setjmp-ok* t)) (%cc-stmt-1 node env))))
+      (%cc-stmt-1 node env)))
+
+(defun %cc-stmt-1 (node env)
   "Compile the statement NODE: a form (or NIL)."
   (let ((args (cnode-args node)) (line (%cc-line-form node)))
     (flet ((with-line (form) (if (and line form) `(progn ,line ,form) form)))
@@ -111,7 +147,7 @@
          (labels (let ((acc nil))
                    (dolist (it items acc)
                      (let ((x it)) (loop (unless (eq (car x) :label) (return)) (push (cnode-arg x 0) acc) (setq x (cnode-arg x 1)))))))
-         (saved (cfninfo-visible-labels *cc-fn*)) (forms nil))
+         (saved (cfninfo-visible-labels *cc-fn*)) (forms nil) (starts nil) (nforms 0))
     (setf (cfninfo-visible-labels *cc-fn*) (append labels saved))
     (unwind-protect
          (dolist (it items)
@@ -119,10 +155,16 @@
              (let ((x it))
                (loop (unless (eq (car x) :label) (return))
                      (push (%cc-label-tag (cnode-arg x 0) x) forms)
+                     (setq nforms (+ nforms 1))
                      (setq x (cnode-arg x 1)))
-               (let ((f (%cc-stmt x benv))) (when f (push f forms))))))
+               (let* ((jmp (and (member (car x) '(:expr :return :switch :if :while :do :for :decl)) (%cc-head-has-setjmp-p x)))
+                      (f (if jmp (let ((*cc-setjmp-ok* t)) (%cc-stmt-1 x benv)) (%cc-stmt x benv))))
+                 (when jmp (push nforms starts))
+                 (when f (push f forms) (setq nforms (+ nforms 1)))))))
       (setf (cfninfo-visible-labels *cc-fn*) saved))
     (setq forms (nreverse forms))
+    (dolist (k (sort starts #'>))          ; innermost region first, so that earlier indices stay valid
+      (setq forms (append (subseq forms 0 k) (list (%cc-setjmp-wrap (subseq forms k))))))
     (if labels `(tagbody ,@forms) (%cc-progn forms))))
 
 (defun %cc-switch (node env)
@@ -328,7 +370,9 @@
                  (sym (cadddr entry)))
             (if (not compile-body)
                 nil
-                (%cc-function-body node name fty sym pnames ptypes (not (ct-prototype fty)) body penv))))))))
+                (let ((*cc-calls* nil))
+                  (prog1 (%cc-function-body node name fty sym pnames ptypes (not (ct-prototype fty)) body penv)
+                    (push (list :function name (caddr entry) (reverse *cc-calls*) (cnode-start node)) *cc-recorded*))))))))))
 
 (defun %cc-collect-labels (body)
   (let ((acc nil))
@@ -394,6 +438,7 @@
                  (%cc-declare-function name ty storage env node))
                 ((and (eq storage :extern) (null init))
                  (let ((e (%cc-global-entry name ty nil)))
+                   (push (list :variable name ty) *cc-recorded*)
                    (%cc-define env name e node)
                    (when (eq (fourth e) :global) (push `(defvar ,(fifth e)) forms))))
                 (t
@@ -409,6 +454,7 @@
                      (when (and old (eq (car old) :var) (not (%ct-same (caddr old) ity)))
                        (%cc-error node "~A was declared as ~A, now ~A" name (%ct-describe (caddr old)) (%ct-describe ity)))
                      (setq e (list :var name ity :global sym))
+                     (push (list :variable name ity) *cc-recorded*)
                      (setf (gethash name (cenv-table env)) e)
                      (when (or init (not (and old (eq (car old) :var) (gethash (cons :defined name) *cc-defined-globals*))))
                        (setf (gethash (cons :defined name) *cc-defined-globals*) t)
@@ -479,10 +525,11 @@ function definition (or declaration) containing that offset is translated: incre
     (let* ((*cc-package* (c-ensure-package package)) (*cc-errors* nil) (*cc-warnings* nil) (*cc-source* source)
            (*cc-line-starts* (%cc-compute-line-starts source)) (*cc-temp* 0) (*cc-file* file)
            (*cc-unit* (%cc-unit-name file)) (*cc-fn* nil) (*cc-lisp-functions* nil)
-           (*cc-defined-globals* (make-hash-table :test 'equal))
+           (*cc-defined-globals* (make-hash-table :test 'equal)) (*cc-recorded* nil)
            (env (%make-cenv nil :file)) (forms nil)
            (selected (and only-at (%cc-decl-at decls only-at))))
       (dolist (e perrors) (if (c-error-warning-p e) (push e *cc-warnings*) (push e *cc-errors*)))
+      (when *cc-initial-env-hook* (funcall *cc-initial-env-hook* env))
       (unless *cc-errors*
         ;; the functions this unit defines (a library function of the same name is replaced)
         (setf (gethash " defined" (cenv-table env))
@@ -503,4 +550,5 @@ function definition (or declaration) containing that offset is translated: incre
                 (setq forms (append forms (reverse *cc-top-forms*) fs)))))))
       (let ((errs (sort (copy-list *cc-errors*) #'< :key (lambda (c) (or (c-error-start c) 0))))
             (warns (sort (copy-list *cc-warnings*) #'< :key (lambda (c) (or (c-error-start c) 0)))))
+        (setq *c-last-recorded* (if errs nil (reverse *cc-recorded*)))
         (values (if errs nil forms) errs warns decls)))))

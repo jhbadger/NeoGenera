@@ -356,7 +356,37 @@ To hand FORTRAN a region of storage addressed by integer offset, use the macros 
   ...)
 ```
 
-FORTRAN calls Lisp through **Additional Externals**:
+**`LISPOBJECT` and `LISPFUNCTION`.** The type `LISPOBJECT` holds any Lisp object. Its values can only be assigned from another
+`LISPOBJECT` or passed (to a Lisp function, or to a FORTRAN routine that declares the argument `LISPOBJECT`); they cannot be
+read, written, compared, or converted to or from another type. A `LISPOBJECT` array and a `LISPOBJECT FUNCTION` are allowed.
+The declaration statement
+
+```fortran
+      LISPFUNCTION name ['lisp-function'] (input-type, ...) [output-type]
+```
+
+makes an existing Lisp function callable, as a function when it has an output type, otherwise with `CALL` (an output
+type is also ignored by `CALL`):
+
+```fortran
+      LISPFUNCTION LENGTH (LISPOBJECT) INTEGER
+      LISPFUNCTION GETTIME 'CL-USER::GET-TIME' (CHARACTER(10), INTEGER) INTEGER
+      LISPFUNCTION BEEP 'TV:BEEP' () LISPOBJECT
+```
+
+The quoted name is a Lisp name, `pkg:name` or `pkg::name`. It is optional when the FORTRAN name is the Lisp name; a name
+without a package is looked for in the program's package and then in `CL`. The input and output types are `INTEGER`, `REAL`,
+`DOUBLE PRECISION`, `COMPLEX`, `LOGICAL`, `CHARACTER` and `LISPOBJECT`. Scalars are passed by value: an `INTEGER` is a
+Lisp integer, a `REAL` or `DOUBLE PRECISION` a double float, a `LOGICAL` `T` or `NIL`, a `CHARACTER` a string. A type
+followed by a size in parentheses, `INTEGER(10)`, `CHARACTER(10)`, passes a Lisp vector of that many elements (a string of
+that many characters for `CHARACTER`) filled from the actual argument, which must be an array, an array element or a
+`CHARACTER` variable; whatever the Lisp function stores in it is copied back into the argument when the function returns
+(in the Genera Tool Kit the vector was indirect, so the changes were visible while the function ran). Elements of an array
+that were never given a value are passed as zero. The value a function returns must be of its output type, or the call
+signals a run-time error naming the function; a `LOGICAL` result is true for any non-`NIL` value. Not provided: the
+unboxed `DOUBLE PRECISION` array interface (`si:with-double-components`), since doubles are ordinary Lisp numbers here.
+
+FORTRAN can also call Lisp through **Additional Externals**:
 
 ```lisp
 (f77:execute 'ftn-user::prog

@@ -72,7 +72,13 @@ calls of undeclared functions (with a warning), `switch` with fall-through, `got
 literals, `__func__`, variadic macros with `__VA_ARGS__` (and `, ## __VA_ARGS__`), `case 1 ... 5:` ranges, and `$` in
 identifiers.
 
-Not supported: `setjmp`/`longjmp`, signals, variable-length arrays, `goto` into a block that does not contain the `goto`,
+`setjmp` and `longjmp` work for the usual uses: `setjmp` may be called as an expression statement, in a declaration's
+initializer (`int r = setjmp(env);`), or in the condition of an `if`, `switch`, `while`, `do` or `for`. The statement and
+the rest of its block are re-run when `longjmp` returns to it, so locals keep the values they had at the `longjmp`; calling
+`longjmp` after the function that called `setjmp` has returned is a run-time error. `signal` and `raise` run handlers
+synchronously; nothing in a running program raises a signal by itself (a run-time error is a `c-runtime-error`).
+
+Not supported: variable-length arrays, `goto` into a block that does not contain the `goto`,
 a `case` label inside a nested statement of its `switch` (Duff's device), and anonymous struct members.
 
 ## How C data is represented
@@ -142,7 +148,13 @@ The headers are C text, so programs are checked against real prototypes. The fun
 * **math.h**: `sqrt`, `exp`, `log`, `log10`, `log2`, `pow`, the trigonometric and hyperbolic functions, `atan2`, `floor`,
   `ceil`, `trunc`, `round`, `fabs`, `fmod`, `hypot`, `cbrt`, `ldexp`, `frexp`, `modf`, `fmax`, `fmin`, some `f` versions,
   and `M_PI`, `M_E`, `HUGE_VAL`;
-* **time.h**: `time`, `clock`, `difftime`.
+* **time.h**: `time`, `clock`, `difftime`, `struct tm`, `gmtime`, `localtime`, `mktime`, `asctime`, `ctime` and `strftime`
+  (every conversion of C99 but the `%E` and `%O` modifiers, which are accepted and ignored; `%Z` is `UTC` or `UTC+h`
+  because the system has no zone names). Each call of `gmtime` or `localtime` returns a new `struct tm`, not one static
+  one. Local time is the Lisp system's time zone;
+* **setjmp.h** and **signal.h**: `setjmp`, `longjmp`, `signal`, `raise`, `SIG_DFL`, `SIG_IGN`, `SIG_ERR`;
+* **locale.h**: `setlocale` (only the `"C"` locale, also called `""` and `"POSIX"`);
+* also in stdio.h: `tmpfile` (deleted when closed), `tmpnam`, `freopen`, `fgetpos` and `fsetpos`.
 
 Characters are bytes. Text written to a Lisp stream is decoded from UTF-8 and text read is encoded, so `"ünï"` is six
 chars long and prints as it should. Files are character streams: `fwrite` writes the elements of a char array as bytes
@@ -180,6 +192,50 @@ attribute list too).
 | `C-c C-x` | Run `main` in the Listener |
 | `C-c C-w`, then `C-.` | Visit the compiler errors and warnings one by one |
 | `C-c C-n`, `C-c C-p` | The next and previous syntax error |
+
+C mode understands C: it parses the buffer as you work, and its commands act on statements, expressions and tokens.
+It works on incomplete and incorrect programs, but the more correct the program, the more helpful it is. These keys are the
+ones of Pascal mode (`:doc pascal-manual`), with the Genera keys in brackets:
+
+| Keys | |
+|---|---|
+| `C-M-f`, `C-M-b` | Forward over the statement at or after point; back over the one before it [`c-m-F`, `c-m-B`] |
+| `C-M-k`, `C-M-<backspace>` | Kill the statement after (before) point [`c-m-K`, `c-m-RUBOUT`]; one containing a syntax error is refused |
+| `C-c k` | Kill the statement on this line (all of a `for`, `if` or compound statement) [`c-sh-K`] |
+| `C-c f`, `C-c b` | Forward and backward over an expression: a bracket group, or a name with its calls, subscripts and `.` and `->` selections [`c-sh-F`, `c-sh-B`] |
+| `C-c x`, `C-c X` | Kill the expression after (before) point [`c-sh-X`, `m-sh-X`] |
+| `C-c t`, `C-c T` | Kill the token after (before) point [`c-sh-T`, `m-sh-T`] |
+| `C-c C-t` | Replace the keyword before point by its template; elsewhere, the menu below [`END`] |
+| `C-c ?` | A menu of the constructs valid at point (statements inside a function, declarations outside); `RET` inserts one [`c-HELP`] |
+| `M-TAB` | Complete the reserved word or library name before point, or refine the template item at point [`COMPLETE`] |
+| `C-c /` | List the reserved words and library names that complete the name before point [`c-?`] |
+| `C-c ]` | Insert what closes the innermost open `(`, `[` or `{` [`c-END`] |
+| `C-M-n`, `C-M-p` | The next (previous) template item [`c-m-N`, `c-m-P`] |
+| `SPC` at an item | Delete the template item |
+
+**Templates.** `if` followed by `C-c C-t` gives
+
+```
+if (⊂expression⊃)
+    ⊂statement⊃
+⊂[ else statement ]⊃
+```
+
+with the cursor at the first **template item**. Typing at an item replaces it, `SPC` deletes it, `C-M-n` moves to the next,
+and `M-TAB` refines it: `⊂statement⊃` becomes a menu of statements, `⊂[ else statement ]⊃` becomes an `else` with a statement.
+An item in braces, `⊂{, enumerator}⊃`, may be repeated or omitted; one in brackets is optional. Keywords with templates are
+`if`, `else`, `while`, `do`, `for`, `switch`, `case`, `default`, `return`, `break`, `continue`, `goto`, `function`,
+`typedef`, `struct`, `union`, `enum`, `include`, `define` and the types `int`, `char`, `short`, `long`, `float`, `double` and
+`unsigned`. An item is only text, so a file can hold them; the compiler reports each one left in a program (`The template
+item ⊂statement⊃ has not been filled in`), and for the parser it stands for an identifier.
+
+**Electric C mode** (`M-x electric c mode`, a minor mode shown as `ELECTRIC` on the mode line) writes a reserved word in
+lower case when you finish typing it in another case (`INT` becomes `int`), outside comments and strings. C is
+case-sensitive, so identifiers are never changed and reserved words can only be written in lower case: `M-x adjust face and
+case` chooses `lower` or `leave` for the buffer, and `M-x format language region` applies it to the region or the current
+definition. Because `If` or `Default` could be a name you chose, the mode is off until you turn it on. There are no fonts on
+a terminal, so Genera's bold and italic faces are colours (reserved words, comments, strings, library functions and the
+names being defined).
 
 Indentation follows the braces, four columns a level (`*c-indent*`): `case` labels at the level of their `switch`, the
 statement of an `if`, `for`, `while` or `else` without braces one level in, and the continuation of an argument list
@@ -221,6 +277,47 @@ heap, calls `main` (with `argc` and `argv` made from `:args` when it takes them)
 to `exit`. Functions registered with `atexit` run at the end. `:input` and `:output` are a stream or a file name; by
 default the Listener, where the program's output appears and lines you type are its input. `:pathname-defaults` is the
 directory that file names in `fopen` are relative to; `:function` runs a function other than `main`.
+
+## Evaluating C, and looking at the C world
+
+A line that begins with a comma, in the Listener, is C, as in the Genera C Listener. It may be an expression, whose value is
+shown, a statement, which is run, or a declaration, which stays:
+
+```
+,1 + 2
+3
+,printf("hello, world\n");
+hello, world
+13
+,int x = 5;
+,x * 2
+10
+,struct pt { int a; int b; };
+,struct pt p = {3, 4};
+,p
+{a = 3, b = 4}
+```
+
+The evaluation is compiled as the body of a function, in the C package `*c-default-package*` (`C-USER`), with the standard
+headers, the functions and variables that the package's compiled files define, and the declarations made earlier. Variables
+keep their values between evaluations (and memory from `malloc` lasts), so data structures can be built up a step at a time;
+`typedef`s, `struct`s and `#define`s stay too. Restrictions, as in Genera: a function cannot be defined (put it in an editor
+buffer or a file and compile it), and `atexit` has no effect. The Lisp function is `(c-eval "text" :package p)`, returning
+`(values value type text)`; `:Evaluate C text` does the same as a comma.
+
+| Command | |
+|---|---|
+| `:Find C Name substring [package [type]]` | The functions and variables whose names contain the substring (type: `all`, `function` or `variable`), with their types; C library names are included |
+| `:Show C Callers function [package]` | The compiled C functions that call it |
+| `:Edit C Definition function [package]` | Open the editor on its source (`M-.` on a name in C mode does the same, and finds a definition in the buffer first) |
+| `:Kill C Definition function [package]` | Remove it from the world (`M-x kill c definition` removes the definition at point from the world and the buffer) |
+| `:Describe C Type type` | Describe a type: `struct tm` lists its members with offsets and sizes |
+| `:Create C Package name` | Make a package for C code |
+| `:Show C Environment [package]` | The declarations the evaluator keeps and the functions and variables of the package |
+
+What is known about functions, callers and sources comes from compiling: `c-compile-string` (so also the editor's compile
+commands and `c-load-file`) records the type, the calls and the place of each function it defines, and a whole-file recompile
+forgets what the file no longer defines. Code loaded from a compiled `.nfasl` file is not recorded.
 
 ## Errors and debugging
 
@@ -346,6 +443,6 @@ A compiled C function is a Lisp function: integers and doubles pass as themselve
 
 ## Differences from the Genera Tool Kit
 
-The Genera Tool Kit had its own Listener (the C Listener), a C debugger with source-level stepping, and an interface to
+The Genera Tool Kit had its own Listener (the C Listener, with its command menus; here a comma starts C in the ordinary Listener), a C debugger with source-level stepping, and an interface to
 Genera's flavors. Here C programs run in the ordinary Listener and debugger, and the interface to Lisp is `#pragma lisp`
 and `<lisp.h>`, and objects are CLOS objects (`<clos.h>`). Integers are fixed-size, as in C, not unbounded as in the Pascal and FORTRAN Tool Kits.

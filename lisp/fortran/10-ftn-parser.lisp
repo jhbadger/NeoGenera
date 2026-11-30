@@ -235,7 +235,33 @@
 
 (defparameter *f77-type-keywords*
   '(("DOUBLEPRECISION" . :double) ("DOUBLECOMPLEX" . :dcomplex) ("INTEGER" . :integer) ("REAL" . :real)
-    ("COMPLEX" . :complex) ("LOGICAL" . :logical) ("CHARACTER" . :character)))
+    ("COMPLEX" . :complex) ("LOGICAL" . :logical) ("CHARACTER" . :character) ("LISPOBJECT" . :lispobj)))
+
+(defun %f7-parse-lispfunction-type ()
+  "One type of a LISPFUNCTION statement: (kind . dimension-or-nil)."
+  (let* ((name (%f7-name)) (k (cdr (assoc name *f77-type-keywords* :test #'string=))) (dim nil))
+    (unless k (%f7-error "A FORTRAN type was expected in the LISPFUNCTION statement, not ~A" name))
+    (when (%f7-op-p "(")
+      (%f7-adv)
+      (let ((tk (%f7-cur)))
+        (unless (and tk (eq (car tk) :int)) (%f7-error "An integer array size was expected in the LISPFUNCTION statement"))
+        (%f7-adv) (setq dim (cdr tk)))
+      (%f7-expect-op ")"))
+    (cons k dim)))
+
+(defun %f7-parse-lispfunction (r)
+  "LISPFUNCTION name ['lisp-function'] (input-types) [output-type]  =>  (:lispfunction name lisp-name inputs output)."
+  (%f7-with-tokens (r)
+    (let ((name (%f7-name)) (lname nil) (in nil) (out nil))
+      (when (and (%f7-cur) (eq (car (%f7-cur)) :str)) (setq lname (cdr (%f7-adv))))
+      (%f7-expect-op "(")
+      (unless (%f7-op-p ")")
+        (loop (push (%f7-parse-lispfunction-type) in)
+              (if (%f7-op-p ",") (%f7-adv) (return))))
+      (%f7-expect-op ")")
+      (unless (%f7-end-p) (setq out (%f7-parse-lispfunction-type)))
+      (%f7-expect-end)
+      (list :lispfunction name lname (nreverse in) out))))
 
 (defun %f7-type-keyword (s)
   "(values kind keyword-length) when S begins with a type keyword."
@@ -643,6 +669,8 @@
           (let ((close (and (> (length r) 0) (char= (char r 0) #\() (%f7-match-paren r 0))))
             (unless (and close (= close (- (length r) 1))) (%f7-error "FORMAT needs a parenthesized list of edit descriptors"))
             (list :format r)))
+      (when (and (%f7-starts s "LISPFUNCTION") (> (length s) 12) (alpha-char-p (char s 12)) (not (%f7-find-depth0 s #\=)))
+        (return-from %f7-classify (%f7-parse-lispfunction (subseq s 12))))
       (multiple-value-bind (tkind tlen) (%f7-type-keyword s)
         (when tkind
           (multiple-value-bind (ty after) (%f7-parse-typespec tkind (subseq s tlen))

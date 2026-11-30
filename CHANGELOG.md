@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+* **The C evaluator and C environment commands.** A Listener line that begins with a comma is C -- an expression (its
+  value is shown), a statement or a declaration -- evaluated in a C package with its functions and variables, as in the
+  Genera C Listener. `:Find C Name`, `:Show C Callers`, `:Edit C Definition` (and `M-.` in C mode), `:Kill C Definition`,
+  `:Describe C Type`, `:Create C Package`, `:Show C Environment`, `:Evaluate C` (`:doc c-manual`).
+
+* **C mode: statements, templates, completion and Electric C mode.** The Genera C editor's syntax-directed commands, as in
+  Pascal mode: movement and deletion by statement, expression and token (`C-M-f`, `C-M-k`, `C-c k`, `C-c f`, `C-c x`,
+  `C-c t`), templates with template items (`C-c C-t`, `C-c ?`, `M-TAB`, `C-M-n`), completion of reserved words and library
+  names, `C-c ]` to close brackets, `M-x electric c mode`, `adjust face and case` and `format language region`. A template
+  item left in a program is a compile error (`:doc c-manual`).
+
+* **C library: time.h, setjmp.h, signal.h, locale.h.** `struct tm`, `gmtime`, `localtime`, `mktime`, `asctime`, `ctime`,
+  `strftime`; `setjmp`/`longjmp` (the statement is re-run from the `setjmp`, see `:doc c-manual`); `signal`/`raise`;
+  `setlocale`; `tmpfile`, `tmpnam`, `freopen`, `fgetpos`, `fsetpos` -- the functions the Symbolics C run-time library had
+  and the C Tool Kit lacked.
+
+* **FORTRAN `LISPOBJECT` and `LISPFUNCTION`.** The Genera Tool Kit's interface for calling Lisp from FORTRAN: a `LISPOBJECT`
+  type and a `LISPFUNCTION name 'pkg:function' (types) [type]` declaration statement, with by-value scalars and copy-in,
+  copy-out vectors for `INTEGER(n)`-style arguments (`:doc fortran-manual`).
+
 * **Program Development Tutorial.** A new manual, `:doc program-development-tutorial`, modelled on Genera's tutorial of the
   same name: chapter 1 grows the game of Life through five versions (text, graphics, a command, a flavor-based window with
   `define-game` and a select key, and a system with logical pathnames and patches); chapter 2 covers the editor, finding out

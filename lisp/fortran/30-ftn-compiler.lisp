@@ -83,7 +83,7 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
 (defun %fc-rank (kind) (case kind ((:integer :logical) 1) (:real 2) (:double 3) (:complex 4) (:dcomplex 5) (t 0)))
 (defun %fc-kind-name (kind)
   (case kind (:integer "INTEGER") (:real "REAL") (:double "DOUBLE PRECISION") (:complex "COMPLEX") (:dcomplex "DOUBLE COMPLEX")
-        (:logical "LOGICAL") (:character "CHARACTER") (t (string-upcase (princ-to-string kind)))))
+        (:logical "LOGICAL") (:character "CHARACTER") (:lispobj "LISPOBJECT") (t (string-upcase (princ-to-string kind)))))
 
 (defun %fc-a-kind (kind)
   "KIND's name with its indefinite article: an INTEGER, a REAL."
@@ -100,6 +100,9 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
 (defun %fc-coerce (form from to)
   "FORM, of kind FROM, converted to kind TO as FORTRAN's assignment conversions do."
   (cond
+    ((and (eq from :lispobj) (eq to :lispobj)) form)
+    ((eq from :lispobj) (%fc-error "A LISPOBJECT cannot be converted to ~A: it can only be assigned and passed" (%fc-a-kind to)))
+    ((eq to :lispobj) (%fc-error "~A value cannot be converted to a LISPOBJECT: it can only be assigned from another LISPOBJECT" (%capitalize-first (%fc-a-kind from))))
     ((and (eq from :object) (eq to :object)) form)
     ((eq from :object) (%fc-error "An object cannot be converted to ~A" (%fc-a-kind to)))
     ((eq to :object) (%fc-error "~A value cannot be converted to an object" (%capitalize-first (%fc-a-kind from))))
@@ -405,6 +408,7 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
 
 (defun %fc-expect-scalar (v)
   (when (fv-dims v) (%fc-error "The array ~A is used without subscripts" (fv-name v)))
+  (when (eq (fv-class v) :lispfun) (%fc-error "~A is a Lisp function (LISPFUNCTION): call it with arguments" (fv-name v)))
   (when (member (fv-class v) '(:external :stmtfun)) (%fc-error "The ~A ~A is used as a variable" (if (eq (fv-class v) :stmtfun) "statement function" "procedure") (fv-name v)))
   (when (eq (fv-class v) :procdummy) (%fc-error "The procedure ~A is used as a variable" (fv-name v))))
 
@@ -501,6 +505,7 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
 
 (defun %fc-relational (op fa ka fb kb)
   (cond
+    ((or (eq ka :lispobj) (eq kb :lispobj)) (%fc-error "LISPOBJECT values cannot be compared"))
     ((or (eq ka :object) (eq kb :object))
      (unless (and (eq ka :object) (eq kb :object) (member op '(:eq :ne))) (%fc-error "Objects can be compared only with each other, by .EQ. and .NE."))
      (values (if (eq op :eq) `(eq ,fa ,fb) `(not (eq ,fa ,fb))) :logical nil))
@@ -906,6 +911,70 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
       `(funcall ,(progn (%fc-storage v) (%fc-sym "~A%P" (fv-name v))) ,@arg-forms)
       `(%f7-call (quote ,sym) ,@arg-forms)))
 
+;;; ---- LISPFUNCTION: calling Lisp -------------------------------------------------------------------------------------------
+;;; LISPFUNCTION name 'pkg:lisp-function' (input types) [output type] declares a Lisp function.  Scalars are passed by
+;;; value; an input type with a size -- INTEGER(10), CHARACTER(10) -- passes a Lisp vector (a string for CHARACTER) that
+;;; is filled from the actual argument and copied back into it when the function returns.
+
+(defun %fc-lisp-symbol (lname fname)
+  "The symbol named by the LISPFUNCTION string LNAME (\"pkg:name\", \"pkg::name\" or \"name\"); one in this program's package if no package."
+  (let* ((text (or lname fname)) (colon (position #\: text)))
+    (if colon
+        (let* ((pname (string-upcase (subseq text 0 colon)))
+               (start (if (and (< (+ colon 1) (length text)) (char= (char text (+ colon 1)) #\:)) (+ colon 2) (+ colon 1)))
+               (pkg (find-package pname)))
+          (unless pkg (%fc-error "The package ~A named in the LISPFUNCTION statement for ~A does not exist" pname fname))
+          (intern (string-upcase (subseq text start)) pkg))
+        (intern (string-upcase text) *fc-package*))))
+
+(defun %fc-lispfun-call (v items)
+  "(values form kind len) for a call of the Lisp function declared by LISPFUNCTION V with the actual arguments ITEMS."
+  (destructuring-bind (sym fname intypes outtype) (fv-value v)
+    (unless (= (length items) (length intypes))
+      (%fc-error "The Lisp function ~A takes ~D argument~:P but is called with ~D" (string-downcase fname) (length intypes) (length items)))
+    (let ((binds nil) (args nil) (backs nil) (r (%fc-temp "LR")))
+      (do ((n items (cdr n)) (ty intypes (cdr ty)) (i 1 (+ i 1))) ((null n))
+        (let ((tk (car (car ty))) (dim (cdr (car ty))) (a (%fc-temp "LA")))
+          (cond
+            ((null dim)
+             (multiple-value-bind (f k) (%fc-expr (car n))
+               (push (list a (%fc-coerce f k tk)) binds)
+               (push a args)))
+            (t
+             (multiple-value-bind (f k len arrayp) (%fc-arg-form (car n))
+               (cond
+                 ((and (consp f) (eq (car f) 'cons))
+                  (unless (or (eq k tk) (and (member k '(:integer :logical)) (member tk '(:integer :logical))))
+                    (%fc-error "Argument ~D of ~A is ~A but LISPFUNCTION declares ~A(~D)" i (string-downcase fname) (%fc-kind-name k) (%fc-kind-name tk) dim))
+                  (let ((vec (%fc-temp "V")) (off (%fc-temp "O")) (w (%fc-words tk len)))
+                    (push (list vec (cadr f)) binds)
+                    (push (list off (caddr f)) binds)
+                    (cond
+                      ((eq tk :character)
+                       (when arrayp (%fc-error "Argument ~D of ~A must be a CHARACTER variable, not an array" i (string-downcase fname)))
+                       (push (list a `(%f7-lisp-string-arg (svref ,vec ,off) ,dim)) binds)
+                       (push (%fc-store-form vec off :character len nil `(%f7-lisp-string-back ,a) :character) backs))
+                      (t
+                       (push (list a `(let ((%v (make-array ,dim)))
+                                        (dotimes (%i ,dim) (setf (svref %v %i) (let ((%x (svref ,vec (+ ,off (* %i ,w))))) (if (eq %x 'f77-undefined) (%f7-zero-value ,tk) %x))))
+                                        %v))
+                             binds)
+                       (push `(dotimes (%i ,dim)
+                                (setf (svref ,vec (+ ,off (* %i ,w))) (%f7-lisp-result ,tk (svref ,a %i) ,(string-downcase fname))))
+                             backs)))
+                    (push a args)))
+                 ((eq tk :character)
+                  (unless (eq k :character) (%fc-error "Argument ~D of ~A must be CHARACTER" i (string-downcase fname)))
+                  (push (list a `(%f7-lisp-string-arg ,(if (and (consp f) (eq (car f) '%f7-box)) (cadr f) f) ,dim)) binds)
+                  (push a args))
+                 (t (%fc-error "Argument ~D of ~A must be an array or a variable, not an expression" i (string-downcase fname)))))))))
+      (let ((kind (if outtype (car outtype) :integer)))
+        (values `(let* (,@(reverse binds))
+                   (let ((,r (%f7-lisp-call ',sym ,(string-downcase fname) ,@(reverse args))))
+                     ,@(reverse backs)
+                     ,(if outtype `(%f7-lisp-result ,kind ,r ,(string-downcase fname)) nil)))
+                kind nil)))))
+
 (defun %fc-function-call (name items v)
   "A reference NAME(ITEMS) that is not an array element: an intrinsic or an external function."
   (when (some (lambda (i) (eq (car i) :slice)) items) (%fc-error "~A is not an array or CHARACTER variable: its arguments cannot be ranges" name))
@@ -916,6 +985,9 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
      (let ((args (mapcar (lambda (n) (multiple-value-bind (f k len) (%fc-expr n) (list f k len))) items)))
        (funcall (gethash name *fc-intrinsics*) name args)))
     (*fc-const-mode* (%fc-error "The function ~A cannot be used in a constant expression" name))
+    ((and v (eq (fv-class v) :lispfun))
+     (unless (caddr (cdr (fv-value v))) (%fc-error "The Lisp function ~A has no output type: call it with CALL" name))
+     (%fc-lispfun-call v items))
     (t
      (let ((v (or v (%fc-create name :class :external))) (forms nil) (kinds nil))
        (when (and (null (fv-dims v)) (member (fv-class v) '(:local :common :result)) (fv-used v) (not (eq (fv-class v) :external)))

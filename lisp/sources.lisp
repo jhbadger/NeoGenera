@@ -96,6 +96,8 @@
     "lisp/c/38-c-clos.lisp"
     "lisp/c/40-c-toolkit.lisp"
     "lisp/c/50-c-editor.lisp"
+    "lisp/c/55-c-editing.lisp"
+    "lisp/c/60-c-environment.lisp"
     "lisp/asm/00-asm-instructions.lisp"
     "lisp/asm/10-asm-assembler.lisp"
     "lisp/asm/20-asm-listing.lisp"

@@ -132,6 +132,12 @@ lines.  Signals C-SYNTAX-ERROR for an unterminated comment, string or character 
              (setq i (+ i 2))
              (if (char= (char text (- i 1)) #\') (progn (quoted #\' start "character constant") (emit :char nil start))
                  (progn (quoted #\" start "string") (emit :str nil start))))
+            ;; an editor template item, ⊂...⊃, stands for an identifier that has not been filled in
+            ((and (char= c (char +template-open-string+ 0)) (<= (+ i +template-mark-length+) n)
+                  (string= (subseq text i (+ i +template-mark-length+)) +template-open-string+))
+             (let ((e (search +template-close-string+ text :start2 (+ i +template-mark-length+))))
+               (setq i (if e (+ e +template-mark-length+) n))
+               (emit :id (subseq text start i) start)))
             ((%cx-ident-start-p c)
              (loop (when (or (>= i n) (not (%cx-ident-char-p (char text i)))) (return)) (setq i (+ i 1)))
              (emit :id (subseq text start i) start))

@@ -109,3 +109,14 @@ routine unit with `cu-method` set: its specializers come from its `CLASS` dummie
 building the arguments as the entry does. Components are `lclos-slot` and `lclos-set-slot`; a conversion to a subtype is
 `lclos-cast`.
 
+
+## LISPFUNCTION and LISPOBJECT
+
+`LISPOBJECT` is the kind `:lispobj`, one number-space entry that holds any Lisp object; `%fc-coerce` and `%fc-relational`
+refuse every use but assignment and passing. `%f7-classify` reads `LISPFUNCTION name ['lisp-name'] (types) [type]` as
+`(:lispfunction name lisp-name inputs output)` (a type is `(kind . size)`). `%fc-declare` makes the name an `fvar` of class
+`:lispfun` whose `fv-value` is `(symbol fortran-name inputs output)`; `%fc-lisp-symbol` resolves a `pkg:name` string at compile
+time. Calls (`%fc-function-call` and `%fc-call-statement`) go to `%fc-lispfun-call`, which evaluates scalars by value and, for an
+input with a size, builds a fresh vector from the actual argument's storage and writes it back after the call (undefined
+entries read as zero); `%f7-lisp-call` looks the function up when it runs (the program's package first, then CL) and
+`%f7-lisp-result` converts the result to the declared kind or signals an error naming the function.

@@ -81,7 +81,7 @@
   '("PROGRAM" "SUBROUTINE" "FUNCTION" "BLOCK" "DATA" "END" "ENDIF" "ENDDO" "IF" "THEN" "ELSE" "ELSEIF" "DO" "WHILE" "CONTINUE"
     "GOTO" "GO" "TO" "CALL" "RETURN" "STOP" "PAUSE" "READ" "WRITE" "PRINT" "OPEN" "CLOSE" "INQUIRE" "REWIND" "BACKSPACE"
     "ENDFILE" "FORMAT" "INTEGER" "REAL" "DOUBLE" "PRECISION" "COMPLEX" "LOGICAL" "CHARACTER" "IMPLICIT" "NONE" "PARAMETER"
-    "DIMENSION" "COMMON" "EQUIVALENCE" "EXTERNAL" "INTRINSIC" "SAVE" "INCLUDE" "ASSIGN" "ENTRY")
+    "DIMENSION" "COMMON" "EQUIVALENCE" "EXTERNAL" "INTRINSIC" "SAVE" "INCLUDE" "ASSIGN" "ENTRY" "LISPFUNCTION" "LISPOBJECT")
   "Words colored as statement keywords when they begin a statement (or follow IF/THEN).")
 
 (defvar *f77-keyword-table* (let ((h (make-hash-table :test 'equal))) (dolist (w *f77-keywords* h) (setf (gethash w h) t))))

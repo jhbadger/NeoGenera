@@ -984,3 +984,47 @@
     ;; the commands shared with other modes still work in them
     (ed-switch-to-buffer ed (ed-get-buffer ed "*scratch*" t))
     (is (not (%f77-buffer-p (ed-buffer ed))))))
+
+;;; ---- LISPFUNCTION and LISPOBJECT ----
+
+(defun cl-user::ftn-lf-twice (n) (* 2 n))
+(defun cl-user::ftn-lf-fill (v) (dotimes (i (length v)) (setf (svref v i) (* (+ i 1) 10))) nil)
+(defun cl-user::ftn-lf-name (s) (replace s "hello") nil)
+(defun cl-user::lfs (s) (string-upcase (string-right-trim " " s)))
+(defun cl-user::lfp (a b) (cons a b))
+(defun cl-user::ftn-lf-bad () "text")
+
+(deftest fortran-lispfunction
+  ;; a function with an output type, in an expression
+  (is-equal (format nil " 42~%")
+            (ftn-run (ftn-lines "      PROGRAM LF1" "      LISPFUNCTION TWICE 'CL-USER::FTN-LF-TWICE' (INTEGER) INTEGER"
+                                "      PRINT *, TWICE(21)" "      END")))
+  ;; names default to the FORTRAN name: LENGTH is a Lisp function in CL
+  (is-equal (format nil " 3~%")
+            (ftn-run (ftn-lines "      PROGRAM LF2" "      LISPOBJECT L" "      LISPFUNCTION LIST3 'CL-USER::LFP' (INTEGER, INTEGER) LISPOBJECT"
+                                "      LISPFUNCTION CAR 'CL::CAR' (LISPOBJECT) INTEGER" "      L = LIST3(3, 4)" "      PRINT *, CAR(L)" "      END")))
+  ;; an array argument is filled in by the function and copied back
+  (is-equal (format nil " 10 20 30~%")
+            (ftn-run (ftn-lines "      PROGRAM LF3" "      INTEGER V(3)" "      LISPFUNCTION FILLV 'CL-USER::FTN-LF-FILL' (INTEGER(3))"
+                                "      CALL FILLV(V)" "      PRINT *, V(1), V(2), V(3)" "      END")))
+  ;; CHARACTER(n): a string that the function may change
+  (is-equal (format nil "hello~%")
+            (ftn-run (ftn-lines "      PROGRAM LF4" "      CHARACTER*5 S" "      LISPFUNCTION SETNAME 'CL-USER::FTN-LF-NAME' (CHARACTER(5))"
+                                "      S = 'xxxxx'" "      CALL SETNAME(S)" "      WRITE (*, '(A)') S" "      END")))
+  ;; a CHARACTER scalar goes by value and a CHARACTER result comes back
+  (is-equal (format nil "ABC~%")
+            (ftn-run (ftn-lines "      PROGRAM LF5" "      CHARACTER*8 R" "      LISPFUNCTION SHOUT 'CL-USER::LFS' (CHARACTER(8)) CHARACTER"
+                                "      R = SHOUT('abc')" "      WRITE (*, '(A)') R(1:3)" "      END")))
+  ;; compile errors
+  (is (ftn-has (car (ftn-compile-errors (ftn-lines "      PROGRAM E1" "      LISPFUNCTION TWICE 'CL-USER::FTN-LF-TWICE' (INTEGER) INTEGER"
+                                                  "      PRINT *, TWICE(1, 2)" "      END")))
+               "takes 1 argument"))
+  (is (ftn-has (car (ftn-compile-errors (ftn-lines "      PROGRAM E2" "      LISPOBJECT A, B" "      A = B + 1" "      END"))) "LISPOBJECT"))
+  (is (ftn-has (car (ftn-compile-errors (ftn-lines "      PROGRAM E3" "      LISPOBJECT A, B" "      IF (A .EQ. B) PRINT *, 1" "      END"))) "cannot be compared"))
+  (is (ftn-has (car (ftn-compile-errors (ftn-lines "      PROGRAM E4" "      LISPOBJECT A" "      READ *, A" "      END"))) "cannot be read"))
+  (is (ftn-has (car (ftn-compile-errors (ftn-lines "      PROGRAM E5" "      LISPFUNCTION F 'NO-SUCH-PKG:F' (INTEGER) INTEGER" "      END"))) "does not exist"))
+  ;; run-time errors
+  (is (ftn-has (ftn-error (ftn-lines "      PROGRAM R1" "      LISPFUNCTION BAD 'CL-USER::FTN-LF-BAD' () INTEGER" "      PRINT *, BAD()" "      END"))
+               "not an INTEGER"))
+  (is (ftn-has (ftn-error (ftn-lines "      PROGRAM R2" "      LISPFUNCTION NOFN 'CL-USER::FTN-LF-NO-SUCH' ()" "      CALL NOFN" "      END"))
+               "not defined")))

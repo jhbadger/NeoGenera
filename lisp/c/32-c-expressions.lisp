@@ -99,7 +99,7 @@
     (when (and (null e) (string= name "__func__") *cc-fn*)
       (let ((bytes (%cr-lisp->bytes (cfninfo-name *cc-fn*))))
         (return-from %cc-identifier (values `(load-time-value (%cr-string-literal ',bytes)) (%ct-array +ct-char+ (+ 1 (length bytes)))))))
-    (unless e (%cc-error node "~A is not declared" name))
+    (unless e (%cc-undeclared node name))
     (when (and *cc-constant* (not (eq (car e) :const)))
       (%cc-error node "~A is not a constant" name))
     (case (car e)
@@ -123,7 +123,7 @@
     (case (car node)
       (:id
        (let* ((name (car args)) (e (%cc-lookup env name)))
-         (unless e (%cc-error node "~A is not declared" name))
+         (unless e (%cc-undeclared node name))
          (unless (eq (car e) :var) (%cc-error node "~A is not a variable" name))
          (destructuring-bind (type kind sym) (cddr e)
            (case kind
@@ -253,7 +253,7 @@ class and T."
     (case (car x)
       (:id
        (let* ((name (cnode-arg x 0)) (e (%cc-lookup env name)))
-         (unless e (%cc-error x "~A is not declared" name))
+         (unless e (%cc-undeclared x name))
          (case (car e)
            (:func (values `',(cadddr e) (%ct-pointer (caddr e))))
            (:var (destructuring-bind (type kind sym) (cddr e)
@@ -570,8 +570,18 @@ class and T."
 ;;; ---- calls -----------------------------------------------------------------------------------------------------
 
 
+(defun %cc-template-name-p (name)
+  (and (> (length name) 0) (>= (length name) +template-mark-length+) (string= (subseq name 0 +template-mark-length+) +template-open-string+)))
+
+(defun %cc-undeclared (node name)
+  "Signal the error for the undeclared NAME (or, for a template item from the editor, the item that was left unfilled)."
+  (if (%cc-template-name-p name)
+      (%cc-error node "The template item ~A has not been filled in" name)
+      (%cc-error node "~A is not declared" name)))
+
 (defun %cc-implicit-function (name node env)
   "Declare NAME implicitly as int NAME() (C89), as a call of an undeclared function does."
+  (when (%cc-template-name-p name) (%cc-undeclared node name))
   (let* ((lib (gethash name *c-library*))
          (ty (%mk-ct :function :result +ct-int+ :params nil :prototype nil))
          (entry (list :func name ty (or lib (%cc-sym name)) (if lib :builtin :user))))
@@ -589,6 +599,7 @@ class and T."
                                (t (or (%cc-lookup env name) (%cc-implicit-function name fstripped env))))))))
       (if (and entry (eq (car entry) :func))
           (let ((fty (caddr entry)) (sym (cadddr entry)))
+            (pushnew (cadr entry) *cc-calls* :test #'string=)
             (values (cons sym (%cc-call-args fty args node env (cadr entry))) (ct-result fty)))
           (multiple-value-bind (f fty) (%cc-expr fnode env)
             (let ((ft (cond ((%ct-function-p fty) fty)
@@ -619,8 +630,14 @@ class and T."
 
 ;;; built-ins that are not ordinary functions: va_start, va_arg, va_end, va_copy, offsetof, __builtin_expect
 
+(defvar *cc-setjmp-ok* nil "True while compiling a statement that %CC-STMT has wrapped for setjmp.")
+(defvar *cc-calls* nil "The names of the functions called by the function being compiled.")
+(defvar *cc-recorded* nil "What the unit being translated defines, for the environment commands: (:function name type calls start), (:variable name type).")
+(defvar *cc-initial-env-hook* nil "NIL, or a function called with the file-scope environment of a unit before it is translated.")
+(defvar *c-eval-result* nil "The (value type) that the C evaluator's __builtin_eval_result stored.")
+
 (defun %cc-builtin-special (name)
-  (member name '("__builtin_va_start" "__builtin_va_arg" "__builtin_va_end" "__builtin_va_copy" "__builtin_offsetof"
+  (member name '("__builtin_eval_result" "__builtin_describe_type" "__builtin_setjmp" "__builtin_va_start" "__builtin_va_arg" "__builtin_va_end" "__builtin_va_copy" "__builtin_offsetof"
                  "__builtin_expect" "__builtin_lisp_call"
                  "__builtin_clos_next" "__builtin_clos_next_p" "__builtin_clos_is_a" "__builtin_clos_class_name")
           :test #'string=))
@@ -638,6 +655,20 @@ class and T."
          (declare (ignore apt))
          (let ((ty (%cc-typename-type (cadr args) env)))
            (values `(%cr-va-arg ,ap ',(%ct-desc ty)) ty))))
+      ((string= name "__builtin_eval_result")
+       (nargs 1)
+       (multiple-value-bind (f ty) (%cc-expr (car args) env)
+         (when (%ct-void-p ty) (%cc-error node "The expression has no value (its type is void)"))
+         (values `(progn (setq *c-eval-result* (list ,f ',ty)) 0) +ct-int+)))
+      ((string= name "__builtin_describe_type")
+       (nargs 1)
+       (let ((ty (%cc-typename-type (car args) env)))
+         (values `(progn (setq *c-eval-result* (list nil ',ty)) 0) +ct-int+)))
+      ((string= name "__builtin_setjmp")
+       (nargs 1)
+       (unless *cc-setjmp-ok*
+         (%cc-error node "setjmp can only be called in an expression statement, a declaration, or the condition of an if, switch, while, do or for"))
+       (values `(progn (setf (car %jc) ,(nth-value 0 (%cc-expr (car args) env))) %jv) +ct-int+))
       ((string= name "__builtin_va_end") (nargs 1) (values `(progn ,(nth-value 0 (%cc-expr (car args) env)) nil) +ct-void+))
       ((string= name "__builtin_va_copy")
        (nargs 1) (values `(cons :va (cdr ,(nth-value 0 (%cc-expr (car args) env)))) +ct-void-ptr+))

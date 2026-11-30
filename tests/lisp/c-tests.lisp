@@ -540,3 +540,298 @@ int g(void) { return 2; }")
     (%c-set-attributes b :package "MYC")
     (is-equal "/* -*- Mode: C; Package: MYC -*- */" (buf-line b 0))
     (is-equal "MYC" (%c-buffer-package b))))
+
+;;; ---- more of the library: time.h, setjmp.h, signal.h, locale.h, tmpfile ----
+
+(deftest c-library-time
+  (is-equal (format nil "Sun Sep  9 01:46:40 2001~%")
+            (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 1000000000; fputs(asctime(gmtime(&t)), stdout); return 0; }")))
+  (is-equal (format nil "2001-09-09 01:46:40 Sun Sep 252 36 36 AM 01 01  9/09/01~%")
+            (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 1000000000; char b[100]; struct tm *g = gmtime(&t);~%strftime(b, sizeof b, \"%Y-%m-%d %H:%M:%S %a %b %j %U %V %p %I %y %e/%m/%y\", g); puts(b); return 0; }")))
+  ;; the fields
+  (is-equal (format nil "101 8 9 0 251~%")
+            (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 1000000000; struct tm *g = gmtime(&t); printf(\"%d %d %d %d %d\\n\", g->tm_year, g->tm_mon, g->tm_mday, g->tm_wday, g->tm_yday); return 0; }")))
+  ;; mktime inverts localtime, and normalises
+  (is-equal (format nil "1 1 2~%")
+            (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 1000000000; struct tm l = *localtime(&t); time_t u = mktime(&l);~%struct tm n; n = l; n.tm_mon = 0; n.tm_mday = 32; n.tm_year = 100; mktime(&n);~%printf(\"%d %d %d\\n\", u == t, n.tm_mon, n.tm_wday); return 0; }")))
+  ;; too small a buffer: strftime returns 0
+  (is-equal (format nil "0~%")
+            (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 0; char b[4]; printf(\"%d\\n\", (int)strftime(b, sizeof b, \"%Y-%m-%d\", gmtime(&t))); return 0; }")))
+  ;; ctime ends with a newline; a null pointer is reported
+  (is (c-has (c-run (format nil "#include <stdio.h>~%#include <time.h>~%int main(void) { time_t t = 86400 * 365; printf(\"%d\\n\", (int)strlen(ctime(&t))); return 0; }")) "25"))
+  (is (c-has (c-run-error (format nil "#include <time.h>~%int main(void) { struct tm *t = gmtime((time_t *)0); return t->tm_year; }")) "null pointer")))
+
+(deftest c-library-setjmp
+  (is-equal (format nil "first~%jumped 7~%done~%")
+            (c-run (format nil "#include <stdio.h>~%#include <setjmp.h>~%jmp_buf env;~%void deep(int n) { if (n == 0) longjmp(env, 7); deep(n - 1); }~%int main(void) {~%if (setjmp(env) == 0) { printf(\"first\\n\"); deep(5); printf(\"not reached\\n\"); } else printf(\"jumped 7\\n\");~%printf(\"done\\n\"); return 0; }")))
+  ;; the value of setjmp in a declaration and a switch; longjmp(env, 0) gives 1
+  (is-equal (format nil "r=0~%r=1~%r=5~%")
+            (c-run (format nil "#include <stdio.h>~%#include <setjmp.h>~%int main(void) { jmp_buf e; int n = 0; int r = setjmp(e);~%printf(\"r=%d\\n\", r); n++; if (n == 1) longjmp(e, 0); if (n == 2) longjmp(e, 5); return 0; }")))
+  (is-equal (format nil "caught~%")
+            (c-run (format nil "#include <stdio.h>~%#include <setjmp.h>~%jmp_buf e;~%int main(void) { switch (setjmp(e)) { case 0: longjmp(e, 2); case 2: printf(\"caught\\n\"); } return 0; }")))
+  ;; a longjmp after the function that called setjmp has returned is an error
+  (is (c-has (c-run-error (format nil "#include <setjmp.h>~%jmp_buf e;~%void f(void) { if (setjmp(e) == 0) return; }~%int main(void) { f(); longjmp(e, 1); return 0; }")) "longjmp"))
+  ;; setjmp in a place that cannot be restarted is rejected
+  (is (c-has (car (mapcar #'c-error-message (c-errors (format nil "#include <setjmp.h>~%jmp_buf e;~%int g = setjmp(e);~%int main(void) { return 0; }")))) "setjmp")))
+
+(deftest c-library-signal
+  (is-equal (format nil "got 2~%got 15~%ignored~%")
+            (c-run (format nil "#include <stdio.h>~%#include <signal.h>~%void h(int s) { printf(\"got %d\\n\", s); }~%int main(void) { signal(SIGINT, h); raise(SIGINT); signal(SIGTERM, h); raise(SIGTERM);~%signal(SIGTERM, SIG_IGN); raise(SIGTERM); printf(\"ignored\\n\"); return 0; }")))
+  ;; signal returns the previous handler
+  (is-equal (format nil "1 1 0~%")
+            (c-run (format nil "#include <stdio.h>~%#include <signal.h>~%void h(int s) { }~%int main(void) { void (*o)(int) = signal(SIGINT, h); int a = o == SIG_DFL; void (*p)(int) = signal(SIGINT, SIG_IGN); int b = p == h; int c = signal(SIGINT, SIG_DFL) == h;~%printf(\"%d %d %d\\n\", a, b, c); return 0; }")))
+  (is (c-has (c-run-error (format nil "#include <signal.h>~%int main(void) { raise(SIGSEGV); return 0; }")) "signal 11")))
+
+(deftest c-library-locale-and-temp-files
+  (is-equal (format nil "C C -1~%")
+            (c-run (format nil "#include <stdio.h>~%#include <locale.h>~%int main(void) { char *a = setlocale(LC_ALL, NULL); char *b = setlocale(LC_ALL, \"\"); printf(\"%s %s %d\\n\", a, b, setlocale(LC_ALL, \"fr_FR\") == NULL ? -1 : 0); return 0; }")))
+  ;; tmpfile: write, rewind, read back; it is gone at the end
+  (is-equal (format nil "42 hello~%")
+            (c-run (format nil "#include <stdio.h>~%int main(void) { FILE *f = tmpfile(); int n; char w[20]; fprintf(f, \"42 hello\\n\"); rewind(f); fscanf(f, \"%d %s\", &n, w); printf(\"%d %s\\n\", n, w); fclose(f); return 0; }")))
+  ;; tmpnam gives distinct names
+  (is-equal (format nil "1~%")
+            (c-run (format nil "#include <stdio.h>~%#include <string.h>~%int main(void) { char a[L_tmpnam], b[L_tmpnam]; tmpnam(a); tmpnam(b); printf(\"%d\\n\", strcmp(a, b) != 0); return 0; }")))
+  ;; freopen redirects stdout to a file, and fgetpos/fsetpos return to a place
+  (let ((path (c-tmp "reopen.txt")))
+    (is-equal (format nil "after~%")
+              (c-run (format nil "#include <stdio.h>~%int main(void) { FILE *f = fopen(\"~A\", \"w\"); fputs(\"abc\\n\", f); f = freopen(\"~A\", \"r\", f); char b[10]; fgets(b, 10, f); printf(\"%s\", b[0] == 'a' ? \"after\\n\" : \"bad\\n\"); fclose(f); return 0; }" path path)))
+    (ignore-errors (delete-file path)))
+  (is-equal (format nil "def~%")
+            (let ((path (c-tmp "pos.txt")))
+              (prog1 (c-run (format nil "#include <stdio.h>~%int main(void) { FILE *f = fopen(\"~A\", \"w\"); fputs(\"abcdef\", f); fclose(f); f = fopen(\"~A\", \"r\"); fpos_t p; char b[4]; fgetc(f); fgetc(f); fgetc(f); fgetpos(f, &p); fgetc(f); fsetpos(f, &p); fgets(b, 4, f); puts(b); fclose(f); return 0; }" path path))
+                (ignore-errors (delete-file path))))))
+
+;;; ---- C mode: statements, expressions, templates, completion, Electric C mode ----
+
+(deftest c-mode-language-units
+  (multiple-value-bind (wm ed b) (c-editor)
+    (declare (ignore ed))
+    (buffer-set-text b *c-demo-buffer*)
+    (buf-goto b 5 10)
+    (ed-keys wm "C-M-f") (is-equal '(5 . 26) (c-point b))                 ; end of the printf statement
+    (ed-keys wm "C-M-b") (is-equal '(5 . 8) (c-point b))
+    (ed-keys wm "C-M-b") (is-equal '(4 . 4) (c-point b))                  ; the for statement
+    ;; C-c k kills the statement on the line (the whole for), and C-y brings it back
+    (buf-goto b 4 4) (ed-keys wm "C-c k")
+    (is-equal "    " (buf-line b 4))
+    (ed-keys wm "C-y") (is-equal "    for (i = 0; i < 3; i++)" (buf-line b 4))
+    ;; expressions and tokens
+    (buffer-set-text b "x = a->b[i + 1].c(y, 2) + z;") (buf-goto b 0 4)
+    (ed-keys wm "C-c f") (is-equal '(0 . 23) (c-point b))                 ; the whole postfix chain
+    (ed-keys wm "C-c b") (is-equal '(0 . 4) (c-point b))
+    (buf-goto b 0 4) (ed-keys wm "C-c x") (is-equal "x =  + z;" (buf-line b 0))
+    (buf-goto b 0 0) (ed-keys wm "C-c t") (is-equal " =  + z;" (buf-line b 0))
+    (buffer-set-text b "f(a, (b + c)) + 1") (buf-goto b 0 4) (ed-keys wm "C-c f") (is-equal '(0 . 12) (c-point b))
+    (buf-goto b 0 13) (ed-keys wm "C-c X") (is-equal " + 1" (buf-line b 0))      ; backward: the call
+    (buffer-set-text b "s = \"a(b\" + t;") (buf-goto b 0 4) (ed-keys wm "C-c f") (is-equal '(0 . 9) (c-point b))   ; a string is one token
+    ;; a deletion refuses a construct with a syntax error
+    (buffer-set-text b "int main(void)
+{
+    int x = ;
+    return 0;
+}")
+    (buf-goto b 2 4) (ed-keys wm "C-M-k") (is-equal "    int x = ;" (buf-line b 2))
+    (buffer-set-text b "void f(void)
+{
+    g();
+    h();
+}")
+    (buf-goto b 2 4) (ed-keys wm "C-M-k") (is-equal "    " (buf-line b 2))
+    (ed-keys wm "C-M-<backspace>")))
+
+(deftest c-mode-templates-and-completion
+  (multiple-value-bind (wm ed b) (c-editor)
+    (buffer-set-text b "int main(void)
+{
+    if
+}")
+    (buf-goto b 2 6)
+    (ed-keys wm "C-c C-t")                                                     ; END: the template of the keyword
+    (is-equal "    if (⊂expression⊃)" (buf-line b 2))
+    (is-equal "        ⊂statement⊃" (buf-line b 3))
+    (is-equal "    ⊂[ else statement ]⊃" (buf-line b 4))
+    (is-equal '(2 . 8) (c-point b))
+    (ed-type wm "x > 1")                                                       ; typing replaces the item
+    (is-equal "    if (x > 1)" (buf-line b 2))
+    (ed-keys wm "C-M-n") (ed-type wm "return 1;")
+    (ed-keys wm "C-M-n M-<tab>")                                               ; COMPLETE refines the else item
+    (is-equal "    else" (buf-line b 4))
+    (is-equal "        ⊂statement⊃" (buf-line b 5))
+    (ed-keys wm "C-M-n") (ed-keys wm "SPC")                                    ; SPC at an item deletes it
+    (is-equal "        " (buf-line b 5))
+    ;; a template item left in the program is reported by the compiler
+    (buffer-set-text b "int main(void) { return ⊂expression⊃; }")
+    (is (c-has (car (mapcar #'c-error-message (c-errors (buffer-string b)))) "template item"))
+    (is (c-has (car (mapcar #'c-error-message (c-errors (buffer-string b)))) "has not been filled in"))
+    ;; the menu of constructs valid here
+    (buffer-set-text b "int main(void)
+{
+    
+}")
+    (buf-goto b 2 4) (ed-keys wm "C-c ?")
+    (is (member "for statement" (mapcar #'car (poss-entries (ed-possibilities ed))) :test #'string=))
+    (ed-switch-to-buffer ed b)
+    (buffer-set-text b "int x;
+") (buf-goto b 1 0) (ed-keys wm "C-c ?")
+    (is (member "function definition" (mapcar #'car (poss-entries (ed-possibilities ed))) :test #'string=))
+    (ed-switch-to-buffer ed b)
+    ;; completing reserved words and library names
+    (buffer-set-text b "retu") (buf-goto b 0 4) (ed-keys wm "M-<tab>")
+    (is-equal "return" (buf-line b 0))
+    (buffer-set-text b "strn") (buf-goto b 0 4) (ed-keys wm "M-<tab>")
+    (is (c-has (ed-message ed) "strncat strncmp strncpy"))
+    (buffer-set-text b "mems") (buf-goto b 0 4) (ed-keys wm "C-c /")
+    (is-equal "memset" (ed-message ed))
+    ;; c-END closes the open brackets
+    (buffer-set-text b "void f(void)
+{
+    g(a[1], (b + c")
+    (buf-goto b 2 18)
+    (ed-keys wm "C-c ] C-c ] C-c ]")
+    (is-equal "    g(a[1], (b + c))" (buf-line b 2))
+    (is-equal "}" (buf-line b 3))))
+
+(deftest c-mode-electric
+  (multiple-value-bind (wm ed b) (c-editor)
+    (ed-keys wm "M-x") (ed-type wm "electric c mode") (ed-keys wm "RET")
+    (is (member 'electric (buffer-minor-modes b)))
+    (ed-type wm "INT main(void) { RETURN 0; Whilex = 1; }")
+    (is-equal "int main(void) { return 0; Whilex = 1; }" (buf-line b 0))
+    (ed-keys wm "RET")
+    ;; comments and strings are left alone, and so are identifiers
+    (ed-type wm "/* IF */ puts(\"FOR\"); FOO = 2;")
+    (is-equal "/* IF */ puts(\"FOR\"); FOO = 2;" (buf-line b 1))
+    ;; Format Language Region puts reserved words in lower case, and leaves identifiers alone
+    (buffer-set-text b "STATIC INT Count; While (Count) { BREAK; }")
+    (ed-keys wm "C-x h") (ed-keys wm "M-x") (ed-type wm "format language region") (ed-keys wm "RET")
+    (is-equal "static int Count; while (Count) { break; }" (buf-line b 0))
+    ;; the case can only be lower or leave
+    (ed-keys wm "M-x") (ed-type wm "adjust face and case") (ed-keys wm "RET") (ed-type wm "leave") (ed-keys wm "RET")
+    (is-equal :leave (%c-reserved-case b))
+    (buffer-set-text b "") (ed-type wm "INT x;")
+    (is-equal "INT x;" (buf-line b 0))
+    (ed-keys wm "M-x") (ed-type wm "electric c mode") (ed-keys wm "RET")
+    (is (not (member 'electric (buffer-minor-modes b))))))
+
+;;; ---- the C evaluator and the commands that look at the C world ----
+
+(defun c-eval-text (text &rest options)
+  "What evaluating TEXT prints (with the value), and the value."
+  (let ((value nil))
+    (let ((out (with-output-to-string (*standard-output*) (setq value (nth-value 0 (apply #'c-eval text options))) (apply #'c-eval-and-print "0" options))))
+      (declare (ignore out))
+      value)))
+
+(defun c-eval-shown (text &rest options)
+  (with-output-to-string (*standard-output*) (apply #'c-eval-and-print text options)))
+
+(deftest c-evaluator
+  (setf (gethash "EVAL1" *c-eval-declarations*) nil)
+  (is-equal (format nil "3~%") (c-eval-shown "1 + 2" :package "EVAL1"))
+  (is-equal (format nil "3~%") (c-eval-shown ",1 + 2;" :package "EVAL1"))
+  (multiple-value-bind (value type shown) (c-eval "sizeof(int)" :package "EVAL1")
+    (is-equal 4 value) (is-equal "unsigned long" (%ct-describe type)) (is-equal "4" shown))
+  ;; a statement runs; printf's value is the number of characters, as in Genera's example
+  (is-equal (format nil "hello, world~%13~%") (c-eval-shown "printf(\"hello, world\\n\");" :package "EVAL1"))
+  ;; statements with no value
+  (is-equal "012" (c-eval-shown "{ int i; for (i = 0; i < 3; i++) printf(\"%d\", i); }" :package "EVAL1"))
+  ;; declarations stay in the environment, and so do the values of variables
+  (is-equal "Declared int" (nth-value 2 (c-eval "int x = 5;" :package "EVAL1")))
+  (is-equal (format nil "10~%") (c-eval-shown "x * 2" :package "EVAL1"))
+  (c-eval "x = 7;" :package "EVAL1")
+  (is-equal (format nil "7~%") (c-eval-shown "x" :package "EVAL1"))
+  (c-eval "struct pt { int a; int b; };" :package "EVAL1")
+  (c-eval "struct pt p = {3, 4};" :package "EVAL1")
+  (is-equal (format nil "7~%") (c-eval-shown "p.a + p.b" :package "EVAL1"))
+  (is-equal (format nil "{a = 3, b = 4}~%") (c-eval-shown "p" :package "EVAL1"))
+  (c-eval "#define TWICE(n) (2 * (n))" :package "EVAL1")
+  (is-equal (format nil "14~%") (c-eval-shown "TWICE(x)" :package "EVAL1"))
+  (c-eval "typedef unsigned long big;" :package "EVAL1")
+  (is-equal (format nil "8~%") (c-eval-shown "sizeof(big)" :package "EVAL1"))
+  ;; strings and pointers, characters, floating point
+  (is-equal (format nil "\"llo\"~%") (c-eval-shown "strchr(\"hello\", 'l')" :package "EVAL1"))
+  (is-equal (format nil "97 'a'~%") (c-eval-shown "(char)97" :package "EVAL1"))
+  (is-equal (format nil "NULL~%") (c-eval-shown "(char *)0" :package "EVAL1"))
+  (is-equal (format nil "2.5~%") (c-eval-shown "10 / 4.0" :package "EVAL1"))
+  ;; malloc'd memory lasts between evaluations
+  (c-eval "int *q = malloc(4 * sizeof(int));" :package "EVAL1")
+  (c-eval "q[2] = 42;" :package "EVAL1")
+  (is-equal (format nil "42~%") (c-eval-shown "q[2]" :package "EVAL1"))
+  ;; errors
+  (is (c-has (handler-case (c-eval "nosuchvar + 1" :package "EVAL1") (error (e) (princ-to-string e))) "not declared"))
+  (is (c-has (handler-case (c-eval "int f(void) { return 1; }" :package "EVAL1") (error (e) (princ-to-string e))) "cannot be defined"))
+  (is (c-has (handler-case (c-eval "x +" :package "EVAL1") (error (e) (princ-to-string e))) "xpected"))
+  (is (c-has (handler-case (c-eval "*(int *)0" :package "EVAL1") (error (e) (princ-to-string e))) "null pointer")))
+
+(deftest c-environment-commands
+  (c-compile-string (format nil "int counter = 3;~%int twice(int n) { return 2 * n; }~%int quad(int n) { return twice(twice(n)); }")
+                    :package "EVAL2" :warnings-key "eval2-a")
+  ;; the evaluator sees what compiled code defines
+  (is-equal (format nil "42~%") (c-eval-shown "twice(21)" :package "EVAL2"))
+  (is-equal (format nil "3~%") (c-eval-shown "counter" :package "EVAL2"))
+  (is-equal (format nil "8~%") (c-eval-shown "quad(2)" :package "EVAL2"))
+  ;; Find C Name
+  (is-equal '("twice") (mapcar #'car (c-find-names "twic" :package "EVAL2")))
+  (is-equal '(:function) (mapcar #'cadr (c-find-names "twic" :package "EVAL2")))
+  (is-equal '("counter") (mapcar #'car (c-find-names "count" :package "EVAL2" :type :variable)))
+  (is (find "strlen" (c-find-names "strlen") :key #'car :test #'string=))
+  (is (null (c-find-names "twice" :package "EVAL2" :type :variable)))
+  (is (c-has (with-output-to-string (*standard-output*) (execute-command-line "find c name twic EVAL2")) "twice  function"))
+  ;; Show C Callers
+  (is-equal '(("EVAL2" . "quad")) (c-callers "twice" :package "EVAL2"))
+  (is-equal nil (c-callers "quad" :package "EVAL2"))
+  (is (c-has (with-output-to-string (*standard-output*) (execute-command-line "show c callers twice")) "quad  [EVAL2]"))
+  ;; recompiling a whole file forgets what it no longer defines
+  (c-compile-string (format nil "int counter = 3;~%int twice(int n) { return 2 * n; }") :package "EVAL2" :warnings-key "eval2-a")
+  (is-equal nil (c-callers "twice" :package "EVAL2"))
+  (c-compile-string (format nil "int quad(int n) { return twice(twice(n)); }") :package "EVAL2" :warnings-key "eval2-a")
+  (is-equal '(("EVAL2" . "quad")) (c-callers "twice" :package "EVAL2"))
+  ;; Describe C Type
+  (is-equal "struct tm: 36 bytes" (car (c-describe-type "struct tm")))
+  (is-equal "  int tm_sec  (offset 0, 4 bytes)" (cadr (c-describe-type "struct tm")))
+  (is (c-has (car (c-describe-type "unsigned long")) "8 bytes"))
+  (is (c-has (car (c-describe-type "char *")) "pointer to"))
+  (is (c-has (car (c-describe-type "struct nosuch")) "incomplete"))
+  ;; Kill C Definition
+  (is (c-kill-definition "quad" :package "EVAL2"))
+  (is (not (c-kill-definition "quad" :package "EVAL2")))
+  (is-equal nil (c-callers "twice" :package "EVAL2"))
+  (is (not (member "quad" (c-functions "EVAL2") :test #'string=)))
+  (signals-error (c-eval "quad(1)" :package "EVAL2"))
+  (is (c-has (with-output-to-string (*standard-output*) (execute-command-line "create c package eval3")) "EVAL3"))
+  (is (c-has (with-output-to-string (*standard-output*) (execute-command-line "show c environment eval1")) "Declarations")))
+
+(deftest c-edit-definition-command
+  (let ((path (c-tmp "defs.c")))
+    (with-open-file (s path :direction :output :if-exists :supersede)
+      (format s "/* -*- Mode: C; Package: EVAL4 -*- */~%int helper(int n)~%{~%    return n + 1;~%}~%~%int other(void) { return 2; }~%"))
+    (c-load-file path)
+    (multiple-value-bind (wm ed b) (c-editor)
+      (buffer-set-text b (format nil "/* -*- Mode: C; Package: EVAL4 -*- */~%int main(void)~%{~%    return helper(3);~%}"))
+      (buf-goto b 3 14)
+      (ed-keys wm "M-.")
+      (is-equal path (buffer-file (ed-buffer ed)))
+      (is-equal '(1 . 0) (c-point (ed-buffer ed)))
+      ;; a definition in the buffer itself is found there
+      (ed-switch-to-buffer ed b)
+      (buffer-set-text b (format nil "int a(void) { return 1; }~%int b(void) { return a(); }"))
+      (buf-goto b 1 22)
+      (ed-keys wm "M-.")
+      (is-equal '(0 . 0) (c-point b))
+      ;; Kill C Definition from the editor: out of the buffer and the world
+      (buf-goto b 1 5)
+      (ed-keys wm "M-x") (ed-type wm "kill c definition") (ed-keys wm "RET")
+      (is-equal "int a(void) { return 1; }" (string-trim '(#\Newline) (buffer-string b))))
+    (ignore-errors (delete-file path))))
+
+(deftest c-evaluator-in-the-listener
+  ;; a line that begins with a comma is C, in the window Listener; a C string with a paren does not wait for more input
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (declare (ignore lw))
+    (type-line wm ",int lv = 20;")
+    (type-line wm ",lv * 2 + 1")
+    (is (screen-has wm "41"))
+    (type-line wm ",printf(\"a(b\\n\");")
+    (is (screen-has wm "a(b"))
+    (type-line wm ",nosuchname")
+    (is (screen-has wm "not declared"))))

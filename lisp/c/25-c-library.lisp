@@ -25,7 +25,7 @@
 
 (defstruct (cfile (:constructor %make-cfile) (:copier nil))
   name stream (direction :input) (eof nil) (error nil) (unget nil) (inbytes nil) (outbytes nil) reader owned binary
-  (closed nil))
+  (closed nil) (temp nil))
 
 (defmethod print-object ((f cfile) s) (format s "#<C FILE ~A~@[ (closed)~]>" (or (cfile-name f) "?") (cfile-closed f)))
 
@@ -332,6 +332,7 @@
 (defun %clib-fclose (f)
   (let ((f (%cf-check f "fclose")))
     (when (and (cfile-owned f) (cfile-stream f)) (close (cfile-stream f)))
+    (when (cfile-temp f) (ignore-errors (delete-file (cfile-name f))))
     (setf (cfile-closed f) t)
     (setq *c-open-files* (remove f *c-open-files*))
     0))
@@ -723,6 +724,227 @@
 (defun %clib-clock () (values (floor (* 1000000 (get-internal-run-time)) internal-time-units-per-second)))
 (defun %clib-difftime (a b) (float (- a b) 1d0))
 
+;;; ---- time.h: calendar time ---------------------------------------------------------------------------------------------
+;;; A struct tm is a struct of nine ints (sec min hour mday mon year wday yday isdst); the functions below that return a
+;;; struct tm * give a fresh one each call, not C's single static one.  Local time is the Lisp system's time zone.
+
+(defvar *c-epoch-offset* 2208988800 "Seconds from 1900 (Lisp's universal time) to 1970 (C's time_t).")
+
+(defun %c-tm-desc () (list* :struct (intern "tm" "KEYWORD") 36 (make-list 9 :initial-element :i32)))
+
+(defun %c-days-from-civil (y m d)
+  "Days from 1970-01-01 to the Gregorian date Y-M-D."
+  (let* ((y (if (<= m 2) (- y 1) y)) (era (floor y 400)) (yoe (- y (* era 400)))
+         (doy (+ (floor (+ (* 153 (+ m (if (> m 2) -3 9))) 2) 5) (- d 1)))
+         (doe (+ (* yoe 365) (floor yoe 4) (- (floor yoe 100)) doy)))
+    (+ (* era 146097) doe -719468)))
+
+(defun %c-make-tm (ut zone)
+  "A pointer to a new struct tm for the universal time UT: in ZONE hours west (0 for UTC), or local time if ZONE is NIL."
+  (multiple-value-bind (sec min hour date month year dow dst)
+      (if zone (decode-universal-time ut zone) (decode-universal-time ut))
+    (let ((v (make-array 10)) (d (%c-tm-desc)))
+      (setf (svref v 0) d (svref v 1) sec (svref v 2) min (svref v 3) hour (svref v 4) date (svref v 5) (- month 1)
+            (svref v 6) (- year 1900) (svref v 7) (mod (+ dow 1) 7)
+            (svref v 8) (- (%c-days-from-civil year month date) (%c-days-from-civil year 1 1))
+            (svref v 9) (if dst 1 0))
+      (cons (%cr-make-cell v d) 0))))
+
+(defun %clib-gmtime (tp)
+  (let ((ut (+ (%cr-load tp) *c-epoch-offset*))) (if (< ut 0) nil (%c-make-tm ut 0))))
+(defun %clib-localtime (tp)
+  (let ((ut (+ (%cr-load tp) *c-epoch-offset*))) (if (< ut 0) nil (%c-make-tm ut nil))))
+
+(defun %c-tm-fields (p what)
+  "The nine fields of the struct tm that P points to, as a list."
+  (let ((v (%cr-load-record p)))
+    (loop for i from 1 to 9 collect (%cr-check-value (svref v i) (format nil "~A: a field of the struct tm" what)))))
+
+(defun %clib-mktime (p)
+  (let ((v (%cr-load-record p)))
+    (destructuring-bind (sec min hour mday mon year wday yday isdst) (%c-tm-fields p "mktime")
+      (declare (ignore wday yday isdst))
+      (let* ((y (+ 1900 year (floor mon 12))) (m (+ 1 (mod mon 12)))
+             (pretend (+ (* 86400 (+ (%c-days-from-civil y m 1) (- mday 1))) (* 3600 hour) (* 60 min) sec *c-epoch-offset*)))
+        (if (< pretend 0)
+            -1
+            (multiple-value-bind (s mi h d mo yr) (decode-universal-time pretend 0)
+              (let* ((ut (encode-universal-time s mi h d mo yr))
+                     (fresh (%cr-load-record (%c-make-tm ut nil))))
+                (loop for i from 1 to 9 do (setf (svref v i) (svref fresh i)))
+                (- ut *c-epoch-offset*))))))))
+
+(defvar *c-day-names* '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday"))
+(defvar *c-month-names* '#("January" "February" "March" "April" "May" "June" "July" "August" "September" "October" "November" "December"))
+
+(defun %c-pad (n width &optional (pad #\0))
+  (let ((s (format nil "~D" (abs n))))
+    (%string-concat (if (< n 0) "-" "") (if (< (length s) width) (make-string (- width (length s)) :initial-element pad) "") s)))
+
+(defun %c-asctime-string (fields)
+  (destructuring-bind (sec min hour mday mon year wday yday isdst) fields
+    (declare (ignore yday isdst))
+    (format nil "~A ~A ~A ~A:~A:~A ~D~%"
+            (subseq (svref *c-day-names* (mod wday 7)) 0 3) (subseq (svref *c-month-names* (mod mon 12)) 0 3)
+            (%c-pad mday 2 #\Space) (%c-pad hour 2) (%c-pad min 2) (%c-pad sec 2) (+ 1900 year))))
+
+(defun %clib-asctime (p) (%cr-make-string (%c-asctime-string (%c-tm-fields p "asctime"))))
+(defun %clib-ctime (tp)
+  (let ((tm (%clib-localtime tp))) (if tm (%cr-make-string (%c-asctime-string (%c-tm-fields tm "ctime"))) nil)))
+
+(defun %c-leap-p (y) (and (zerop (mod y 4)) (or (not (zerop (mod y 100))) (zerop (mod y 400)))))
+(defun %c-iso-weeks-in (y)
+  (flet ((p (y) (mod (+ y (floor y 4) (- (floor y 100)) (floor y 400)) 7)))
+    (if (or (= (p y) 4) (= (p (- y 1)) 3)) 53 52)))
+(defun %c-iso-week (year yday wday)
+  "(values iso-week iso-year) for a date of YEAR (full) with zero-based YDAY and WDAY (0 = Sunday)."
+  (let* ((wd (mod (+ wday 6) 7)) (w (floor (+ (- yday wd) 10) 7)))
+    (cond ((< w 1) (values (%c-iso-weeks-in (- year 1)) (- year 1)))
+          ((> w (%c-iso-weeks-in year)) (values 1 (+ year 1)))
+          (t (values w year)))))
+
+(defun %c-tm-offset-seconds (fields)
+  "The offset east of UTC, in seconds, of the local time that FIELDS describe."
+  (destructuring-bind (sec min hour mday mon year wday yday isdst) fields
+    (declare (ignore wday yday isdst))
+    (let ((ut (ignore-errors (encode-universal-time sec min hour mday (+ 1 (mod mon 12)) (+ 1900 year (floor mon 12))))))
+      (if ut
+          (multiple-value-bind (s mi h d mo yr dow dst tz) (decode-universal-time ut)
+            (declare (ignore s mi h d mo yr dow))
+            (round (* 3600 (- (if dst 1 0) tz))))
+          0))))
+
+(defun %c-strftime-string (fmt fields)
+  (destructuring-bind (sec min hour mday mon year wday yday isdst) fields
+    (declare (ignore isdst))
+    (let ((out (make-string-output-stream)) (i 0) (n (length fmt)) (y (+ 1900 year)))
+      (labels ((emit (x) (write-string x out))
+               (spec (c)
+                 (case c
+                   (#\a (emit (subseq (svref *c-day-names* (mod wday 7)) 0 3)))
+                   (#\A (emit (svref *c-day-names* (mod wday 7))))
+                   ((#\b #\h) (emit (subseq (svref *c-month-names* (mod mon 12)) 0 3)))
+                   (#\B (emit (svref *c-month-names* (mod mon 12))))
+                   (#\c (emit (%c-strftime-string "%a %b %e %H:%M:%S %Y" fields)))
+                   (#\C (emit (%c-pad (floor y 100) 2)))
+                   (#\d (emit (%c-pad mday 2)))
+                   (#\D (emit (%c-strftime-string "%m/%d/%y" fields)))
+                   (#\e (emit (%c-pad mday 2 #\Space)))
+                   (#\F (emit (%c-strftime-string "%Y-%m-%d" fields)))
+                   (#\g (emit (%c-pad (mod (nth-value 1 (%c-iso-week y yday wday)) 100) 2)))
+                   (#\G (emit (format nil "~D" (nth-value 1 (%c-iso-week y yday wday)))))
+                   (#\H (emit (%c-pad hour 2)))
+                   (#\I (emit (%c-pad (let ((h (mod hour 12))) (if (zerop h) 12 h)) 2)))
+                   (#\j (emit (%c-pad (+ yday 1) 3)))
+                   (#\m (emit (%c-pad (+ mon 1) 2)))
+                   (#\M (emit (%c-pad min 2)))
+                   (#\n (emit (string #\Newline)))
+                   (#\p (emit (if (>= hour 12) "PM" "AM")))
+                   (#\r (emit (%c-strftime-string "%I:%M:%S %p" fields)))
+                   (#\R (emit (%c-strftime-string "%H:%M" fields)))
+                   (#\S (emit (%c-pad sec 2)))
+                   (#\t (emit (string #\Tab)))
+                   (#\T (emit (%c-strftime-string "%H:%M:%S" fields)))
+                   (#\u (emit (format nil "~D" (if (zerop wday) 7 wday))))
+                   (#\U (emit (%c-pad (floor (+ yday 7 (- wday)) 7) 2)))
+                   (#\V (emit (%c-pad (nth-value 0 (%c-iso-week y yday wday)) 2)))
+                   (#\w (emit (format nil "~D" wday)))
+                   (#\W (emit (%c-pad (floor (+ yday 7 (- (mod (+ wday 6) 7))) 7) 2)))
+                   (#\x (emit (%c-strftime-string "%m/%d/%y" fields)))
+                   (#\X (emit (%c-strftime-string "%H:%M:%S" fields)))
+                   (#\y (emit (%c-pad (mod y 100) 2)))
+                   (#\Y (emit (format nil "~D" y)))
+                   (#\z (let* ((off (%c-tm-offset-seconds fields)) (a (abs off)))
+                          (emit (format nil "~A~A~A" (if (< off 0) "-" "+") (%c-pad (floor a 3600) 2) (%c-pad (floor (mod a 3600) 60) 2)))))
+                   (#\Z (let ((off (%c-tm-offset-seconds fields)))
+                          (emit (if (zerop off) "UTC"
+                                    (format nil "UTC~A~D~A" (if (< off 0) "-" "+") (floor (abs off) 3600)
+                                            (if (zerop (mod (abs off) 3600)) "" (format nil ":~A" (%c-pad (floor (mod (abs off) 3600) 60) 2))))))))
+                   (#\% (emit "%"))
+                   (t (emit "%") (emit (string c))))))
+        (loop
+          (when (>= i n) (return))
+          (let ((c (char fmt i)))
+            (cond ((and (char= c #\%) (< (+ i 1) n))
+                   (let ((c2 (char fmt (+ i 1))))
+                     (if (and (member c2 '(#\E #\O)) (< (+ i 2) n)) (progn (spec (char fmt (+ i 2))) (setq i (+ i 3)))
+                         (progn (spec c2) (setq i (+ i 2))))))
+                  (t (write-char c out) (setq i (+ i 1)))))))
+      (get-output-stream-string out))))
+
+(defun %clib-strftime (s max fmt tm)
+  (let* ((text (%c-strftime-string (%cr-lisp-string fmt) (%c-tm-fields tm "strftime"))) (bytes (%cr-lisp->bytes text)))
+    (if (>= (length bytes) max)
+        0
+        (progn (%c-store-bytes s bytes nil "strftime") (length bytes)))))
+
+;;; ---- locale.h, setjmp.h, signal.h, tmpfile and friends ---------------------------------------------------------------------
+
+(defun %clib-setlocale (category locale)
+  "Only the \"C\" locale exists: it is selected by NULL (a query), \"\", \"C\" or \"POSIX\"."
+  (declare (ignore category))
+  (if (or (null locale) (member (%cr-lisp-string locale) '("" "C" "POSIX") :test #'string=))
+      (%cr-make-string "C")
+      nil))
+
+(defvar *c-jump-cells* nil "The active setjmp statements of the running program: cells (jmp_buf-pointer) that longjmp throws to.")
+
+(defun %clib-longjmp (env val)
+  (let ((cell (and (consp env) (find-if (lambda (c) (let ((e (car c))) (and (consp e) (eq (car e) (car env))))) *c-jump-cells*))))
+    (unless cell (%crerror "longjmp: no setjmp is active for this jmp_buf (the function that called setjmp has returned, or it was never called)"))
+    (throw cell (if (eql val 0) 1 val))))
+
+(defvar *c-signal-handlers* nil "The signal handlers of the running program: an alist (signal . handler).")
+(defun %clib-sig-ign (sig) (declare (ignore sig)) nil)
+(defun %clib-sig-err (sig) (declare (ignore sig)) nil)
+
+(defun %clib-signal (sig handler)
+  (unless (and (integerp sig) (< 0 sig 32)) (setq *c-errno* 22) (return-from %clib-signal '%clib-sig-err))
+  (let* ((old (assoc sig *c-signal-handlers*)) (previous (if old (cdr old) nil)))
+    (if old (setf (cdr old) handler) (push (cons sig handler) *c-signal-handlers*))
+    previous))
+
+(defun %clib-raise (sig)
+  (let* ((h (cdr (assoc sig *c-signal-handlers*))))
+    (cond ((eq h '%clib-sig-ign) 0)
+          ((null h)
+           (if (member sig '(17 18 20 23 28))      ; SIGCHLD and friends are ignored by default
+               0
+               (%crerror "The program was terminated by signal ~D (no handler is installed with signal)" sig)))
+          (t (funcall (%cr-fn h) sig) 0))))
+
+(defvar *c-tmp-count* 0)
+(defun %c-tmp-name ()
+  (setq *c-tmp-count* (+ *c-tmp-count* 1))
+  (format nil "/tmp/ngc~D-~D" (mod (get-universal-time) 1000000) *c-tmp-count*))
+
+(defun %clib-tmpnam (s)
+  (let ((name (%c-tmp-name)))
+    (if s (progn (%c-store-bytes s (%cr-lisp->bytes name) nil "tmpnam") s) (%cr-make-string name))))
+
+(defun %clib-tmpfile ()
+  (let* ((path (%c-tmp-name))
+         (f (%make-cfile :name path :stream (open path :direction :io :if-exists :supersede :if-does-not-exist :create)
+                         :direction :io :owned t :binary t :temp t)))
+    (push f *c-open-files*)
+    f))
+
+(defun %clib-freopen (name mode stream)
+  "Close STREAM and open NAME (or, if NAME is NULL, reopen STREAM's file) with MODE, in the same FILE."
+  (let* ((old (%cf-check stream "freopen")) (path (if name (%cr-lisp-string name) (cfile-name old))))
+    (when (and (cfile-owned old) (cfile-stream old)) (ignore-errors (close (cfile-stream old))))
+    (let ((new (%clib-fopen (%cr-make-string path) mode)))
+      (cond ((null new) (setf (cfile-closed old) t) nil)
+            (t (setq *c-open-files* (remove new *c-open-files*))
+               (setf (cfile-name old) (cfile-name new) (cfile-stream old) (cfile-stream new) (cfile-direction old) (cfile-direction new)
+                     (cfile-eof old) nil (cfile-error old) nil (cfile-unget old) nil (cfile-inbytes old) nil (cfile-outbytes old) nil
+                     (cfile-reader old) nil (cfile-owned old) t (cfile-binary old) (cfile-binary new) (cfile-closed old) nil)
+               (unless (member old *c-open-files*) (unless (member (cfile-name old) '("stdin" "stdout" "stderr") :test #'string=) (push old *c-open-files*)))
+               old)))))
+
+(defun %clib-fgetpos (f pos) (let ((n (%clib-ftell f))) (if (< n 0) -1 (progn (%cr-store pos n) 0))))
+(defun %clib-fsetpos (f pos) (%clib-fseek f (%cr-load pos) 0))
+
 ;;; ---- the Lisp interface (lisp.h) ------------------------------------------------------------------------------------
 
 (defun %clib-lisp-string (s) (%cr-lisp-string s))
@@ -756,13 +978,15 @@
              "toupper" "tolower"
              "sqrt" "log" "log10" "log2" "exp" "pow" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "floor" "ceil"
              "trunc" "round" "fmod" "hypot" "cbrt" "ldexp" "frexp" "modf" "fmax" "fmin"
-             "time" "clock" "difftime"))
+             "time" "clock" "difftime" "gmtime" "localtime" "mktime" "asctime" "ctime" "strftime" "setlocale" "longjmp" "signal" "raise"
+             "tmpnam" "tmpfile" "freopen" "fgetpos" "fsetpos"))
   (%clib f (intern (%string-concat "%CLIB-" (string-upcase f)) "COMMON-LISP")))
 (dolist (f '(("getc" . %clib-fgetc) ("putc" . %clib-fputc) ("labs" . %clib-abs) ("llabs" . %clib-abs) ("atoll" . %clib-atol)
              ("strtoll" . %clib-strtol) ("strtoull" . %clib-strtoul) ("memcpy" . %cr-memmove) ("memmove" . %cr-memmove)
              ("memset" . %cr-memset) ("memcmp" . %cr-memcmp) ("strcoll" . %clib-strcmp) ("__assert_fail" . %clib-assert-fail)
              ("sqrtf" . %clib-sqrt) ("fabsf" . %clib-fabs) ("floorf" . %clib-floor) ("ceilf" . %clib-ceil) ("powf" . %clib-pow)
              ("expf" . %clib-exp) ("logf" . %clib-log) ("sinf" . %clib-sin) ("cosf" . %clib-cos)
+             ("__sig_ign" . %clib-sig-ign) ("__sig_err" . %clib-sig-err)
              ("lisp_string" . %clib-lisp-string) ("lisp_c_string" . %clib-lisp-c-string) ("lisp_symbol" . %clib-lisp-symbol)
              ("lisp_call" . %clib-lisp-call) ("lisp_integer" . %clib-lisp-integer) ("lisp_from_int" . %clib-lisp-from-int)
              ("lisp_double" . %clib-lisp-double) ("lisp_from_double" . %clib-lisp-from-double) ("lisp_print" . %clib-lisp-print)
@@ -828,6 +1052,13 @@ int feof(FILE *stream);
 int ferror(FILE *stream);
 void clearerr(FILE *stream);
 int fflush(FILE *stream);
+FILE *tmpfile(void);
+char *tmpnam(char *s);
+#define L_tmpnam 64
+#define TMP_MAX 100000
+FILE *freopen(const char *filename, const char *mode, FILE *stream);
+int fgetpos(FILE *stream, fpos_t *pos);
+int fsetpos(FILE *stream, const fpos_t *pos);
 FILE *fopen(const char *filename, const char *mode);
 int fclose(FILE *stream);
 int remove(const char *filename);
@@ -1042,9 +1273,60 @@ extern int errno;
 typedef long time_t;
 typedef long clock_t;
 #define CLOCKS_PER_SEC 1000000L
+struct tm { int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; int tm_yday; int tm_isdst; };
 time_t time(time_t *t);
 clock_t clock(void);
 double difftime(time_t a, time_t b);
+time_t mktime(struct tm *tm);
+struct tm *gmtime(const time_t *t);
+struct tm *localtime(const time_t *t);
+char *asctime(const struct tm *tm);
+char *ctime(const time_t *t);
+size_t strftime(char *s, size_t max, const char *format, const struct tm *tm);
+#endif
+")
+
+(%c-header "locale.h" "#ifndef _LOCALE_H
+#define _LOCALE_H
+#define LC_ALL 0
+#define LC_COLLATE 1
+#define LC_CTYPE 2
+#define LC_MONETARY 3
+#define LC_NUMERIC 4
+#define LC_TIME 5
+char *setlocale(int category, const char *locale);
+#endif
+")
+
+(%c-header "setjmp.h" "#ifndef _SETJMP_H
+#define _SETJMP_H
+typedef int jmp_buf[1];
+#define setjmp(env) __builtin_setjmp(env)
+void longjmp(jmp_buf env, int val);
+#endif
+")
+
+(%c-header "signal.h" "#ifndef _SIGNAL_H
+#define _SIGNAL_H
+typedef int sig_atomic_t;
+#define SIGHUP 1
+#define SIGINT 2
+#define SIGQUIT 3
+#define SIGILL 4
+#define SIGABRT 6
+#define SIGFPE 8
+#define SIGKILL 9
+#define SIGSEGV 11
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGTERM 15
+#define SIG_DFL ((void (*)(int))0)
+void __sig_ign(int sig);
+void __sig_err(int sig);
+#define SIG_IGN __sig_ign
+#define SIG_ERR __sig_err
+void (*signal(int sig, void (*handler)(int)))(int);
+int raise(int sig);
 #endif
 ")
 

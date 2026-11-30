@@ -77,7 +77,7 @@
   (or *f77-env* *f77-global-env* (setq *f77-global-env* (%make-fenv))))
 
 (defun %f7-zero-value (kind)
-  (case kind (:integer 0) (:real 0d0) (:double 0d0) (:complex (complex 0d0 0d0)) (:dcomplex (complex 0d0 0d0)) (:logical nil) (:object nil) (t 0)))
+  (case kind (:integer 0) (:real 0d0) (:double 0d0) (:complex (complex 0d0 0d0)) (:dcomplex (complex 0d0 0d0)) (:logical nil) (:object nil) (:lispobj nil) (t 0)))
 
 (defun %f7-apply-zspecs (nv cv zspecs)
   "Fill the entries described by ZSPECS, lists (space offset count kind-or-length stride), with typed zeros."
@@ -121,6 +121,43 @@
   (if (consp x) x (cons (vector x) 0)))
 
 (defun %f7-box (x) (cons (vector x) 0))
+
+;;; ---- calling Lisp (LISPFUNCTION) ----
+
+(defun %f7-lisp-function (sym name)
+  "The function a LISPFUNCTION statement names: SYM if defined, else the function of that name in CL."
+  (if (fboundp sym)
+      sym
+      (let ((g (find-symbol (symbol-name sym) :cl)))
+        (if (and g (fboundp g))
+            g
+            (%f7-rerror "The Lisp function ~A declared by LISPFUNCTION is not defined (~S)" name sym)))))
+
+(defun %f7-lisp-call (sym name &rest args)
+  (apply (%f7-lisp-function sym name) args))
+
+(defun %f7-lisp-result (kind value name)
+  "VALUE, returned by the Lisp function NAME, as a FORTRAN value of KIND."
+  (flet ((bad () (%f7-rerror "The Lisp function ~A returned ~S, which is not ~A value" name value (%fc-a-kind kind))))
+    (case kind
+      (:integer (if (integerp value) value (bad)))
+      (:real (if (realp value) (%f7-single (float value 1d0)) (bad)))
+      (:double (if (realp value) (float value 1d0) (bad)))
+      (:complex (if (numberp value) (%f7-cxs value) (bad)))
+      (:dcomplex (if (numberp value) (%f7-cx value) (bad)))
+      (:logical (if value t nil))
+      (:character (if (stringp value) value (bad)))
+      (t value))))
+
+(defun %f7-lisp-string-arg (value n)
+  "A fresh string of N characters holding VALUE (blank padded or truncated), for a CHARACTER(N) argument of a Lisp function."
+  (let ((s (make-string n :initial-element #\Space)) (v (if (stringp value) value "")))
+    (dotimes (i (min n (length v))) (setf (char s i) (char v i)))
+    s))
+
+(defun %f7-lisp-string-back (s)
+  "What a Lisp function left in the string it was given."
+  (if (stringp s) s (%f7-rerror "A CHARACTER argument of a Lisp function is no longer a string")))
 
 (defun f77-make-ref (value)
   "A FORTRAN reference holding VALUE, for passing a variable to a FORTRAN routine from Lisp."

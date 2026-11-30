@@ -62,7 +62,7 @@ accepted for compatibility (static variables always start at zero, as C says).  
         (progv syms (make-list (length syms) :initial-element '%cundef)
           (let ((*c-stdin* in) (*c-stdout* out) (*c-stderr* err) (*c-open-files* nil) (*c-heap* (make-hash-table :test 'eq))
                 (*c-addresses* (make-hash-table :test 'eq)) (*c-errno* 0) (*c-atexit* nil) (*c-rand-state* 1) (*c-line* 0)
-                (*c-function* nil) (*c-strtok-state* nil) (status 0))
+                (*c-function* nil) (*c-strtok-state* nil) (*c-jump-cells* nil) (*c-signal-handlers* nil) (status 0))
             (unwind-protect
                  (handler-bind ((error #'%c-wrap-error))
                    (dolist (g globals) (setf (symbol-value (car g)) (funcall (cadr g))))
@@ -127,6 +127,8 @@ compiles just the function at that offset."
         (values nil errors warnings)
         (progn
           (dolist (f forms) (eval f))
+          (when (and (null only-at) *c-last-recorded*) (%c-forget-source (or file warnings-key "C text") package))
+          (%c-commit-recorded *c-last-recorded* package (or file warnings-key "C text"))
           (values (%c-form-names forms) nil warnings)))))
 
 (defun %c-errors-string (errors) (format nil "~{~A~^~%~}" (mapcar #'princ-to-string errors)))

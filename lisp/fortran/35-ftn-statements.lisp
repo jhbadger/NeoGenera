@@ -13,7 +13,7 @@
 (defparameter *fc-declaration-kinds*
   '(:type :dimension :common :equivalence :external :intrinsic :save :parameter :implicit :implicit-none :data :format
     :program :subroutine :function :blockdata :end
-    :classdecl :typedef :endtype :generic-header :method-header))
+    :classdecl :typedef :endtype :generic-header :method-header :lispfunction))
 
 (defun %fc-length-value (len)
   "A CHARACTER length from the parser: NIL, :STAR, (:int n) or an expression."
@@ -44,6 +44,15 @@
          (dolist (item (cadr args))
            (%fc-declare-var (car item) :object cname (cadr item)))))
       (:implicit-none (setf (cu-implicit-none u) t))
+      (:lispfunction
+       (destructuring-bind (name lname intypes outtype) args
+         (when (and outtype (cdr outtype)) (%fc-error "The output type of the Lisp function ~A must be a scalar type" name))
+         (let ((v (%fc-find name)))
+           (when (and v (or (fv-declared v) (fv-used v) (fv-dims v) (not (eq (fv-class v) :local))))
+             (%fc-error "~A is declared as a Lisp function but is already in use as something else" name))
+           (let ((v (or v (%fc-create name :class :lispfun :kind (if outtype (car outtype) :integer)))))
+             (setf (fv-class v) :lispfun (fv-kind v) (if outtype (car outtype) :integer) (fv-declared v) t
+                   (fv-value v) (list (%fc-lisp-symbol lname name) name intypes outtype))))))
       (:implicit
        (dolist (spec (car args))
          (let ((kind (car spec)) (len (if (eq (car spec) :character) (%fc-length-value (cadr spec)) nil)))
@@ -306,6 +315,8 @@
 (defun %fc-call-statement (node)
   (let* ((name (car (fn-args node))) (items (cadr (fn-args node))) (v (%fc-find name)))
     (cond
+      ((and v (eq (fv-class v) :lispfun))
+       (values (%fc-lispfun-call v items)))
       ((and (null v) (string= name "MVBITS") (= (length items) 5))
        (let ((args (mapcar (lambda (n) (multiple-value-list (%fc-expr n))) (butlast items 2))))
          (multiple-value-bind (vec off kind len vv sub) (%fc-place (car (last items 2)))
@@ -536,6 +547,7 @@
                (%f7-put ,st (%f7-rd ,vec (+ ,off (* ,k ,(%fc-words (fv-kind arr) (fv-len arr)))) ,(string-downcase (fv-name arr))) ,(%fc-kind-symbol (fv-kind arr))))))
         (multiple-value-bind (f k) (%fc-expr node)
           (when (eq k :object) (%fc-error "An object cannot be written; write its components, or CLASSNAME(x)"))
+          (when (eq k :lispobj) (%fc-error "A LISPOBJECT cannot be written"))
           `(%f7-put ,st ,f ,(%fc-kind-symbol k))))))
 
 (defun %fc-io-input (node st)
@@ -554,6 +566,7 @@
           (multiple-value-bind (vec off kind len v substring) (%fc-place node)
             (declare (ignore v))
             (when (eq kind :object) (%fc-error "An object cannot be read"))
+            (when (eq kind :lispobj) (%fc-error "A LISPOBJECT cannot be read"))
             (let ((a (%fc-temp "X")) (o (%fc-temp "O")))
               `(let ((,o ,off))
                  (%f7-get ,st ,(%fc-kind-symbol kind) (lambda (,a) ,(%fc-store-form vec o kind len substring a kind))

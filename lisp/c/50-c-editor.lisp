@@ -88,6 +88,8 @@ name of a function being defined, or of a macro) :CONSTANT (NULL, EOF, true, fal
                   (let ((lt (position #\< line :start j)) (gt (position #\> line :start j)))
                     (when (and lt gt (< lt gt)) (push (list lt (+ gt 1) :string) spans) (setq j (+ gt 1)))))
                 (setq i j)))
+             ((%pascal-template-at line i)
+              (let ((e (%pascal-template-at line i))) (push (list i e :constant) spans) (setq i e)))
              ((%cx-ident-start-p c)
               (let ((j i))
                 (loop (when (or (>= j n) (not (%cx-ident-char-p (char line j)))) (return)) (setq j (+ j 1)))
@@ -208,6 +210,7 @@ name of a function being defined, or of a macro) :CONSTANT (NULL, EOF, true, fal
 (defcmd c-newline-and-indent (ed arg)
   ;; LINE: end the line, indent the next, and report a syntax error in the line just ended
   (with-b (b ed)
+    (when (fboundp '%c-electric-word-before) (%c-electric-word-before ed))
     (let ((ended (point-line b)))
       (c-indent-line b ended)
       (buf-insert b (string #\Newline))
