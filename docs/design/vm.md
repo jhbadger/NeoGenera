@@ -113,6 +113,11 @@ canonical code. Fused sequences:
 | `LREF a  CONST k  ADD`, `SUB`, `ADDFX`, `SUBFX` | `QLK_ADD`, `QLK_SUB`, `QLK_ADDFX`, `QLK_SUBFX` |
 | a comparison (generic, `FX` or `FL`) followed by `JNIL`, also preceded by `LREF a  CONST k` or `LREF a  LREF b` | `QJ_*`, `QJLC_*`, `QJLL_*` |
 | `DUP  LSET a  POP` (an assignment whose value is unused) | `QSETLOC` |
+| `CONST k  DUP  GSET s  POP` (a global set to a constant: the toolkits' line tracking) | `QGSETC` |
+| `LREF a  CHKUNDEF c` | `QLREFCHK` |
+| `LREF a  CONST k  SVREF  CHKUNDEF c` (k a non-negative fixnum: a FORTRAN scalar in its storage vector) | `QFRD` |
+| `LREF a  CONST k  LREF b  SVSET  POP` (a storage-vector cell set from a local), `SVSET  POP` | `QSTK`, `QSVSETPOP` |
+| `CONST k  ADD`, `SUB`, `ADDFX`, `SUBFX`; `LREF a  LREF b  ADD`, `SUB`, `MUL` | `QADDK` ..., `QLLADD`, `QLLSUB`, `QLLMUL` |
 | `CONST k  POP`, `SLIDE a  POP`, two or three consecutive `SLIDE`s | `QCONSTPOP`, `QSLIDE_POP`, `QSLIDE2`, `QSLIDE3` |
 
 To add a fusion: add an enum value, a case in `vm_execute` that reads operands at their canonical offsets, a rule in `vm_quicken`, and

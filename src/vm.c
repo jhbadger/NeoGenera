@@ -73,6 +73,11 @@ enum {
   QLREFRET,                                             /* LREF a  RET */
   QLK_ADD, QLK_SUB, QLK_ADDFX, QLK_SUBFX,               /* LREF a  CONST k  ADD|SUB|ADDFX|SUBFX */
   QLREF3,                                               /* LREF a  LREF b  LREF c */
+  QFRD,                                                 /* LREF a  CONST k  SVREF  CHKUNDEF c: read a storage-vector cell and check it */
+  QADDK, QSUBK, QADDFXK, QSUBFXK,                       /* CONST k  ADD|SUB|ADDFX|SUBFX */
+  QLLADD, QLLSUB, QLLMUL,                               /* LREF a  LREF b  ADD|SUB|MUL */
+  QSVSETPOP,                                            /* SVSET  POP: an array store whose value is not used */
+  QSTK,                                                 /* LREF a  CONST k  LREF b  SVSET  POP: a[k] = b (a storage-vector cell) */
   QGSETC,                                               /* CONST k  DUP  GSET s  POP: a global assigned a constant (line tracking) */
   QLREFCHK,                                             /* LREF a  CHKUNDEF c */
   QSETLOC,                                              /* DUP  LSET a  POP: an assignment whose value is not used */
@@ -402,6 +407,73 @@ static Obj vm_execute(int stop_vfp) {
     case QLREFC: { int a = ip[pc], k = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(consts[k]); break; }
     case QLREF3: { int a = ip[pc], b = ip[pc + 2], c = ip[pc + 4]; pc += 5;
       PUSH(stk[base + a]); PUSH(stk[base + b]); PUSH(stk[base + c]); break; }
+    case QFRD: {
+      Obj nv = stk[base + ip[pc]], kk = consts[ip[pc + 2]], c = consts[ip[pc + 5]], v;
+      pc += 6;
+      if (VECTORP(nv) && (uint64_t)UNFIX(kk) < OBJ_NWORDS(nv)) v = SLOT(nv, UNFIX(kk));
+      else { fr->pc = pc; OUT(); v = ng_aref2(nv, kk); }
+      PUSH(v);
+      if (v == CAR(c)) {
+        fr->pc = pc; OUT();
+        { Obj fn = SYM_FUNC(CAR(CDR(c))), arg = CDR(CDR(c)); PUSH(fn); PUSH(arg); }
+        OUT();
+        r = apply_stack(1);
+        RELOAD();
+        vstack[vsp - 1] = r;
+      }
+      break;
+    }
+    case QADDK: {
+      Obj a = stk[sp - 1], kk = consts[ip[pc]], res; pc += 2;
+      if (FIXP(a) && FIXP(kk) && !__builtin_add_overflow((SObj)a, (SObj)kk, (SObj *)&res)) stk[sp - 1] = res;
+      else if (FLONUMP(a) && FLONUMP(kk)) { OUT(); stk[sp - 1] = make_flonum_fast(flonum_value_i(a) + flonum_value_i(kk)); }
+      else { OUT(); stk[sp - 1] = num_add(a, kk); }
+      break;
+    }
+    case QSUBK: {
+      Obj a = stk[sp - 1], kk = consts[ip[pc]], res; pc += 2;
+      if (FIXP(a) && FIXP(kk) && !__builtin_sub_overflow((SObj)a, (SObj)kk, (SObj *)&res)) stk[sp - 1] = res;
+      else if (FLONUMP(a) && FLONUMP(kk)) { OUT(); stk[sp - 1] = make_flonum_fast(flonum_value_i(a) - flonum_value_i(kk)); }
+      else { OUT(); stk[sp - 1] = num_sub(a, kk); }
+      break;
+    }
+    case QADDFXK: { Obj kk = consts[ip[pc]]; pc += 2; stk[sp - 1] = (Obj)((uint64_t)stk[sp - 1] + (uint64_t)kk); break; }
+    case QSUBFXK: { Obj kk = consts[ip[pc]]; pc += 2; stk[sp - 1] = (Obj)((uint64_t)stk[sp - 1] - (uint64_t)kk); break; }
+    case QLLADD: {
+      Obj a = stk[base + ip[pc]], b = stk[base + ip[pc + 2]], res; pc += 4;
+      if (FIXP(a) && FIXP(b) && !__builtin_add_overflow((SObj)a, (SObj)b, (SObj *)&res)) { PUSH(res); }
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); res = make_flonum_fast(flonum_value_i(a) + flonum_value_i(b)); PUSH(res); }
+      else { OUT(); res = num_add(a, b); PUSH(res); }
+      break;
+    }
+    case QLLSUB: {
+      Obj a = stk[base + ip[pc]], b = stk[base + ip[pc + 2]], res; pc += 4;
+      if (FIXP(a) && FIXP(b) && !__builtin_sub_overflow((SObj)a, (SObj)b, (SObj *)&res)) { PUSH(res); }
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); res = make_flonum_fast(flonum_value_i(a) - flonum_value_i(b)); PUSH(res); }
+      else { OUT(); res = num_sub(a, b); PUSH(res); }
+      break;
+    }
+    case QLLMUL: {
+      Obj a = stk[base + ip[pc]], b = stk[base + ip[pc + 2]], res; SObj pr; pc += 4;
+      if (FIXP(a) && FIXP(b) && !__builtin_mul_overflow(UNFIX(a), UNFIX(b), &pr) && FIX_FITS(pr)) { PUSH(FIX(pr)); }
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); res = make_flonum_fast(flonum_value_i(a) * flonum_value_i(b)); PUSH(res); }
+      else { OUT(); res = num_mul(a, b); PUSH(res); }
+      break;
+    }
+    case QSVSETPOP: {
+      Obj x = stk[sp - 1], i = stk[sp - 2], v = stk[sp - 3];
+      if (VECTORP(v) && FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(v)) { SLOT(v, UNFIX(i)) = x; WB(v, x); }
+      else { OUT(); ng_aset3(v, i, x); }
+      sp -= 3; pc += 1;
+      break;
+    }
+    case QSTK: {
+      Obj v = stk[base + ip[pc]], i = consts[ip[pc + 2]], x = stk[base + ip[pc + 4]];
+      pc += 7;
+      if (VECTORP(v) && (uint64_t)UNFIX(i) < OBJ_NWORDS(v)) { SLOT(v, UNFIX(i)) = x; WB(v, x); }
+      else { fr->pc = pc; OUT(); ng_aset3(v, i, x); }
+      break;
+    }
     case QGSETC: {
       Obj v = consts[ip[pc]], sym = consts[ip[pc + 3]];
       pc += 5;
@@ -616,7 +688,16 @@ void vm_quicken(Obj code) {
       else if ((op2 == OP_CONST || op2 == OP_LREF) && p3 < n) {
         int op3 = ip[p3];
         size_t p4 = p3 + ilen(op3);
-        if ((ci = cmp_index(op3)) >= 0 && p4 < n && ip[p4] == OP_JNIL) fused = Q_CMP0 + 1 + 3 * ci + (op2 == OP_CONST ? 1 : 2);
+        Obj cv = SLOT(code, C_CONSTS);
+        if (op2 == OP_CONST && op3 == OP_LREF && p4 + 1 < n && ip[p4] == OP_SVSET && ip[p4 + 1] == OP_POP && VECTORP(cv) &&
+            ip[p2 + 1] >= 0 && (size_t)ip[p2 + 1] < OBJ_NWORDS(cv) && FIXP(SLOT(cv, ip[p2 + 1])) && UNFIX(SLOT(cv, ip[p2 + 1])) >= 0)
+          fused = QSTK;
+        else if (op2 == OP_CONST && op3 == OP_SVREF && p4 + 1 < n && ip[p4] == OP_CHKUNDEF && VECTORP(cv) &&
+            ip[p2 + 1] >= 0 && (size_t)ip[p2 + 1] < OBJ_NWORDS(cv) && FIXP(SLOT(cv, ip[p2 + 1])) && UNFIX(SLOT(cv, ip[p2 + 1])) >= 0)
+          fused = QFRD;
+        else if (op2 == OP_LREF && (op3 == OP_ADD || op3 == OP_SUB || op3 == OP_MUL))
+          fused = op3 == OP_ADD ? QLLADD : op3 == OP_SUB ? QLLSUB : QLLMUL;
+        else if ((ci = cmp_index(op3)) >= 0 && p4 < n && ip[p4] == OP_JNIL) fused = Q_CMP0 + 1 + 3 * ci + (op2 == OP_CONST ? 1 : 2);
         else if (op2 == OP_CONST && op3 == OP_ADD) fused = QLK_ADD;
         else if (op2 == OP_CONST && op3 == OP_SUB) fused = QLK_SUB;
         else if (op2 == OP_CONST && op3 == OP_ADDFX) fused = QLK_ADDFX;
@@ -630,6 +711,10 @@ void vm_quicken(Obj code) {
       fused = QSETLOC;
     } else if (op == OP_CONST && ip[p2] == OP_DUP && p2 + 3 < n && ip[p2 + 1] == OP_GSET && ip[p2 + 3] == OP_POP) {
       fused = QGSETC;
+    } else if (op == OP_SVSET && ip[p2] == OP_POP) {
+      fused = QSVSETPOP;
+    } else if (op == OP_CONST && (ip[p2] == OP_ADD || ip[p2] == OP_SUB || ip[p2] == OP_ADDFX || ip[p2] == OP_SUBFX)) {
+      fused = ip[p2] == OP_ADD ? QADDK : ip[p2] == OP_SUB ? QSUBK : ip[p2] == OP_ADDFX ? QADDFXK : QSUBFXK;
     } else if (op == OP_CONST && ip[p2] == OP_POP) {
       fused = QCONSTPOP;
     } else if (op == OP_SLIDE) {

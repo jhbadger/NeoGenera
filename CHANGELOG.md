@@ -12,6 +12,9 @@
   targets, the debugger, the assembler and fasl files are unaffected. Measured before/after on identical sizes: Lisp fib 0.84 s to
   0.44 s, nbody 1.28 s to 0.61 s; C fib 2.9x, sieve 3.6x, nbody 5.5x, matmul 3.6x; Pascal nbody 3.9x; Fortran nbody 2.7x.
   See docs/design/vm.md ("Interpreter loop", "Quickened code"). Tests: `tests/lisp/vm-fast-tests.lisp`.
+* **FORTRAN and general fusions.** More fused instruction sequences in the quickened code (storage-vector reads and stores,
+  `CONST k ADD`, `LREF LREF ADD/SUB/MUL`, `SVSET POP`), and the FORTRAN compiler puts the constant last in array offsets so the
+  add fuses. FORTRAN nbody 1.2x, matmul 1.25x, mandel 1.4x; sieve unchanged (per-operation cost was already about C's).
 * **Opt-in typed integers for C (`*c-integers*`, default `:generic`).** `:fixnum` declares integer locals and parameters (exact ranges for
   `int`, `short`, `char`; fixnum for `long`), starts them at 0 without the uninitialised check, and uses fixnum instructions for 64-bit
   `+ - *` (new `%fx+ %fx- %fx*`, checked arguments, wrap modulo 2^61). Generic mode is unchanged and keeps exact 64-bit wraparound.

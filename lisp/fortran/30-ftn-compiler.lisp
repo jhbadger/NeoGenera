@@ -587,7 +587,8 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
   "(values vector-form offset-form) of the array element V(ITEMS)."
   (setf (fv-used v) t)
   (multiple-value-bind (vec off) (%fc-storage v)
-    (values vec `(+ ,off ,(%fc-subscript-offset v items)))))
+    ;; the constant last: the VM fuses CONST k + ADD
+    (values vec (if (integerp off) `(+ ,(%fc-subscript-offset v items) ,off) `(+ ,off ,(%fc-subscript-offset v items))))))
 
 (defun %fc-element-expr (v items)
   (when (some (lambda (i) (eq (car i) :slice)) items)

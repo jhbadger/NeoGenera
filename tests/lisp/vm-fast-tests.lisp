@@ -181,7 +181,16 @@
     ((lambda (a b) (or (> a b) (= a 0))) (1 2) (2 1) (0 5) (0.0d0 5))
     ((lambda (a) (let ((*vf-sp* a) (*vf-sp2* 2)) (setq *vf-sp* 6) (list *vf-sp* *vf-sp2* a))) (1) (-1))
     ((lambda (a) (setq *vf-sp* 7) (+ a *vf-sp*)) (1) (2.5d0))
-    ((lambda (n) (if (< n 2) n (let ((*vf-sp* n)) (setq *vf-sp* 3) (+ *vf-sp* n)))) (0) (5))))
+    ((lambda (n) (if (< n 2) n (let ((*vf-sp* n)) (setq *vf-sp* 3) (+ *vf-sp* n)))) (0) (5))
+    ;; fusions added for the FORTRAN storage vectors: LREF CONST SVREF CHKUNDEF, LREF CONST LREF SVSET POP, SVSET POP, CONST ADD, LREF LREF ADD
+    ((lambda (x) (let ((v (vector 1 2 x))) (list (%f7-rd v 2 "a") (%f7-rd v 0 "b")))) (7) (-3) ('f77-undefined) (2.5d0))
+    ((lambda (x) (let ((v (vector 1 2 3))) (%f7-rd v 5 "a"))) (0))
+    ((lambda (x) (let ((v (vector 1 2 3))) (setf (svref v 2) x) (setf (svref v 1) (+ x 1)) (list (svref v 0) (svref v 1) (svref v 2)))) (7) (2.5d0) (1152921504606846975))
+    ((lambda (x) (let ((v (vector 1 2 3))) (setf (svref v 9) x) 1)) (7))
+    ((lambda (x) (let ((v (vector 1 2 3))) (setf (svref v x) 0) (list (svref v 0) (svref v 1) (svref v 2)))) (0) (2) (3) (-1) (1.5d0))
+    ((lambda (a b) (let ((x a) (y b)) (list (+ x y) (- x y) (* x y)))) (3 4) (1.5d0 2.5d0) (1152921504606846975 2) (-1152921504606846976 1) (1.5d0 2) (1/2 3))
+    ((lambda (a) (list (+ (* a a) 5) (- (* a a) 5))) (3) (1152921504606846975) (2.5d0) (-4))
+    ((lambda (a) (declare (fixnum a)) (list (+ (* a 2) 5) (- (* a 2) 5))) (3) (-4))))
 
 
 (defun vf-run-program (spec)
