@@ -538,3 +538,12 @@ It continues here.
       (type-line wm ":read-private-document nothere")
       (is (screen-has wm "No private document"))
       (delete-file (private-document-path "mine")))))
+
+(deftest long-document-opens-at-its-top
+  ;; the tutorial is far longer than the 800 lines a Listener lays out; the viewer must still start at its first line
+  (multiple-value-bind (wm lw) (make-test-wm 40 110)
+    (declare (ignore lw))
+    (type-line wm ":doc program-development-tutorial")
+    (wm-draw wm)
+    (is (screen-has wm "This tutorial teaches you to develop programs"))
+    (is (not (screen-has wm "Each generation is printed as a block of text")))))

@@ -10,6 +10,11 @@
 (defclass doc-window (report-window)
   ((viewer :initarg :viewer :initform "Default" :accessor doc-window-viewer)))   ; the viewer's name (see :viewer)
 (defmethod window-word-wrap ((w doc-window)) t)
+;; a document is shown whole, however long: a Listener keeps only its newest 800 lines
+(defmethod window-layout-lines ((w doc-window)) 100000)
+(defmethod initialize-instance :after ((w doc-window) &rest args)
+  (declare (ignore args))
+  (setf (ob-max-lines (lw-obuf w)) 100000))
 
 ;; documents are read from the top: scroll all the way back (the draw clamps it)
 (defmethod report-refreshed ((w doc-window)) (setf (lw-scroll-back w) 1000000))

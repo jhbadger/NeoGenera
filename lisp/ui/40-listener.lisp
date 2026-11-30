@@ -106,10 +106,13 @@
 
 (defgeneric window-word-wrap (window))
 (defmethod window-word-wrap ((w listener-window)) nil)
+(defgeneric window-layout-lines (window)
+  (:documentation "How many of the newest lines of output the window lays out and can scroll through."))
+(defmethod window-layout-lines ((w listener-window)) 800)
 
 (defmethod window-draw-content ((w listener-window) screen ix iy iw ih focused)
   (when (and (> iw 0) (> ih 0))
-    (let* ((rows (ob-layout (lw-obuf w) iw 800 (window-word-wrap w))) (nrows (length rows))
+    (let* ((rows (ob-layout (lw-obuf w) iw (window-layout-lines w) (window-word-wrap w))) (nrows (length rows))
            (in-rows (if (lw-read-only w) nil (%input-rows w iw))) (n-in (if (null in-rows) 0 (min (length in-rows) (max 1 (floor ih 2)))))
            (out-h (max 0 (- ih n-in)))
            (back (max 0 (min (lw-scroll-back w) (max 0 (- nrows out-h)))))
