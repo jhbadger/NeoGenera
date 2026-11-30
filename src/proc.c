@@ -239,7 +239,7 @@ static void free_stacks(Proc *p) {
 static void *proc_main(void *arg) {
   Proc *p = arg;
   me = p;
-  { char here; p->stack_limit = &here - P_CSTACK + P_CSTACK / 8; }
+  { char here; p->stack_limit = (char *)((uintptr_t)&here - P_CSTACK + P_CSTACK / 8); }   /* integer arithmetic: the limit is far outside HERE */
   acquire(p);
   Frame f;
   frame_push(&f, F_TOP, NIL);

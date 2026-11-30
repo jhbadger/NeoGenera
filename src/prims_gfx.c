@@ -38,7 +38,10 @@ PRIM(p_img_fill_rect) {
   long x0 = (long)floor(dnum(argv[3])), y0 = (long)floor(dnum(argv[4]));
   long x1 = x0 + (long)ceil(dnum(argv[5])), y1 = y0 + (long)ceil(dnum(argv[6]));
   long color = need_color(argv[7]);
-  if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > im.w) x1 = im.w; if (y1 > im.h) y1 = im.h;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > im.w) x1 = im.w;
+  if (y1 > im.h) y1 = im.h;
   unsigned char r = (unsigned char)(color >> 16), g = (unsigned char)(color >> 8), b = (unsigned char)color;
   for (long y = y0; y < y1; y++)
     for (long x = x0; x < x1; x++) { unsigned char *p = im.px + (y * im.w + x) * 3; p[0] = r; p[1] = g; p[2] = b; }
@@ -53,7 +56,10 @@ PRIM(p_img_line) {
   long color = need_color(argv[7]);
   double rad = dnum(argv[8]) / 2.0; if (rad < 0.5) rad = 0.5;
   double minx = fmin(ax, bx) - rad - 1, maxx = fmax(ax, bx) + rad + 1, miny = fmin(ay, by) - rad - 1, maxy = fmax(ay, by) + rad + 1;
-  if (minx < 0) minx = 0; if (miny < 0) miny = 0; if (maxx > im.w - 1) maxx = im.w - 1; if (maxy > im.h - 1) maxy = im.h - 1;
+  if (minx < 0) minx = 0;
+  if (miny < 0) miny = 0;
+  if (maxx > im.w - 1) maxx = im.w - 1;
+  if (maxy > im.h - 1) maxy = im.h - 1;
   double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
   for (long y = (long)miny; y <= (long)maxy; y++)
     for (long x = (long)minx; x <= (long)maxx; x++) {
@@ -103,8 +109,10 @@ PRIM(p_img_cell_colors) {
       for (int half = 0; half < 2; half++) {
         long x0 = c * im.w / cols, x1 = (c + 1) * im.w / cols;
         long y0 = (2 * r + half) * im.h / (2 * rows), y1 = (2 * r + half + 1) * im.h / (2 * rows);
-        if (x1 <= x0) x1 = x0 + 1; if (y1 <= y0) y1 = y0 + 1;
-        if (x1 > im.w) x1 = im.w; if (y1 > im.h) y1 = im.h;
+        if (x1 <= x0) x1 = x0 + 1;
+        if (y1 <= y0) y1 = y0 + 1;
+        if (x1 > im.w) x1 = im.w;
+        if (y1 > im.h) y1 = im.h;
         double sr = 0, sg = 0, sb = 0; long n = 0;
         for (long y = y0; y < y1; y++)
           for (long x = x0; x < x1; x++) { unsigned char *p = im.px + (y * im.w + x) * 3; sr += p[0]; sg += p[1]; sb += p[2]; n++; }
@@ -149,7 +157,10 @@ PRIM(p_idx_disc) {
   if (r <= 0) return NIL;
   const double lx = -0.45, ly = -0.55, lz = 0.70;             /* unit vector towards the light */
   long y0 = (long)floor(cy - r), y1 = (long)ceil(cy + r), x0 = (long)floor(cx - r), x1 = (long)ceil(cx + r);
-  if (y0 < 0) y0 = 0; if (x0 < 0) x0 = 0; if (y1 > h - 1) y1 = h - 1; if (x1 > w - 1) x1 = w - 1;
+  if (y0 < 0) y0 = 0;
+  if (x0 < 0) x0 = 0;
+  if (y1 > h - 1) y1 = h - 1;
+  if (x1 > w - 1) x1 = w - 1;
   for (long y = y0; y <= y1; y++)
     for (long x = x0; x <= x1; x++) {
       double nx = (x + 0.5 - cx) / r, ny = (y + 0.5 - cy) / r, d2 = nx * nx + ny * ny;
