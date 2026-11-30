@@ -28,6 +28,17 @@ Joshua has its own syntax: a predication is written in square brackets and a log
 switched on by the command `:Set Lisp Context Joshua`, which also makes `JOSHUA-USER` the current package. (In a file, begin with
 `(in-package :joshua-user)` and `(joshua:enable-syntax)`; the syntax then lasts to the end of the file.)
 
+Start with the context command, on a line of its own, before anything else; without it `define-predicate`, `tell` and `ask` are not
+visible from `CL-USER` and `[` is not read as a predication:
+
+```
+CL-USER> :Set Lisp Context Joshua
+Joshua context: package JOSHUA-USER
+JOSHUA-USER>
+```
+
+Then, at the `JOSHUA-USER>` prompt:
+
 ```lisp
 (define-predicate has-eye-color (person color))
 (define-predicate adult (person))
