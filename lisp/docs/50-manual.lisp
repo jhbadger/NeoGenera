@@ -33,6 +33,8 @@
                  :keywords (c ansi-c compiler preprocessor pointers malloc printf c-mode tool-kit symbolics))
 (import-markdown :prolog-manual "docs/manual/prolog-manual.md" :category :manual
                  :keywords (prolog logic unification backtracking dcg grammar clauses horn tracer prolog-mode tool-kit lisp-interface))
+(import-markdown :statice-manual "docs/manual/statice-manual.md" :category :manual
+                 :keywords (statice database persistent transactions entity schema query for-each index inverse locking object-oriented symbolics genera))
 
 (import-markdown :bytecode-manual "docs/manual/bytecode-manual.md" :category :manual
                  :keywords (bytecode assembler assembly defasm vm instructions verifier asm-mode disassemble stack-machine))

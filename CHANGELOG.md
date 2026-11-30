@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Statice.** A re-implementation of the Symbolics object-oriented database from the *Statice* manual. `define-schema` and
+  `define-entity-type` (inheritance, `:unique`, `:no-nulls`, `:initform`, `:read-only`, `:cached`, set-valued attributes with
+  `add-to-set`/`delete-from-set`, inverse readers and writers, `:conc-name`, `:multiple-index`, exact comparison variants),
+  `make-database`, `with-database`, `with-transaction` (atomic, isolated by two-phase locking with deadlock detection, restarted
+  automatically, `*restart-testing*`), the null value, built-in and user-defined types, `for-each` with `:where`, `:order-by`,
+  `:count`, joins and `:any`, a planner using inverse and multiple indexes (`*last-query-plan*`), `make-index` and friends, the
+  dynamic operations (`attribute-value`, `make-entity`, `for-each*`, `count-entities*` ...), `delete-entity`, schema examination,
+  `update-database-schema`, `dump-database` / `load-database`, `copy-database`, and Listener commands (`:Show All Statice File
+  Systems`, `:Show Database Schema`, `:Update Database Schema`, ...). Databases are a snapshot file plus a commit log and recover
+  from a crash in mid-commit. Not provided: servers and namespace objects, physical value types, sharing a database between
+  Lisp worlds (detected and refused), page-level areas and clusters. New manual `:doc statice-manual`; design notes
+  `docs/design/statice.md`; example `examples/19-statice.lisp`. Files: `lisp/statice/`. Tests: `tests/lisp/statice-tests.lisp`.
+
 * **The C evaluator and C environment commands.** A Listener line that begins with a comma is C -- an expression (its
   value is shown), a statement or a declaration -- evaluated in a C package with its functions and variables, as in the
   Genera C Listener. `:Find C Name`, `:Show C Callers`, `:Edit C Definition` (and `M-.` in C mode), `:Kill C Definition`,

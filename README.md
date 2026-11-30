@@ -36,6 +36,10 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
   exceptions, definite clause grammars, a library of lists, association lists and lambdas, a tracer, the `:Prolog` top level, the `PROLOG`
   package to query Prolog from Lisp and `lisp/2` to call Lisp from Prolog, and a PROLOG mode in the editor with incremental compilation.
   See `:doc prolog-manual` and `examples/16-prolog.lisp`.
+* **Statice.** The Symbolics object database: entity types and typed attributes, persistent storage (snapshot plus log, crash safe),
+  atomic isolated transactions with deadlock detection and automatic restart, inverse and multiple indexes, the `for-each` query form
+  with `:where`, `:order-by` and joins, set-valued attributes, schema examination and update, dump and load. See `:doc statice-manual`
+  and `examples/19-statice.lisp`.
 * **The Bytecode Assembler.** Write a function as raw instructions for the bytecode machine with `defasm`: labels, a full instruction set,
   and a verifier that checks stack depth, slots, jumps, dynamic bindings and the types the unchecked instructions assume before the
   routine exists. `asm-listing` turns any compiled function back into assembly source that assembles to the same code, and ASM mode in
