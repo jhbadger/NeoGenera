@@ -101,7 +101,10 @@ enum { EF_NAME, EF_LAMBDA, EF_BODY, EF_VARS, EF_FUNS, EF_SIMPLE, EF_SLOTS };
 /* bytecode code objects */
 /* C_QINSTRS: the "quickened" copy of C_INSTRS the interpreter runs: the same words, except that the first word of some
    instruction sequences is replaced by a fused internal opcode (vm_quicken in vm.c).  Nothing else ever sees it. */
-enum { C_NAME, C_NREQ, C_NOPT, C_REST, C_INSTRS, C_CONSTS, C_ARGLIST, C_QINSTRS, C_SLOTS };
+/* C_JITCNT, C_JIT: the native-code compiler's bookkeeping (jit.c): a hotness counter (-1: never compile), and the handle of the
+   compiled code (0: none).  Both are always fixnums, so the collector ignores them; the handle carries a per-process epoch so
+   that one restored from a heap image is not mistaken for code of this process. */
+enum { C_NAME, C_NREQ, C_NOPT, C_REST, C_INSTRS, C_CONSTS, C_ARGLIST, C_QINSTRS, C_JITCNT, C_JIT, C_SLOTS };
 /* primitives */
 enum { PR_INDEX, PR_NAME, PR_MIN, PR_MAX, PR_SLOTS };
 /* streams */
@@ -345,6 +348,60 @@ typedef struct { Obj sym; Obj old; } SpecBind;
 extern SpecBind *specpdl;
 extern int spsp, spec_size;
 typedef struct { Obj closure; int pc; int base; int spsp; } VFrame;   /* SPSP: the binding depth at entry */
+
+/* The state native code (jit.c) shares with the interpreter loop for the duration of one run of one frame.  The field
+   offsets are used by the code generator (offsetof), so order does not matter; everything is filled in by vm_execute. */
+typedef struct JitCtx {
+  Obj *sp;            /* next free value-stack slot (in and out) */
+  Obj *fp;            /* &stack[base]: the frame's locals */
+  Obj *consts;        /* the code object's constants */
+  Obj *stk;           /* the value stack */
+  Obj *splim;         /* the last slot native code may push into without a check */
+  int32_t *ip;        /* the canonical instructions (C_INSTRS) */
+  VFrame *fr;         /* the frame */
+  Obj closure;        /* the running closure */
+  Obj nil, tt;
+  Obj retval;         /* out (JIT_EXIT_RETURN): the value the run returns */
+  int stop_vfp;       /* the frame depth at which this run of the interpreter returns to its caller */
+  int pc;             /* in: where to start; out: where the interpreter continues */
+  int reason;         /* out: why native code returned (JIT_EXIT_*) */
+  int arg;
+} JitCtx;
+Obj *vm_step(Obj *sp, JitCtx *ctx, int pc);
+
+/* ---- native code (jit.c) ---- */
+#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+#define NG_JIT_AVAILABLE 1
+#else
+#define NG_JIT_AVAILABLE 0
+#endif
+enum { JIT_EXIT_BAIL = 1,      /* the interpreter executes the instruction at PC (tail calls, ...) */
+       JIT_EXIT_SAFEPOINT,     /* a backward jump to PC with a collection, interrupt or profile sample pending */
+       JIT_EXIT_RETURN,        /* the run's outermost frame returned RETVAL */
+       JIT_EXIT_RESUME };      /* a frame returned into one that is not compiled: the interpreter continues it at PC */
+typedef struct JitCode {
+  int (*entry)(JitCtx *);      /* full entry: starts at ctx->pc through the table */
+  uint8_t *start;              /* the blob's first byte (the table's offsets are relative to it) */
+  uint32_t *table;             /* byte offset from START of the native code of each bytecode word that starts an instruction */
+  void *call_entry;            /* entry for a call made by other native code: x0 = the closure, the frame already pushed, pc 0 */
+  size_t size;
+  char pad[24];                /* 64 bytes: the native code indexes the array with a shift */
+} JitCode;
+extern int jit_enabled, jit_epoch, jit_ncodes;
+extern JitCode *jit_codes;
+void     jit_init(void);
+int      jit_configure(int enabled, int threshold);   /* switch native code on or off at run time; the previous state (1 or 0), -1 if it is not available */
+extern unsigned long long jit_step_counts[];
+JitCode *jit_lookup(Obj code);        /* the native code of CODE, compiling it once it is hot; NULL: interpret */
+/* The same, quickly, for code that is already compiled. */
+static inline JitCode *jit_fast(Obj code) {
+  Obj h = SLOT(code, C_JIT);
+  if (h != FIX(0)) {
+    SObj v = UNFIX(h);
+    if ((v >> 24) == jit_epoch && (v & 0xFFFFFF) - 1 < jit_ncodes) return &jit_codes[(v & 0xFFFFFF) - 1];
+  }
+  return jit_lookup(code);
+}   /* execute the data instruction at PC with the stack in memory; returns the new SP */
 extern VFrame *vframes;
 extern int vfp, vframe_size;
 void reset_stack_limits(void);                 /* close the error-handling reserves of the current stacks */

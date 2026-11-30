@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **A native-code compiler (aarch64).** `NG_JIT=1` compiles hot bytecode functions to machine code (src/jit.c, docs/design/jit.md):
+  open-coded fixnum, flonum, vector, global, special-binding and toolkit instructions with out-of-line slow paths that run the
+  interpreter's own handlers (the data instructions moved to `src/vm_dataops.h`, shared by the interpreter loop and `vm_step`),
+  native closure calls and returns on the VM frame stack, and entry into a running loop at its backward jump. Collections, interrupts
+  and profile samples still happen only at the interpreter's safe points. Off by default; `NG_JIT_THRESHOLD`, `NG_JIT_VERBOSE`,
+  `NG_JIT_STATS`, `NG_JIT_DUMP`, and `(%jit-configure enabled threshold)` / `(%jit-info)`. Measured on aarch64 Linux, full benchmark
+  sizes, seconds interpreted-to-native: loops 2-5x (sieve 3-5x in every language, C matmul 3x, nbody and mandel ~2x), function calls
+  1.7-3.2x (Lisp fib 1.7x, C fib 2.75x, Pascal fib 3.2x). The whole test suite passes with every function compiled on first use
+  (`NG_JIT=1 NG_JIT_THRESHOLD=0`, ~27,000 functions) and under ASan/UBSan. The macOS code path (`MAP_JIT`) is compiled but has not been run.
+  Tests: `tests/lisp/vm-fast-tests.lisp` (`with-jit`).
+
 * **Faster VM and toolkits (1.3x to 5.5x on `bench/compare`).** Profiling showed a C call costing about four VM calls, because the
   C, Pascal and Fortran code generators called a Lisp function for every integer wrap, array access, subscript check and
   uninitialised-variable test. These are now instructions with inline fast paths and the old functions as the slow path

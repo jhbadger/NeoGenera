@@ -55,6 +55,11 @@ comparison), so for steadier native numbers multiply the size (e.g. `mandel` N b
   line, and `run-all.sh native lisp` marks a run `FAILED` when that line differs from `sizes.txt`. If in doubt:
   `echo '(print sb-ext:*posix-argv*)' > /tmp/a.lisp; sbcl --script /tmp/a.lisp 1 2`.
 
+## Native code (JIT)
+
+`NG_JIT=1 ./run-all.sh neogenera` runs the NeoGenera benchmarks with the aarch64 native-code compiler (docs/design/jit.md); the
+environment variable passes through to `run-neogenera.sh`. Compare with a run without it.
+
 ## Integer modes
 
 The C toolkit has an opt-in typed-integer mode (`*c-integers*`, default `:generic`; see docs/manual/c-manual.md). `./run-all.sh

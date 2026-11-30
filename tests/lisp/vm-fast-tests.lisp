@@ -311,3 +311,68 @@ int main(void) { long x = 1; int i; for (i = 0; i < 62; i++) x = x * 2; printf(\
   (let ((src "#include <stdio.h>
 int main(void) { double d; int a[3]; a[0] = 1; printf(\"%d\\n\", a[1]); return 0; }"))
     (signals-error (vf-c-run src :fixnum))))
+
+;;; ---- native code (the JIT, src/jit.c; aarch64 only: elsewhere these tests do nothing) ------------------------------------
+
+(defmacro with-jit ((threshold) &body body)
+  "Run BODY with native code switched on (functions compiled after THRESHOLD entries), then restore the previous setting.  Does
+nothing where native code is not available."
+  `(let ((prev (%jit-configure t ,threshold)))
+     (when prev (unwind-protect (progn ,@body) (%jit-configure (eq prev t) 200)))))
+
+(deftest jit-agrees-with-the-evaluator
+  (with-jit (0) (dolist (spec *vf-programs*) (vf-run-program spec))))
+
+(deftest jit-loop-becomes-native-mid-run
+  ;; called once, so only the loop's backward jump can make it hot: the interpreter moves into native code in the middle of the run
+  (with-jit (20)
+    (let ((f (vf-comp '(lambda (n) (let ((s 0)) (dotimes (i n) (setq s (+ s (* i 2)))) s)))) (before (%jit-info)))
+      (is-equal 9999900000 (funcall f 100000))
+      (is (> (%jit-info) before)))))
+
+(deftest jit-recursion-and-the-stack-limit
+  (with-jit (0)
+    (let ((fib (vf-comp '(lambda (n) (labels ((f (k) (if (< k 2) k (+ (f (- k 1)) (f (- k 2)))))) (f n)))))
+          (deep (vf-comp '(lambda (n) (labels ((f (k) (if (= k 0) 0 (+ 1 (f (- k 1)))))) (f n))))))
+      (is-equal 6765 (funcall fib 20))
+      (is-equal 5000 (funcall deep 5000))
+      (is-equal :error (vf-try (lambda () (funcall deep 100000000))))        ; the stack runs out: an error, not a crash
+      (is-equal 5000 (funcall deep 5000))                                    ; and the system carries on
+      (is-equal 6765 (funcall fib 20)))))
+
+(deftest jit-errors-unwind-through-native-frames
+  (with-jit (0)
+    (let ((f (vf-comp '(lambda (n) (labels ((g (k) (if (= k 0) (error "boom") (+ 1 (g (- k 1))))))
+                                     (handler-case (g n) (error () :caught)))))))
+      (dotimes (i 5) (is-equal :caught (funcall f 50)))
+      (is-equal :caught (funcall f 3))
+      (is-equal :caught (funcall f 0)))))
+
+(deftest jit-values-and-multiple-values
+  (with-jit (0)
+    (let ((f (vf-comp '(lambda (a) (multiple-value-bind (q r) (floor a 7) (list q r (multiple-value-list (values 1 2 3)))))))
+          (g (vf-comp '(lambda (a) (values a (+ a 1) (+ a 2))))))
+      (is-equal '(14 2 (1 2 3)) (funcall f 100))
+      (is-equal '(5 6 7) (multiple-value-list (funcall g 5))))))
+
+(deftest jit-survives-collections-inside-helpers
+  ;; the C toolkit's wrap of a bignum runs a Lisp function from native code; allocation and collections there may move the code
+  ;; object, so native code must reload what it cached
+  (let ((f (vf-comp '(lambda (n) (let ((acc 0))
+                                   (dotimes (i n)
+                                     (setq acc (logand (+ acc (%cr-s32 (* (+ i 4294967296) 3000000007))) 1048575))
+                                     (when (= (mod i 500) 0) (gc)))
+                                   acc))))
+        (native nil) (interpreted nil))
+    (with-jit (0) (setq native (funcall f 5000)))
+    (setq interpreted (funcall f 5000))
+    (when native (is-equal interpreted native))))
+
+(deftest jit-calls-primitives-and-closures
+  (with-jit (0)
+    (let ((f (vf-comp '(lambda (n) (let ((acc 0.0d0) (k (lambda (x) (* x 0.5d0))))
+                                     (dotimes (i n) (setq acc (+ acc (funcall k (sqrt (float (+ i 1) 1.0d0))))))
+                                     acc)))))
+      (let ((native (funcall f 1000)))
+        (%jit-configure nil 200)
+        (is-equal (funcall f 1000) native)))))

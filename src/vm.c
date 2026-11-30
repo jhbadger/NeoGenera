@@ -125,20 +125,24 @@ static Obj vm_execute(int stop_vfp) {
   int32_t *ip;
   int base, pc, sp, splim;
   Obj r;
+  JitCode *jcode = NULL;
+  JitCtx jc;
 
 #define RELOAD_FRAME() do { \
     fr = &vframes[vfp - 1]; closure = fr->closure; code = SLOT(closure, 0); \
     ip = (int32_t *)NSTR_DATA(SLOT(code, C_QINSTRS)); consts = &SLOT(SLOT(code, C_CONSTS), 0); \
     base = fr->base; pc = fr->pc; } while (0)
 #define RELOAD() do { sp = vm_load_vsp(); stk = vm_load_vstack(); splim = vm_load_splim(); RELOAD_FRAME(); } while (0)
+/* native code: when the frame's code has been compiled (or has just become hot), run it from PC instead of interpreting */
+#define JIT_RESUME() do { if (__builtin_expect(jit_enabled, 0)) { jcode = jit_fast(code); if (jcode) goto run_jit; } } while (0)
 /* a call to a closure that takes exactly N required arguments: push its frame inline (anything else: VM_ENTER) */
 #define ENTER_CLOSURE(fnv, n) do { \
     Obj fn_ = (fnv), code_ = SLOT(fn_, 0); \
     if ((n) == UNFIX(SLOT(code_, C_NREQ)) && SLOT(code_, C_NOPT) == FIX(0) && SLOT(code_, C_REST) == NIL \
         && vfp < ng_vfp_limit && sp <= ng_vsp_limit) { \
       VFrame *nf_ = &vframes[vfp++]; nf_->closure = fn_; nf_->pc = 0; nf_->base = sp - (n); nf_->spsp = spsp; \
-      RELOAD_FRAME(); \
-    } else { OUT(); vm_enter(n); RELOAD(); } } while (0)
+      RELOAD_FRAME(); JIT_RESUME(); \
+    } else { OUT(); vm_enter(n); RELOAD(); JIT_RESUME(); } } while (0)
 /* the GC safe point at a call: the profiler, the collector and the process scheduler */
 #define SAFEPOINT() do { \
     fr->pc = pc; \
@@ -148,38 +152,13 @@ static Obj vm_execute(int stop_vfp) {
       if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); } } } while (0)
 
   RELOAD();
+  JIT_RESUME();
   for (;;) {
     switch (ip[pc++]) {
-    case OP_CONST: { int k = ip[pc++]; PUSH(consts[k]); break; }
-    case OP_LREF: { int i = ip[pc++]; PUSH(vstack[base + i]); break; }
-    case OP_LSET: { int i = ip[pc++]; vstack[base + i] = vstack[--vsp]; break; }
-    case OP_FREF: { int i = ip[pc++]; PUSH(SLOT(closure, 1 + i)); break; }
-    case OP_GREF: {
-      Obj s = consts[ip[pc++]];
-      Obj v = SYM_VALUE(s);
-      if (v == UNBOUND) { OUT(); lisp_error("The variable %s is unbound", STR_C(SYM_NAME(s))); }
-      PUSH(v);
-      break;
-    }
-    case OP_GSET: {
-      Obj s = consts[ip[pc++]];
-      if (UNFIX(SYM_FLAGS(s)) & SF_CONSTANT) { OUT(); lisp_error("Cannot assign to the constant %s", STR_C(SYM_NAME(s))); }
-      SYM_VALUE(s) = vstack[--vsp]; WB(s, SYM_VALUE(s));
-      break;
-    }
-    case OP_GFUN: {
-      Obj s = consts[ip[pc++]];
-      Obj f = SYM_FUNC(s);
-      if (f == NIL) { OUT(); lisp_error("The function %s is undefined", STR_C(SYM_NAME(s))); }
-      if (CONSP(f)) { OUT(); lisp_error("%s is a macro, not a function", STR_C(SYM_NAME(s))); }
-      PUSH(f);
-      break;
-    }
-    case OP_POP: vsp--; break;
-    case OP_DUP: { Obj v = vstack[vsp - 1]; PUSH(v); break; }
+#include "vm_dataops.h"
     case OP_JMP: {
-      int t = ip[pc];
-      if (t < pc && (prof_pending || gc_pending || ng_attention)) {
+      int t = ip[pc], back = t < pc;
+      if (back && (prof_pending || gc_pending || ng_attention)) {
         fr->pc = pc;
         if (prof_pending) { OUT(); prof_record(); }
         /* a loop with no calls must still reach a collection point: inline instructions allocate (flonums) */
@@ -187,6 +166,7 @@ static Obj vm_execute(int stop_vfp) {
         if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); }
       }
       pc = t;
+      if (back) JIT_RESUME();                       /* a hot loop moves into native code here */
       break;
     }
     case OP_JNIL: { int t = ip[pc++]; if (vstack[--vsp] == NIL) pc = t; break; }
@@ -200,6 +180,7 @@ static Obj vm_execute(int stop_vfp) {
       r = apply_stack(n);
       RELOAD();
       PUSH(r);
+      JIT_RESUME();
       break;
     }
     case OP_TAILCALL: {
@@ -228,181 +209,11 @@ static Obj vm_execute(int stop_vfp) {
       if (vfp == stop_vfp) { OUT(); return r; }
       PUSH(r);
       RELOAD_FRAME();
+      JIT_RESUME();
       break;
     case OP_RETV:                       /* return, keeping the multiple values left by the preceding call */
       r = vstack[--vsp];
       goto do_return;
-    case OP_CLOSURE: {
-      int k = ip[pc++], n = ip[pc++];
-      OUT();
-      Obj c = make_obj(T_CLOSURE, (size_t)(1 + n));
-      SLOT(c, 0) = consts[k];
-      for (int i = 0; i < n; i++) SLOT(c, 1 + i) = vstack[vsp - n + i];
-      vsp -= n;
-      PUSH(c);
-      break;
-    }
-    case OP_BOX: OUT(); vstack[vsp - 1] = cons(vstack[vsp - 1], NIL); break;
-    case OP_UNBOX: vstack[vsp - 1] = CAR(vstack[vsp - 1]); break;
-    case OP_BOXSET: { Obj v = vstack[--vsp]; Obj b = vstack[vsp - 1]; CAR(b) = v; WB(b, v); vstack[vsp - 1] = v; break; }
-    case OP_BIND: {
-      Obj sym = consts[ip[pc++]], v = vstack[--vsp];
-      if (spsp >= spec_size) { OUT(); lisp_error("special binding stack exhausted"); }
-      specpdl[spsp].sym = sym; specpdl[spsp].old = SYM_VALUE(sym); spsp++;
-      SYM_VALUE(sym) = v; WB(sym, v);
-      break;
-    }
-    case OP_UNBIND: {
-      int n = ip[pc++];
-      while (n-- > 0) { spsp--; Obj sym = specpdl[spsp].sym, old = specpdl[spsp].old; SYM_VALUE(sym) = old; WB(sym, old); }
-      break;
-    }
-    case OP_SLIDE: { int n = ip[pc++]; Obj top = vstack[vsp - 1]; vsp -= n; vstack[vsp - 1] = top; break; }
-    case OP_CAR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CAR(v); else { OUT(); vstack[vsp - 1] = car_of(v); } break; }
-    case OP_CDR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CDR(v); else { OUT(); vstack[vsp - 1] = cdr_of(v); } break; }
-    case OP_CONS: { Obj d = vstack[--vsp]; OUT(); vstack[vsp - 1] = cons(vstack[vsp - 1], d); break; }
-    case OP_EQ: { Obj b = vstack[--vsp]; vstack[vsp - 1] = BOOL(vstack[vsp - 1] == b); break; }
-    case OP_NOT: vstack[vsp - 1] = BOOL(vstack[vsp - 1] == NIL); break;
-    case OP_ADD: {
-      Obj b = vstack[--vsp], a = vstack[vsp - 1], s;
-      if (FIXP(a) && FIXP(b) && !__builtin_add_overflow((SObj)a, (SObj)b, (SObj *)&s)) vstack[vsp - 1] = s;
-      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) + flonum_value_i(b)); }
-      else { OUT(); vstack[vsp - 1] = num_add(a, b); }
-      break;
-    }
-    case OP_SUB: {
-      Obj b = vstack[--vsp], a = vstack[vsp - 1], s;
-      if (FIXP(a) && FIXP(b) && !__builtin_sub_overflow((SObj)a, (SObj)b, (SObj *)&s)) vstack[vsp - 1] = s;
-      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) - flonum_value_i(b)); }
-      else { OUT(); vstack[vsp - 1] = num_sub(a, b); }
-      break;
-    }
-#define CMPOP(OPC, OP) \
-    case OPC: { Obj b = vstack[--vsp], a = vstack[vsp - 1]; \
-      if (FIXP(a) && FIXP(b)) { vstack[vsp - 1] = BOOL((SObj)a OP (SObj)b); } \
-      else if (FLONUMP(a) && FLONUMP(b)) { vstack[vsp - 1] = BOOL(flonum_value_i(a) OP flonum_value_i(b)); } \
-      else { OUT(); vstack[vsp - 1] = BOOL(num_cmp(a, b) OP 0); } \
-      break; }
-    CMPOP(OP_LT, <)
-    CMPOP(OP_GT, >)
-    CMPOP(OP_LE, <=)
-    CMPOP(OP_GE, >=)
-    case OP_NUMEQ: { Obj b = vstack[--vsp], a = vstack[vsp - 1];
-      if (FIXP(a) && FIXP(b)) vstack[vsp - 1] = BOOL(a == b); else { OUT(); vstack[vsp - 1] = BOOL(num_equal(a, b)); }
-      break; }
-    case OP_MUL: {
-      Obj b = vstack[--vsp], a = vstack[vsp - 1]; SObj p;
-      if (FIXP(a) && FIXP(b) && !__builtin_mul_overflow(UNFIX(a), UNFIX(b), &p) && FIX_FITS(p)) vstack[vsp - 1] = FIX(p);
-      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) * flonum_value_i(b)); }
-      else { OUT(); vstack[vsp - 1] = num_mul(a, b); }
-      break;
-    }
-    /* ---- specialised operations (operand types established by the compiler) ---- */
-    case OP_ADDFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] = (Obj)((uint64_t)vstack[vsp - 1] + (uint64_t)b); break; }
-    case OP_SUBFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] = (Obj)((uint64_t)vstack[vsp - 1] - (uint64_t)b); break; }
-    case OP_MULFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] = (Obj)((uint64_t)vstack[vsp - 1] * (uint64_t)((SObj)b >> 3)); break; }
-    case OP_INCFX: vstack[vsp - 1] = (Obj)((uint64_t)vstack[vsp - 1] + 8); break;
-    case OP_DECFX: vstack[vsp - 1] = (Obj)((uint64_t)vstack[vsp - 1] - 8); break;
-#define CMPFX(OPC, OP) case OPC: { Obj b = vstack[--vsp]; vstack[vsp - 1] = BOOL((SObj)vstack[vsp - 1] OP (SObj)b); break; }
-    CMPFX(OP_LTFX, <) CMPFX(OP_GTFX, >) CMPFX(OP_LEFX, <=) CMPFX(OP_GEFX, >=) CMPFX(OP_NUMEQFX, ==)
-    case OP_LOGANDFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] &= b; break; }
-    case OP_LOGIORFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] |= b; break; }
-    case OP_LOGXORFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] ^= b; break; }
-    case OP_REMFX: {
-      SObj y = UNFIX(vstack[--vsp]);
-      if (y == 0) { OUT(); lisp_error("Division by zero"); }
-      vstack[vsp - 1] = FIX(UNFIX(vstack[vsp - 1]) % y);
-      break;
-    }
-    case OP_MODFX: {
-      SObj y = UNFIX(vstack[--vsp]);
-      if (y == 0) { OUT(); lisp_error("Division by zero"); }
-      SObj r = UNFIX(vstack[vsp - 1]) % y;
-      if (r != 0 && ((r < 0) != (y < 0))) r += y;
-      vstack[vsp - 1] = FIX(r);
-      break;
-    }
-    case OP_ASHFX: {
-      int k = ip[pc++];
-      uint64_t w = (uint64_t)vstack[vsp - 1];
-      if (k >= 0) vstack[vsp - 1] = (Obj)(k >= 64 ? 0 : w << k);
-      else { int s = -k > 63 ? 63 : -k; vstack[vsp - 1] = (Obj)((uint64_t)((SObj)w >> s) & ~(uint64_t)7); }
-      break;
-    }
-    case OP_ADDFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) + flonum_value_i(b)); break; }
-    case OP_SUBFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) - flonum_value_i(b)); break; }
-    case OP_MULFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) * flonum_value_i(b)); break; }
-    case OP_DIVFL: {
-      double d = flonum_value_i(vstack[--vsp]);
-      if (d == 0.0) { OUT(); lisp_error("Division by zero"); }
-      OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) / d);
-      break;
-    }
-#define CMPFL(OPC, OP) case OPC: { double b = flonum_value_i(vstack[--vsp]); vstack[vsp - 1] = BOOL(flonum_value_i(vstack[vsp - 1]) OP b); break; }
-    CMPFL(OP_LTFL, <) CMPFL(OP_GTFL, >) CMPFL(OP_LEFL, <=) CMPFL(OP_GEFL, >=) CMPFL(OP_NUMEQFL, ==)
-    case OP_FIXTOFL: OUT(); vstack[vsp - 1] = make_flonum_fast((double)UNFIX(vstack[vsp - 1])); break;
-    case OP_CARX: vstack[vsp - 1] = CAR(vstack[vsp - 1]); break;
-    case OP_CDRX: vstack[vsp - 1] = CDR(vstack[vsp - 1]); break;
-    case OP_SVREF: {                    /* AREF / SVREF on one subscript; anything but a simple vector goes the generic way */
-      Obj i = vstack[--vsp], x = vstack[vsp - 1];
-      if (VECTORP(x) && FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(x)) vstack[vsp - 1] = SLOT(x, UNFIX(i));
-      else { OUT(); vstack[vsp - 1] = ng_aref2(x, i); }
-      break;
-    }
-    case OP_SVREFX: { Obj i = vstack[--vsp]; vstack[vsp - 1] = SLOT(vstack[vsp - 1], UNFIX(i)); break; }
-    case OP_SVSET: {
-      Obj x = vstack[--vsp], i = vstack[vsp - 1], v = vstack[vsp - 2];
-      if (VECTORP(v) && FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(v)) { SLOT(v, UNFIX(i)) = x; WB(v, x); }
-      else { OUT(); x = ng_aset3(v, i, x); }
-      vsp--; vstack[vsp - 1] = x;
-      break;
-    }
-    case OP_SVSETX: {
-      Obj x = vstack[--vsp], i = vstack[vsp - 1], v = vstack[vsp - 2];
-      SLOT(v, UNFIX(i)) = x; WB(v, x);
-      vsp--; vstack[vsp - 1] = x;
-      break;
-    }
-    case OP_SCHAR: {
-      Obj i = vstack[--vsp], s = vstack[vsp - 1];
-      if (STRINGP(s) && FIXP(i) && (uint64_t)UNFIX(i) < str_len(s)) vstack[vsp - 1] = MK_CHAR(str_ref(s, (size_t)UNFIX(i)));
-      else { OUT(); vstack[vsp - 1] = ng_aref2(s, i); }
-      break;
-    }
-    case OP_CHKFIX: if (!FIXP(vstack[vsp - 1])) { OUT(); type_error("FIXNUM", vstack[vsp - 1]); } break;
-    case OP_CHKRANGE: {
-      Obj c = consts[ip[pc++]], x = vstack[vsp - 1];
-      if (!FIXP(x) || (SObj)x < (SObj)CAR(c) || (SObj)x > (SObj)CDR(c)) {
-        char what[96];
-        snprintf(what, sizeof what, "(INTEGER %ld %ld)", (long)UNFIX(CAR(c)), (long)UNFIX(CDR(c)));
-        OUT(); type_error(what, x);
-      }
-      break;
-    }
-    case OP_CHKTYPE: {
-      int tc = ip[pc++]; Obj v = vstack[vsp - 1]; int ok;
-      switch (tc) {
-      case TC_FIXNUM: ok = FIXP(v); break;
-      case TC_INTEGER: ok = is_integer(v); break;
-      case TC_FLONUM: ok = FLONUMP(v); break;
-      case TC_REAL: ok = FIXP(v) || FLONUMP(v) || IS_TYPE(v, T_BIGNUM) || IS_TYPE(v, T_RATIO); break;
-      case TC_NUMBER: ok = is_number(v); break;
-      case TC_CONS: ok = CONSP(v); break;
-      case TC_LIST: ok = LISTP(v); break;
-      case TC_SYMBOL: ok = SYMBOLP(v); break;
-      case TC_NULL: ok = v == NIL; break;
-      case TC_STRING: ok = STRINGP(v); break;
-      case TC_SVEC: ok = VECTORP(v); break;
-      case TC_CHAR: ok = CHARP(v); break;
-      default: ok = 0;
-      }
-      if (!ok) {
-        static const char *const names[] = { "FIXNUM", "INTEGER", "DOUBLE-FLOAT", "REAL", "NUMBER", "CONS", "LIST", "SYMBOL",
-                                             "NULL", "STRING", "SIMPLE-VECTOR", "CHARACTER" };
-        OUT(); type_error(tc >= 0 && tc < TC_COUNT ? names[tc] : "?", v);
-      }
-      break;
-    }
     case QLREF2: { int a = ip[pc], b = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(stk[base + b]); break; }
     case QLREFC: { int a = ip[pc], k = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(consts[k]); break; }
     case QLREF3: { int a = ip[pc], b = ip[pc + 2], c = ip[pc + 4]; pc += 5;
@@ -524,101 +335,55 @@ static Obj vm_execute(int stop_vfp) {
       if (!CT(kind, name, op, a, b)) pc = t; else pc += 6; break; }
     CMPKINDS(X)
 #undef X
-    case OP_WRAP: {
-      int k = ip[pc++]; Obj x = vstack[vsp - 1];
-      if (FIXP(x)) {
-        SObj v = UNFIX(x);
-        switch (k) {
-        case 0: vstack[vsp - 1] = FIX((int8_t)v); goto wrap_done;
-        case 1: vstack[vsp - 1] = FIX((uint8_t)v); goto wrap_done;
-        case 2: vstack[vsp - 1] = FIX((int16_t)v); goto wrap_done;
-        case 3: vstack[vsp - 1] = FIX((uint16_t)v); goto wrap_done;
-        case 4: vstack[vsp - 1] = FIX((int32_t)v); goto wrap_done;
-        case 5: vstack[vsp - 1] = FIX((uint32_t)v); goto wrap_done;
-        case 6: goto wrap_done;                         /* every fixnum is a valid signed 64-bit value */
-        case 7: if (v >= 0) goto wrap_done; break;      /* a negative fixnum becomes a bignum: slow path */
-        }
-      }
-      fr->pc = pc; OUT();
-      { Obj fn = wrap_fn(k); PUSH(fn); PUSH(x); }
-      OUT();
-      r = apply_stack(1);
-      RELOAD();
-      vstack[vsp - 1] = r;
-    wrap_done:
-      break;
-    }
-    case OP_CHKUNDEF: {
-      Obj c = consts[ip[pc++]];
-      if (vstack[vsp - 1] == CAR(c)) {
-        fr->pc = pc; OUT();
-        { Obj fn = SYM_FUNC(CAR(CDR(c))), arg = CDR(CDR(c)); PUSH(fn); PUSH(arg); }
-        OUT();
-        r = apply_stack(1);
-        RELOAD();
-        vstack[vsp - 1] = r;
-      }
-      break;
-    }
-    case OP_IXCHK: {                                    /* ( subscript -- offset ) */
-      Obj c = consts[ip[pc++]], x = vstack[vsp - 1], rest = CDR(c), hi = CAR(rest);
-      if (FIXP(x) && (SObj)x >= (SObj)CAR(c) && (hi == NIL || (SObj)x <= (SObj)hi)) {
-        SObj off;                                       /* X-LO of two tagged fixnums */
-        if (!__builtin_sub_overflow((SObj)x, (SObj)CAR(c), &off)) vstack[vsp - 1] = (Obj)off;
-        else { OUT(); vstack[vsp - 1] = num_sub(x, CAR(c)); }   /* in range but too big for a fixnum: a bignum offset */
-        break;
-      }
-      fr->pc = pc; OUT();
-      { Obj fn = SYM_FUNC(CAR(CDR(rest))), lo = CAR(c), name = CDR(CDR(rest)); PUSH(fn); PUSH(x); PUSH(lo); PUSH(hi); PUSH(name); }
-      OUT();
-      r = apply_stack(4);
-      RELOAD();
-      vstack[vsp - 1] = r;
-      break;
-    }
-    case OP_CAREF: case OP_CAREFAGG: {                  /* ( array index -- element ) */
-      Obj i = vstack[vsp - 1], a = vstack[vsp - 2];
-      if (VECTORP(a) && FIXP(i) && UNFIX(i) >= 0 && UNFIX(i) < (SObj)OBJ_NWORDS(a) - 1) {
-        Obj e = SLOT(a, UNFIX(i));
-        if (!SYMBOLP(e)) { vsp--; vstack[vsp - 1] = e; break; }
-      }
-      fr->pc = pc; OUT();
-      r = slow_call(ip[pc - 1] == OP_CAREF ? "%CR-AREF" : "%CR-AREF-AGG", 2);
-      RELOAD();
-      vsp--; vstack[vsp - 1] = r;
-      break;
-    }
-    case OP_CASET: {                                    /* ( array index value -- value ) */
-      Obj v = vstack[vsp - 1], i = vstack[vsp - 2], a = vstack[vsp - 3];
-      if (VECTORP(a) && FIXP(i) && UNFIX(i) >= 0 && UNFIX(i) < (SObj)OBJ_NWORDS(a) - 1 && !SYMBOLP(SLOT(a, UNFIX(i)))) {
-        SLOT(a, UNFIX(i)) = v; WB(a, v);
-        vsp -= 2; vstack[vsp - 1] = v;
-        break;
-      }
-      fr->pc = pc; OUT();
-      r = slow_call("%CR-ASET", 3);
-      RELOAD();
-      vsp -= 2; vstack[vsp - 1] = r;
-      break;
-    }
-    case OP_CDIV: case OP_CREM: {                       /* ( a b -- quotient-or-remainder ), truncating */
-      Obj b = vstack[vsp - 1], a = vstack[vsp - 2];
-      if (FIXP(a) && FIXP(b) && b != FIX(0)) {
-        SObj x = UNFIX(a), y = UNFIX(b);
-        if (ip[pc - 1] == OP_CREM) { vsp--; vstack[vsp - 1] = FIX(x % y); break; }
-        SObj q = x / y;                                 /* most-negative-fixnum / -1 is 2^60: a bignum, so slow path */
-        if (FIX_FITS(q)) { vsp--; vstack[vsp - 1] = FIX(q); break; }
-      }
-      fr->pc = pc; OUT();
-      r = slow_call(ip[pc - 1] == OP_CDIV ? "%CR-DIV" : "%CR-REM", 2);
-      RELOAD();
-      vsp--; vstack[vsp - 1] = r;
-      break;
-    }
     default:
       OUT(); lisp_error("VM: bad opcode %d", ip[pc - 1]);
     }
+    continue;
+  run_jit: {                                       /* run the frame's native code from PC (see jit.c) */
+      jc.sp = stk + sp; jc.fp = stk + base; jc.consts = consts; jc.stk = stk; jc.splim = stk + splim;
+      jc.ip = (int32_t *)NSTR_DATA(SLOT(code, C_INSTRS)); jc.fr = fr; jc.closure = closure; jc.nil = NIL; jc.tt = TT; jc.pc = pc;
+      jc.stop_vfp = stop_vfp;
+      jcode->entry(&jc);
+      sp = (int)(jc.sp - stk); pc = jc.pc;
+      if (jc.reason == JIT_EXIT_RETURN) { OUT(); return jc.retval; }    /* the run's outermost frame returned */
+      /* native code pushes and pops VM frames itself, and a helper it called may have run Lisp and collected garbage (the code
+         object may have moved): re-derive everything from the frame stack */
+      fr = &vframes[vfp - 1]; closure = fr->closure; code = SLOT(closure, 0); base = fr->base;
+      ip = (int32_t *)NSTR_DATA(SLOT(code, C_QINSTRS)); consts = &SLOT(SLOT(code, C_CONSTS), 0);
+      if (jc.reason == JIT_EXIT_RESUME) { JIT_RESUME(); }               /* a frame returned into one that is not compiled: continue it */
+      if (jc.reason == JIT_EXIT_SAFEPOINT) {       /* a backward jump with a collection, interrupt or sample pending: as OP_JMP does */
+        fr->pc = pc;
+        if (prof_pending) { OUT(); prof_record(); }
+        if (gc_pending && !gc_inhibit) { OUT(); gc(); RELOAD(); }
+        if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); }
+        JIT_RESUME();
+      }
+      /* JIT_EXIT_BAIL: the interpreter executes the instruction at PC */
+    }
   }
+}
+
+/* One data instruction executed on behalf of native code: the same handlers as the interpreter loop (vm_dataops.h), working on
+   the stack in memory.  Returns the new stack pointer.  Errors unwind with longjmp as everywhere else. */
+#undef RELOAD
+#define RELOAD() do { sp = vm_load_vsp(); stk = vm_load_vstack(); splim = vm_load_splim(); } while (0)
+unsigned long long jit_step_counts[OP_COUNT];       /* how often native code used the interpreter's handler, by opcode (NG_JIT_STATS) */
+Obj *vm_step(Obj *spp, JitCtx *ctx, int pc0) {
+  jit_step_counts[NSTR_DATA(SLOT(SLOT(ctx->fr->closure, 0), C_INSTRS)) ? ((int32_t *)NSTR_DATA(SLOT(SLOT(ctx->fr->closure, 0), C_INSTRS)))[pc0] : 0]++;
+  Obj *stk = ctx->stk, r = NIL;
+  VFrame *fr = ctx->fr;
+  Obj closure = fr->closure;                       /* not the context's copies: a collection since native code started may have moved them */
+  Obj code = SLOT(closure, 0);
+  Obj *consts = &SLOT(SLOT(code, C_CONSTS), 0);
+  int32_t *ip = (int32_t *)NSTR_DATA(SLOT(code, C_INSTRS));
+  int sp = (int)(spp - stk), base = (int)(ctx->fp - stk), splim = vm_load_splim(), pc = pc0;
+  (void)r; (void)fr; (void)base; (void)closure; (void)consts; (void)code;
+  switch (ip[pc++]) {
+#include "vm_dataops.h"
+  default:
+    OUT(); lisp_error("JIT: no single-step for opcode %d", ip[pc - 1]);
+  }
+  return stk + sp;
 }
 
 #undef vsp
@@ -630,6 +395,7 @@ static Obj vm_execute(int stop_vfp) {
 #undef RELOAD_FRAME
 #undef ENTER_CLOSURE
 #undef SAFEPOINT
+#undef JIT_RESUME
 #undef CT
 
 /* ---- returning from and restarting frames (the debugger) ----
@@ -726,6 +492,8 @@ void vm_quicken(Obj code) {
     if (fused) qp[p] = fused;
   }
   SLOT(code, C_QINSTRS) = q;
+  SLOT(code, C_JITCNT) = FIX(0);
+  SLOT(code, C_JIT) = FIX(0);
 }
 
 /* Check an instruction stream that came from outside (a fasl file) so that the interpreter loop cannot run off its
@@ -865,7 +633,20 @@ Obj vm_apply_closure(int n) {
   return r;
 }
 
+/* (%jit-configure enabled threshold): native code on or off from now on; a function is compiled the THRESHOLD-th time it is entered or
+   looped.  Returns the previous state: T (on), 0 (off) or NIL (native code is not available here).  (%jit-info) is the number of
+   functions compiled so far, or NIL. */
+PRIM(p_jit_configure) {
+  UNUSED_ARGS;
+  int prev = jit_configure(argv[0] != NIL, FIXP(argv[1]) ? (int)UNFIX(argv[1]) : 200);
+  return prev < 0 ? NIL : prev ? TT : FIX(0);          /* NIL: not available; T: it was on; 0: it was off */
+}
+PRIM(p_jit_info) { UNUSED_ARGS; return NG_JIT_AVAILABLE ? FIX(jit_ncodes) : NIL; }
+
 void init_vm(void) {
+  jit_init();
+  defprim("%JIT-CONFIGURE", p_jit_configure, 2, 2);
+  defprim("%JIT-INFO", p_jit_info, 0, 0);
   add_root(&frame_resume_values); frame_resume_values = NIL;
   defprim("%FRAME-RETURN", p_frame_return, 2, 2);
   defprim("%FRAME-RESTART", p_frame_restart, 1, 1);
