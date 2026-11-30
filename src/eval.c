@@ -415,12 +415,11 @@ static Obj sf_let(Obj form, Obj vars, Obj funs, int star) {
   PROTECT(form); PROTECT(vars); PROTECT(funs); PROTECT(bindings); PROTECT(body);
   PROTECT(newvars); PROTECT(b); PROTECT(bd); PROTECT(v);
   if (!star) {
-    int n = 0;
     for (b = bindings; CONSP(b); b = CDR(b)) {
       bd = CAR(b);
       v = NIL;
       if (CONSP(bd) && CONSP(CDR(bd))) v = eval(CAR(CDR(bd)), vars, funs);
-      PUSH(v); n++;
+      PUSH(v);
     }
     int i = 0;
     for (b = bindings; CONSP(b); b = CDR(b), i++) {

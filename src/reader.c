@@ -93,7 +93,7 @@ static int skip_ws(Obj s) {
     int c = stream_getc(s);
     if (c < 0) return -1;
     if (is_ws(c)) continue;
-    if (c == ';' && builtin_syntax_p(';') && rt_vec(cur_rt(), 2, ';') == NIL) { while ((c = stream_getc(s)) >= 0 && c != '\n') ; if (c < 0) return -1; continue; }
+    if (c == ';' && builtin_syntax_p(';') && rt_vec(cur_rt(), 2, ';') == NIL) { while ((c = stream_getc(s)) >= 0 && c != '\n') { } if (c < 0) return -1; continue; }
     stream_ungetc(s, c);
     return c;
   }

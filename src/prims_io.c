@@ -85,7 +85,7 @@ PRIM(p_peek_char) {
   /* (peek-char peek-type stream eof-error-p eof-value) */
   Obj st = in_arg(argc, argv, 1);
   int c;
-  if (argc > 0 && argv[0] == TT) { while ((c = stream_getc(st)) >= 0 && reader_whitespace_p(c)) ; stream_ungetc(st, c); }
+  if (argc > 0 && argv[0] == TT) { while ((c = stream_getc(st)) >= 0 && reader_whitespace_p(c)) { } stream_ungetc(st, c); }
   else c = stream_peekc(st);
   c = stream_peekc(st);
   if (c < 0) { if (argc > 2 && argv[2] == NIL) return argc > 3 ? argv[3] : NIL; error_stream = st; lisp_error("End of file"); }
