@@ -32,12 +32,10 @@ Start with the context command, on a line of its own, before anything else; with
 visible from `CL-USER` and `[` is not read as a predication:
 
 ```
-CL-USER> :Set Lisp Context Joshua
-Joshua context: package JOSHUA-USER
-JOSHUA-USER>
+:Set Lisp Context Joshua
 ```
 
-Then, at the `JOSHUA-USER>` prompt:
+The Listener answers `Joshua context: package JOSHUA-USER` and its prompt becomes `JOSHUA-USER>`. Then, at that prompt:
 
 ```lisp
 (define-predicate has-eye-color (person color))
