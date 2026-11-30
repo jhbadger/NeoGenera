@@ -1,0 +1,19 @@
+#!/bin/sh
+# run-neogenera.sh LANG NAME [ARGS...]   LANG = lisp | c | pascal | fortran ;  NAME = fib sieve nbody mandel matmul
+# Runs one benchmark inside NeoGenera and prints the program output plus the wall-clock time of the run.
+# Environment: NG_DIR = the NeoGenera checkout (default: ../..), after `make world`.
+here=$(cd "$(dirname "$0")" && pwd)
+NG_DIR=${NG_DIR:-$here/../..}
+lang=$1; name=$2; shift 2
+args=""; for a in "$@"; do args="$args \"$a\""; done
+input=$(echo "$@")     # Pascal and Fortran read their parameters from standard input
+case $lang in
+  lisp)    form="(progn (defvar cl-user::*bench-args* '($args)) (load \"$here/lisp/common.lisp\") (load \"$here/lisp/$name.lisp\"))" ;;
+  c)       form="(progn (c-load-file \"$here/c/$name.c\") (bench-run (lambda () (c-execute :args '($args)))))" ;;
+  pascal)  form="(progn (pascal-load-file \"$here/pascal/$name.pas\") (bench-run (lambda () (pascal-execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
+  fortran) form="(progn (f77-load-file \"$here/fortran/$name.f\") (bench-run (lambda () (f77:execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
+  *) echo "unknown language $lang" >&2; exit 2 ;;
+esac
+# bench-run times only the run (not loading/compiling the source), then prints "ELAPSED seconds"
+prelude='(defun bench-run (thunk) (let ((t0 (get-internal-real-time))) (funcall thunk) (format t "~&ELAPSED ~,2F s (run only, compile excluded)~%" (/ (float (- (get-internal-real-time) t0)) internal-time-units-per-second))))'
+cd "$NG_DIR" && NG_SOURCE_ROOT=. exec build/neogenera -i build/neogenera.img --no-toplevel --eval "$prelude" --eval "$form"
