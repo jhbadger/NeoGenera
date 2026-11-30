@@ -950,10 +950,22 @@
                                            (error (e) (setf (car result) (list :error e))))))))
     (cons p result)))
 
+(defvar *stt-join-seconds* 20 "A concurrency test that takes longer than this has hung: it fails instead of waiting forever.")
+
+(defun stt-deadline () (+ (get-internal-real-time) (* *stt-join-seconds* internal-time-units-per-second)))
+
+(defun stt-wait (whostate pred)
+  "Wait for PRED, at most *STT-JOIN-SECONDS*; true if PRED became true."
+  (let ((limit (stt-deadline)))
+    (process-wait whostate (lambda () (or (funcall pred) (> (get-internal-real-time) limit))))
+    (and (funcall pred) t)))
+
 (defun stt-join (spawned)
+  "The outcome of a spawned process, or :TIMEOUT (the process is killed) if it has not finished in time."
   (let ((p (car spawned)))
-    (process-wait "stt join" (lambda () (not (process-active-p p))))
-    (cadr spawned)))
+    (if (stt-wait "stt join" (lambda () (not (process-active-p p))))
+        (cadr spawned)
+        (progn (ignore-errors (process-kill p)) :timeout))))
 
 (deftest statice-concurrent-deposits
   (stt-make-bank)
@@ -978,13 +990,13 @@
                                (stt-tx (*stt-bank*)
                                  (incf runs-1)
                                  (incf (stt-account-balance (stt-account-named "A")) 1)
-                                 (when (= runs-1 1) (incf arrived) (process-wait "peer" (lambda () (>= arrived 2))))
+                                 (when (= runs-1 1) (incf arrived) (stt-wait "peer" (lambda () (>= arrived 2))))
                                  (incf (stt-account-balance (stt-account-named "B")) 1)))))
          (p2 (stt-spawn "p2" (lambda ()
                                (stt-tx (*stt-bank*)
                                  (incf runs-2)
                                  (incf (stt-account-balance (stt-account-named "B")) 10)
-                                 (when (= runs-2 1) (incf arrived) (process-wait "peer" (lambda () (>= arrived 2))))
+                                 (when (= runs-2 1) (incf arrived) (stt-wait "peer" (lambda () (>= arrived 2))))
                                  (incf (stt-account-balance (stt-account-named "A")) 10))))))
     (is-equal :done (stt-join p1)) (is-equal :done (stt-join p2))
     ;; one of them was the deadlock victim and ran its body again
@@ -1033,10 +1045,10 @@
                                        (stt-tx (*stt-bank*)
                                          (setf (stt-account-balance (stt-account-named "W")) 99)
                                          (push :written log)
-                                         (process-wait "go" (lambda () go-on))
+                                         (stt-wait "go" (lambda () go-on))
                                          (push :committing log)))))
          (reader nil))
-    (process-wait "written" (lambda () (member :written log)))
+    (stt-wait "written" (lambda () (member :written log)))
     (setq reader (stt-spawn "reader" (lambda () (stt-tx (*stt-bank*) (push (stt-account-balance (stt-account-named "W")) log)))))
     (sleep 0.05)
     (is (not (member 99 log)))      ; the reader is waiting for the writer's lock
