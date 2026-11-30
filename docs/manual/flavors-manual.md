@@ -178,3 +178,9 @@ slot values as of the outer method's entry. Declaring a name special makes it sp
 nothing, since methods are combined when first used. Instance variables are visible in methods and under
 `declare-flavor-instance-variables`, but not as special variables in arbitrary functions, and `:funcall-inside-yourself`
 only binds `self`.
+
+## Examining flavors
+
+The Flavor Examiner shows what a flavor is made of, what it handles and how a message is carried out (`:Show Flavor Components`,
+`:Show Flavor Handler`, `Edit Methods`, `Edit Combined Methods` ...), for flavors and for CLOS classes. See the
+[Flavor and Class Examiner](topic:class-examiner-manual).

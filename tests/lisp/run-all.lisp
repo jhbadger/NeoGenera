@@ -10,6 +10,7 @@
 (load "tests/lisp/accept-tests.lisp")
 (load "tests/lisp/system-tests.lisp")
 (load "tests/lisp/tools-tests.lisp")
+(load "tests/lisp/examiner-tests.lisp")
 (load "tests/lisp/editor-tests.lisp")
 (load "tests/lisp/pascal-tests.lisp")
 (load "tests/lisp/fortran-tests.lisp")

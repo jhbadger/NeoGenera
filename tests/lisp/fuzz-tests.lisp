@@ -378,3 +378,20 @@ int main(void) { Node n = { 1, 0 }; printf(\"%d %s\\n\", f(3, \"abc\"), n.next ?
     (is (null (c-translate "char b[100000][100000];")))
     (is (null (let ((*c-max-expansion* 20000)) (c-translate (format nil "#define A B B~%#define B C C~%#define C D D~%#define D E E~%#define E F F~%#define F G G~%#define G H H~%#define H I I~%#define I J J~%#define J K K~%#define K L L~%#define L M M~%#define M N N~%#define N O O~%#define O P P~%#define P Q Q~%#define Q R R~%#define R S S~%#define S T T~%#define T U U~%#define U V V~%#define V W W~%A")))))
     (is (null (%cr-malloc 1000000000)))))
+
+;;; the Flavor / Class Examiner's option parser and its readers of method source forms
+(deftest fuzz-examiner
+  (let ((spec '((:brief :bool) (:levels :integer) (:match :string) (:methods :opt-string) (:sort :enum ("alphabetical" "flavor")))))
+    (multiple-value-bind (ok errors) (fuzz-each (s 3000 (fuzz-string 40)) (%parse-examiner-options s spec))
+      (is (> (+ ok errors) 2999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 2000 (fuzz-mutate ":brief yes :levels 2 :match foo :methods step :sort fl")) (%parse-examiner-options s spec))
+      (is (> (+ ok errors) 1999)) (is (> ok 20))))
+  (let ((*read-eval* nil))
+    (multiple-value-bind (ok errors)
+        (fuzz-each (s 2500 (fuzz-mutate "(defmethod (box :after :step) (n &rest r) (list n))"))
+          (let ((f (read-from-string s))) (%form-flavor-key f) (%form-clos-key f)))
+      (is (> (+ ok errors) 2499)))
+    (multiple-value-bind (ok errors)
+        (fuzz-each (s 2500 (fuzz-mutate "(defmethod go :before ((o b) (n (eql 3)) &key k) (list o n))"))
+          (let ((f (read-from-string s))) (%form-flavor-key f) (%form-clos-key f)))
+      (is (> (+ ok errors) 2499)))))

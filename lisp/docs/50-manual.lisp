@@ -21,6 +21,11 @@
 
 (import-markdown :flavors-manual "docs/manual/flavors-manual.md" :category :manual
                  :keywords (flavors flavor defflavor send message-passing vanilla daemon whopper wrapper symbolics genera oop))
+
+(import-markdown :class-examiner-manual "docs/manual/class-examiner-manual.md" :category :manual
+                 :keywords (flavor-examiner class-examiner examiner show-flavor show-class components superclasses dependents subclasses
+                            initializations initargs handler combined-methods edit-methods edit-combined-methods slots instance-variables
+                            methods operations generic-functions differences symbolics genera flavors clos))
 (import-markdown :math-manual "docs/manual/math-manual.md" :category :manual
                  :keywords (math statistics matrix linear-algebra random distribution regression plot data-frame symbolic))
 (import-markdown :bio-manual "docs/manual/bio-manual.md" :category :manual

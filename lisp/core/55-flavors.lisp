@@ -140,7 +140,20 @@ of the flavor's variables, or with a list of names), :init-keywords, :default-in
                               (cons 'list (cons :default-init-plist (nreverse acc))))
                             (list 'quote o)))
                       options)))
-    (list '%defflavor (list 'quote name) (cons 'list specs) (list 'quote components) (cons 'list opts))))
+    (list '%defflavor (list 'quote name) (cons 'list specs) (list 'quote components)
+          (cons 'list (append opts (list (list 'list :%sources (list 'quote (%defflavor-sources ivars options)))))))))
+
+(defun %defflavor-sources (ivars options)
+  "The default-value forms a DEFFLAVOR gives, kept so the Flavor Examiner can show them: (:ivar name . form) and
+(:init keyword . form) entries."
+  (let ((acc nil))
+    (dolist (v ivars)
+      (when (and (consp v) (cdr v)) (setq acc (cons (list* :ivar (car v) (cadr v)) acc))))
+    (dolist (o options)
+      (when (and (consp o) (eq (car o) :default-init-plist))
+        (do ((p (cdr o) (cddr p))) ((null p))
+          (setq acc (cons (list* :init (car p) (cadr p)) acc)))))
+    (nreverse acc)))
 
 (defparameter *flavor-combination-types*
   '(:daemon :daemon-with-or :daemon-with-and :daemon-with-override :progn :or :and :append :nconc :list :inverse-list :pass-on :max :min :+ :case)
@@ -179,6 +192,7 @@ of the flavor's variables, or with a list of names), :init-keywords, :default-in
     (dolist (o options)
       (let ((key (if (consp o) (car o) o)) (args (if (consp o) (cdr o) nil)))
         (case key
+          (:%sources (setf (%flv-sources f) (car args)))
           ((:gettable-instance-variables) (setf (%flv-gettable f) (%opt-names args own (%flv-gettable f))))
           ((:settable-instance-variables) (setf (%flv-settable f) (%opt-names args own (%flv-settable f))))
           ((:inittable-instance-variables :initable-instance-variables)

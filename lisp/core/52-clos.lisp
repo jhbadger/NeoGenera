@@ -25,7 +25,7 @@
 
 (defstruct (slot-definition (:conc-name slotd-) (:constructor %make-slotd) (:copier nil))
   name (initargs nil) (initfn nil) (readers nil) (writers nil) (allocation :instance) (cell nil) (type t)
-  (documentation nil) (location nil))
+  (documentation nil) (location nil) (form nil) (has-form nil))
 
 (defstruct (%gf (:conc-name gf-) (:constructor %make-gf) (:copier nil))
   name (methods nil) cache (dispatch-n 0) (nreq 0) (has-eql nil) (lambda-list nil) fn (combination nil)
@@ -497,12 +497,14 @@ UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
     (list 'list :name (list 'quote name) :initargs (list 'quote initargs)
           :readers (list 'quote readers) :writers (list 'quote writers)
           :allocation (list 'quote alloc) :type (list 'quote type) :documentation doc
-          :initfn (if has-init (list 'lambda nil initform) nil))))
+          :initfn (if has-init (list 'lambda nil initform) nil)
+          :form (list 'quote initform) :has-form has-init)))
 
 (defun %make-slotd-from-plist (plist)
   (%make-slotd :name (getf plist :name) :initargs (getf plist :initargs) :readers (getf plist :readers)
                :writers (getf plist :writers) :allocation (getf plist :allocation) :initfn (getf plist :initfn)
-               :type (getf plist :type) :documentation (getf plist :documentation)))
+               :type (getf plist :type) :documentation (getf plist :documentation)
+               :form (getf plist :form) :has-form (getf plist :has-form)))
 
 (defun %clos-syntax-error (fmt &rest args)
   (error 'simple-program-error :format-control fmt :format-arguments args))

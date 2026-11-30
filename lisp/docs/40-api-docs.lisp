@@ -405,7 +405,7 @@
    *load-verbose* *pp-body-ops* *restart-clusters* *signal-depth* *system-sources* *test-checks* *test-failures* *tests*
    gf-cache gf-dispatch-n gf-fn gf-has-eql gf-lambda-list gf-methods gf-name gf-nreq method-fn method-gf
    slotd-allocation slotd-initargs slotd-initfn slotd-name slotd-readers slotd-writers slot-definition slot-definition-p
-   gf-combination gf-documentation slotd-cell slotd-documentation slotd-type
+   gf-combination gf-documentation slotd-cell slotd-documentation slotd-type slotd-form slotd-has-form
    slot-definition-allocation slot-definition-initargs get-default-initargs-cache set-default-initargs-cache
    restart-conditions restart-interactive restart-fn restart-p restart-report restart-test restart-lambda-list restart-report-string restart classp conditionp
    logical-pathname-device logical-pathname-directory logical-pathname-host logical-pathname-name logical-pathname-p

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **Flavor and Class Examiner.** Genera's Flavor Examiner, for flavors and CLOS classes alike. Listener commands `:Show Flavor`,
+  `:Show Flavor Components`, `Dependents`, `Instance Variables`, `Initializations`, `Methods`, `Operations`, `Handler` (with `:code yes`
+  for a template of the combined method) and `Differences`, and their CLOS counterparts `:Show Class`, `Superclasses`, `Subclasses`,
+  `Slots`, `Initargs`, `Methods` and `Generic Functions`, plus `:Show Generic Function`; each works on either kind of name, and takes
+  Genera's options (`:brief`, `:duplicates`, `:levels`, `:match`, `:detailed`, `:locally`, `:sort`, ...). A window (`:Flavor Examiner`, F9 X)
+  with every flavor, class, method and operation clickable. Zmacs-style editor commands `Edit Methods`, `Edit Combined Methods`,
+  `List Methods`, `List Combined Methods` (every method for a message or generic function, or the methods of one handler in the order
+  they run, each visited in its source), `Show Documentation Flavor` and `Show Flavor Initializations`. `defflavor` and `defclass` now
+  keep the default-value forms so they can be shown. New manual `:doc class-examiner-manual`. Files: `lisp/tools/35-class-examiner.lisp`,
+  `lisp/editor/35-method-editing.lisp`, `lisp/ui/62-class-examiner-ui.lisp`. Tests: `tests/lisp/examiner-tests.lisp`.
+
 * **Statice.** A re-implementation of the Symbolics object-oriented database from the *Statice* manual. `define-schema` and
   `define-entity-type` (inheritance, `:unique`, `:no-nulls`, `:initform`, `:read-only`, `:cached`, set-valued attributes with
   `add-to-set`/`delete-from-set`, inverse readers and writers, `:conc-name`, `:multiple-index`, exact comparison variants),
