@@ -12,6 +12,9 @@
   targets, the debugger, the assembler and fasl files are unaffected. Measured before/after on identical sizes: Lisp fib 0.84 s to
   0.44 s, nbody 1.28 s to 0.61 s; C fib 2.9x, sieve 3.6x, nbody 5.5x, matmul 3.6x; Pascal nbody 3.9x; Fortran nbody 2.7x.
   See docs/design/vm.md ("Interpreter loop", "Quickened code"). Tests: `tests/lisp/vm-fast-tests.lisp`.
+* **Code for effect.** Statements whose value is unused (non-final `progn` forms, `tagbody` items, so loop bodies) are compiled
+  without computing, duplicating and popping a value (`GEN-EFFECT`, docs/design/compiler.md). 5-11% on loop-heavy code in every
+  language: the earlier fusions had already collapsed the worst of the stack shuffling.
 * **FORTRAN and general fusions.** More fused instruction sequences in the quickened code (storage-vector reads and stores,
   `CONST k ADD`, `LREF LREF ADD/SUB/MUL`, `SVSET POP`), and the FORTRAN compiler puts the constant last in array offsets so the
   add fuses. FORTRAN nbody 1.2x, matmul 1.25x, mandel 1.4x; sieve unchanged (per-operation cost was already about C's).

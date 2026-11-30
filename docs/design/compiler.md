@@ -48,6 +48,12 @@ frame slot.
   this is what keeps `defun` bodies (which are wrapped in `block`) tail-callable.
 * `labels` variables are boxed when captured, so mutually recursive closures see each other.
 * Calls to `car cdr cons eq not null + - * < > <= >= =` with the right argument count are open-coded.
+* **Code for effect.** `GEN-EFFECT` compiles a node whose value is not wanted and leaves nothing on the stack: the non-final forms
+  of a `progn`, every item of a `tagbody` (so every statement of `do`, `dotimes`, `loop`), and, recursively, the arms of an `if`,
+  the body of a `let` and the nested `progn`/`tagbody`. An assignment is then `value LSET` (or `GSET`) instead of
+  `value DUP LSET POP`, a `let` drops its variables with `POP`s instead of `SLIDE`, and constants and variable references vanish.
+  Everything else is generated for value and popped. `go` leaves the depth unchanged (control never reaches the end).
+  Tests: the `*vf-programs*` shapes in `tests/lisp/vm-fast-tests.lisp`.
 
 ## Definition forms and compile-time effects
 
