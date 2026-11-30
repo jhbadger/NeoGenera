@@ -84,6 +84,8 @@
     (wrap "type" "( x -- y )" :arith "Wrap the integer X to the C integer type TYPE (s8 u8 s16 u16 s32 u32 s64 u64) by two's-complement truncation; a fixnum is converted inline, a bignum calls the wrapping function.  Used by the C, Pascal and Fortran toolkits.")
     (chkundef "marker function name" "( x -- x )" :check "If X is MARKER (a toolkit's \"no value yet\" symbol), call FUNCTION with NAME, which signals the error; otherwise leave X.  Used by the C, Pascal and Fortran toolkits.")
     (ixchk "lo hi function name" "( i -- offset )" :arith "Check the array subscript I against LO..HI (HI NIL: no upper bound) and rebase it: a fixnum in range becomes I-LO inline; anything else becomes (FUNCTION I LO HI NAME), which signals the error.  Used by the Pascal and Fortran toolkits.")
+    (aref2 "" "( a i j -- x )" :array "Element (I, J) of the two-dimensional array A: a non-displaced array with plain-vector storage and fixnum subscripts in range is read inline, everything else calls AREF.")
+    (aset2 "" "( a i j v -- v )" :array "Store V at (I, J) of the two-dimensional array A and leave V (inline when the array, the subscripts and the element type allow it, else %ASET).")
     (caref "" "( array index -- element )" :array "The C toolkit's checked array read (%CR-AREF): an in-range element that is not a symbol is read inline, everything else calls %CR-AREF.")
     (carefagg "" "( array index -- element )" :array "The C toolkit's read of an aggregate element, with no uninitialised check (%CR-AREF-AGG); same inline fast path.")
     (caset "" "( array index value -- value )" :array "The C toolkit's checked array write (%CR-ASET): an in-range store over a non-symbol is done inline, everything else calls %CR-ASET.")

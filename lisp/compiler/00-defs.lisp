@@ -48,7 +48,7 @@
               (:fixtofl 0) (:carx 0) (:cdrx 0) (:svref 0) (:svrefx 0) (:svset 0) (:svsetx 0) (:schar 0)
               (:chkfix 0) (:chktype 1) (:chkrange 1)
               ;; for the C/Pascal/Fortran toolkits: wrap an integer to a C type; check for the uninitialised marker
-              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1)))))
+              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1) (:aref2 0) (:aset2 0)))))
 
 (defun op-code (op) (cadr (assq op *opcodes*)))
 (defun op-nargs (op) (caddr (assq op *opcodes*)))
@@ -59,7 +59,8 @@
     ((:lset :gset :pop :jnil :jnnil :bind :ret :retv :cons :eq :add :sub :lt :gt :le :ge :numeq :boxset
       :mul :addfx :subfx :mulfx :ltfx :gtfx :lefx :gefx :numeqfx :logandfx :logiorfx :logxorfx :remfx :modfx
       :addfl :subfl :mulfl :divfl :ltfl :gtfl :lefl :gefl :numeqfl :svref :svrefx :schar :caref :carefagg :cdiv :crem) -1)
-    ((:svset :svsetx :caset) -2)
+    ((:svset :svsetx :caset :aref2) -2)
+    ((:aset2) -3)
     ((:call :tailcall) (- (car args)))
     (:closure (- 1 (cadr args)))
     (:slide (- (car args)))

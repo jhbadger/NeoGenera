@@ -220,7 +220,8 @@ static int op_delta(int op, const int32_t *ip, int pc) {
   case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX: case OP_REMFX: case OP_MODFX: case OP_ADDFL:
   case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
   case OP_SVREF: case OP_SVREFX: case OP_SCHAR: case OP_CAREF: case OP_CAREFAGG: case OP_CDIV: case OP_CREM: return -1;
-  case OP_SVSET: case OP_SVSETX: case OP_CASET: return -2;
+  case OP_SVSET: case OP_SVSETX: case OP_CASET: case OP_AREF2: return -2;
+  case OP_ASET2: return -3;
   case OP_CALL: case OP_TAILCALL: return -ip[pc + 1];
   case OP_CLOSURE: return 1 - ip[pc + 2];
   case OP_SLIDE: return -ip[pc + 1];
@@ -542,6 +543,50 @@ static void emit_svset(int op, int pc, int next) {              /* ( v i x -- x 
   bind(cont);
 }
 
+/* AREF2 / ASET2: the checks of md2_index (neogenera.h) in native code.  Expects x0 = the array, x1 = i, x8 = j (all from the stack, which is not
+   modified); on success x12 = the storage vector, x13 = the element's index in it.  Clobbers x2-x7, x9-x11, x14. */
+static void md2_prepare(int slow) {
+  and_imm7(X2, X0); cmp_imm(X2, TAG_OBJ); bcond(C_NE, slow);
+  ldur(X3, X0, -2); ubfx(X4, X3, 8, 8); cmp_imm(X4, T_MDARRAY); bcond(C_NE, slow);
+  ldur(X5, X0, -2 + 8 * (1 + AR_OFFSET)); cmp_reg(X5, X23); bcond(C_NE, slow);            /* not displaced */
+  ldur(X5, X0, -2 + 8 * (1 + AR_DIMS));                                                   /* exactly two dimensions */
+  and_imm7(X6, X5); cmp_imm(X6, TAG_CONS); bcond(C_NE, slow);
+  ldur(X6, X5, -1); ldur(X7, X5, 7);                                                      /* d0, the rest */
+  and_imm7(X9, X7); cmp_imm(X9, TAG_CONS); bcond(C_NE, slow);
+  ldur(X9, X7, -1); ldur(X10, X7, 7);                                                     /* d1, nothing after it */
+  cmp_reg(X10, X23); bcond(C_NE, slow);
+  orr_reg(X11, X6, X9); orr_reg(X11, X11, X1); orr_reg(X11, X11, X8); tst7(X11); bcond(C_NE, slow);   /* d0 d1 i j fixnums */
+  ldur(X12, X0, -2 + 8 * (1 + AR_DATA));                                                  /* the storage: a plain vector */
+  and_imm7(X2, X12); cmp_imm(X2, TAG_OBJ); bcond(C_NE, slow);
+  ldur(X3, X12, -2); ubfx(X4, X3, 8, 8); cmp_imm(X4, T_VECTOR); bcond(C_NE, slow);
+  cmp_reg(X1, X6); bcond(C_HS, slow); cmp_reg(X8, X9); bcond(C_HS, slow);               /* 0 <= i < d0, 0 <= j < d1 (tagged, unsigned) */
+  asr_imm(X13, X1, 3); asr_imm(X14, X9, 3); mul_reg(X13, X13, X14); asr_imm(X14, X8, 3); add_reg(X13, X13, X14);
+  lsr_imm(X5, X3, 16); cmp_reg(X13, X5); bcond(C_HS, slow);                               /* inside the storage */
+}
+static void emit_aref2(int pc, int next) {                                                /* ( a i j -- x ) */
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  ldr_x(X8, X19, -8); ldr_x(X1, X19, -16); ldr_x(X0, X19, -24);
+  md2_prepare(slow);
+  add_lsl(X14, X12, X13, 3); ldur(X7, X14, 6);
+  sub_imm(X19, X19, 16); str_x(X7, X19, -8);
+  bind(cont);
+}
+static void emit_aset2(int pc, int next) {                                                /* ( a i j v -- v ) */
+  int cont = new_label(), slow = slow_stub(pc, next, cont), store = new_label(), chkflo = new_label();
+  ldr_x(X15, X19, -8); ldr_x(X8, X19, -16); ldr_x(X1, X19, -24); ldr_x(X0, X19, -32);
+  md2_prepare(slow);
+  ldur(X5, X0, -2 + 8 * (1 + AR_ETYPE));                                                  /* the element type: T, or a flonum type, inline */
+  cmp_reg(X5, X23); bcond(C_EQ, store);
+  cmp_imm(X5, AE_DOUBLE * 8); bcond(C_EQ, chkflo);
+  cmp_imm(X5, AE_SINGLE * 8); bcond(C_NE, slow);
+  bind(chkflo); flo_check(X15, slow);
+  bind(store);
+  add_lsl(X14, X12, X13, 3); stur(X15, X14, 6);
+  mov_reg(X0, X12); mov_reg(X1, X15); wb_check();
+  ldr_x(X15, X19, -8); sub_imm(X19, X19, 24); str_x(X15, X19, -8);
+  bind(cont);
+}
+
 static void emit_wrap(int k, int pc, int next) {
   if (k == 7) { step_call(pc, next); return; }                     /* u64: a negative fixnum becomes a bignum */
   int cont = new_label(), slow = slow_stub(pc, next, cont);
@@ -667,6 +712,8 @@ static void emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_FIXTOFL: ldr_x(X0, X19, -8); asr_imm(X0, X0, 3); scvtf(0, X0); flo_alloc(pc, next); str_x(X0, X19, -8); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
+  case OP_AREF2: emit_aref2(pc, next); break;
+  case OP_ASET2: emit_aset2(pc, next); break;
   case OP_WRAP: emit_wrap(ip[pc + 1], pc, next); break;
   case OP_CHKUNDEF: emit_chkundef(ip, pc, next); break;
   case OP_IXCHK: emit_ixchk(ip, pc, next); break;

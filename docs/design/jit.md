@@ -46,7 +46,7 @@ overflow enters the blob at its target (on-stack replacement for free, since the
 * **Open-coded** with a fixnum fast path and an out-of-line slow path: `CONST LREF LSET FREF POP DUP SLIDE GREF GFUN GSET BIND
   UNBIND JMP JNIL JNNIL EQ NOT CAR CDR CARX CDRX`, generic `ADD SUB MUL` and the comparisons (fixnum, and flonum/flonum), the fixnum
   and flonum instructions (`ADDFX ... ADDFL ...`, flonum results allocated inline from the nursery), `SVREF SVSET` and their
-  trusted forms, `WRAP CHKUNDEF CAREF CAREFAGG CASET IXCHK CHKFIX`.
+  trusted forms, `AREF2 ASET2` (two-dimensional arrays), `WRAP CHKUNDEF CAREF CAREFAGG CASET IXCHK CHKFIX`.
 * **Everything else** calls `vm_step`, which executes the single instruction with *the interpreter's own handler*: the data
   instructions live in `src/vm_dataops.h`, which is included both in the interpreter loop and in `vm_step`, so the two cannot disagree.
   All the error messages therefore come from one place. Every open-coded instruction's slow path is also `vm_step`, entered with the

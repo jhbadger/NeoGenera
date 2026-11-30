@@ -325,6 +325,8 @@ being :NEXT, :BOTH (a conditional jump), :JUMP or :END."
             (unless unsafe (%asm-fail ins "svrefx trusts the vector, the index and the range, and cannot be proved: declare the routine (:unsafe) or use svref"))
             (nxt (cons :any (cddr types))))
            ((member k '(:svset :caset)) (%asm-need ins types 3) (nxt (cons (car types) (cdddr types))))
+           ((eq k :aref2) (%asm-need ins types 3) (nxt (cons :any (cdddr types))))
+           ((eq k :aset2) (%asm-need ins types 4) (nxt (cons (car types) (cddddr types))))
            ((eq k :svsetx)
             (%asm-need ins types 3)
             (unless unsafe (%asm-fail ins "svsetx trusts the vector, the index and the range, and cannot be proved: declare the routine (:unsafe) or use svset"))

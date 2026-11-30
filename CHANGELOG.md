@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Two-dimensional `aref` is an instruction.** `(aref a i j)` and `(setf (aref a i j) v)` compile to `AREF2` / `ASET2` instead of a call
+  of the general `aref`, which paid a full call, argument checking and a rank dispatch for every element. A non-displaced array with
+  plain-vector storage and fixnum subscripts in range is read or written inline (a store checks the element type), in the interpreter
+  and in native code; anything else calls `aref` / `%aset`, so the errors are unchanged. Lisp matmul (n=700): 11.5 s to 4.9 s with the
+  JIT, interpreter 1.8x faster. Tests: differential tests over every array kind, bad subscripts and element types, displaced and
+  3-D arrays, in both modes, plus the write barrier and a matrix multiply (`tests/lisp/vm-fast-tests.lisp`).
+
 * **Native code is on by default on aarch64**, off elsewhere (there is no x86-64 back end yet); `NG_JIT=0` turns it off. The startup
   banners say `[JIT on]`, `[JIT off]` or `[JIT unavailable]`, and `(jit-status)` returns the same. Saved images no longer carry the
   compiler's per-process bookkeeping (cleared in `save_image`), so they stay reproducible.

@@ -255,6 +255,31 @@
       vstack[vsp - 1] = r;
       break;
     }
+    case OP_AREF2: {                                    /* ( a i j -- x ) */
+      Obj j = vstack[vsp - 1], i = vstack[vsp - 2], a = vstack[vsp - 3];
+      SObj idx = md2_index(a, i, j);
+      if (idx >= 0) { vsp -= 2; vstack[vsp - 1] = SLOT(SLOT(a, AR_DATA), idx); break; }
+      fr->pc = pc; OUT();
+      r = slow_call("AREF", 3);
+      RELOAD();
+      vsp -= 2; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_ASET2: {                                    /* ( a i j v -- v ) */
+      Obj v = vstack[vsp - 1], j = vstack[vsp - 2], i = vstack[vsp - 3], a = vstack[vsp - 4];
+      SObj idx = md2_index(a, i, j);
+      if (idx >= 0 && ng_etype_ok(SLOT(a, AR_ETYPE), v)) {
+        Obj d = SLOT(a, AR_DATA);
+        SLOT(d, idx) = v; WB(d, v);
+        vsp -= 3; vstack[vsp - 1] = v;
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("%ASET", 4);
+      RELOAD();
+      vsp -= 3; vstack[vsp - 1] = r;
+      break;
+    }
     case OP_CAREF: case OP_CAREFAGG: {                  /* ( array index -- element ) */
       Obj i = vstack[vsp - 1], a = vstack[vsp - 2];
       if (VECTORP(a) && FIXP(i) && UNFIX(i) >= 0 && UNFIX(i) < (SObj)OBJ_NWORDS(a) - 1) {

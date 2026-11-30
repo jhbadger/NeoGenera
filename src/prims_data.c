@@ -169,6 +169,7 @@ static int etype_ok(Obj et, Obj v) {
   default: return 0;
   }
 }
+int ng_etype_ok(Obj et, Obj v) { return etype_ok(et, v); }
 static void etype_check(Obj et, Obj v) { if (!etype_ok(et, v)) type_error(etype_name((long)UNFIX(et)), v); }
 
 int av_char_p(Obj v) { return SLOT(v, AV_ETYPE) == FIX(AE_CHAR) || STRINGP(SLOT(v, AV_DATA)); }

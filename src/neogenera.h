@@ -128,6 +128,20 @@ enum { AR_DATA, AR_DIMS, AR_OFFSET, AR_ETYPE, AR_SLOTS };
    stores are checked against the type) */
 enum { AE_BIT = 1, AE_UB2, AE_UB4, AE_UB8, AE_UB16, AE_UB32, AE_UB64, AE_SB8, AE_SB16, AE_SB32, AE_SB64, AE_FIXNUM,
        AE_SINGLE, AE_DOUBLE, AE_CHAR, AE_LAST = AE_CHAR };
+int   ng_etype_ok(Obj etype, Obj v);       /* may V be stored in an array whose AR_ETYPE / AV_ETYPE is ETYPE? */
+/* The index into the storage of the element (I, J) of the two-dimensional array A, or -1 when the fast path of AREF2 / ASET2 does not
+   apply: A must be a non-displaced array of exactly two dimensions with a plain vector as storage, and the subscripts fixnums in range. */
+static inline SObj md2_index(Obj a, Obj i, Obj j) {
+  if (!IS_TYPE(a, T_MDARRAY) || SLOT(a, AR_OFFSET) != NIL) return -1;
+  Obj dims = SLOT(a, AR_DIMS);
+  if (!CONSP(dims) || !CONSP(CDR(dims)) || CDR(CDR(dims)) != NIL) return -1;
+  Obj d0 = CAR(dims), d1 = CAR(CDR(dims)), data = SLOT(a, AR_DATA);
+  if (!FIXP(i) || !FIXP(j) || !FIXP(d0) || !FIXP(d1) || !VECTORP(data)) return -1;
+  SObj si = UNFIX(i), sj = UNFIX(j);
+  if (si < 0 || si >= UNFIX(d0) || sj < 0 || sj >= UNFIX(d1)) return -1;
+  SObj idx = si * UNFIX(d1) + sj;
+  return (size_t)idx < OBJ_NWORDS(data) ? idx : -1;
+}
 long  arr_total(Obj a);                  /* the total size of any array (vector, string, adjustable vector, md array) */
 Obj   arr_rm_ref(Obj a, long i);         /* the element at row-major index I (bounds checked) */
 void  arr_rm_set(Obj a, long i, Obj v);  /* store it (bounds and element type checked) */
@@ -498,6 +512,10 @@ enum {
      bound) becomes its zero-based offset X-LO, anything else is replaced by (FUNCTION X LO HI NAME) -- the Pascal and
      Fortran toolkits' array subscript check, whose function signals the error */
   OP_IXCHK,
+  /* AREF2 ( a i j -- x ) and ASET2 ( a i j v -- v ): a two-dimensional array.  A non-displaced array with plain-vector storage and
+     fixnum subscripts in range is read or written inline (a store checks the element type); everything else calls AREF / %ASET,
+     so the errors are theirs. */
+  OP_AREF2, OP_ASET2,
   OP_COUNT
 };
 /* operand of CHKTYPE */

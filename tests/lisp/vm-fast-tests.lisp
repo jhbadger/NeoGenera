@@ -383,3 +383,73 @@ nothing where native code is not available."
     (is-equal (null (%jit-info)) (string= s "JIT unavailable"))
     (with-jit (200) (is-equal "JIT on" (jit-status)))
     (is-equal s (jit-status))))
+
+;;; ---- two-dimensional AREF / (SETF AREF): the AREF2 and ASET2 instructions --------------------------------------------
+
+(defun vf-make-2d-arrays ()
+  "Fresh arrays of every kind the fast path must tell apart (and must hand to the generic function)."
+  (list (make-array '(3 4) :initial-element 0)
+        (make-array '(3 4) :element-type 'double-float :initial-element 0d0)
+        (make-array '(3 4) :element-type 'fixnum :initial-element 0)
+        (make-array '(3 4) :element-type '(unsigned-byte 8) :initial-element 0)
+        (make-array '(2 3) :element-type 'character :initial-element #\a)
+        (make-array '(2 2) :displaced-to (make-array 6 :initial-element 7) :displaced-index-offset 1)
+        (make-array '(2 2 2) :initial-element 1)
+        (make-array '(0 5)) (make-array '(5 0))
+        (make-array 6 :initial-element 3) "abcdef" 'x nil))
+
+(defun vf-contents (a)
+  (if (arrayp a) (loop for k below (array-total-size a) collect (row-major-aref a k)) a))
+
+(defun vf-both-modes (thunk)
+  "Run THUNK interpreted, then with native code forced on (where there is any)."
+  (funcall thunk)
+  (with-jit (0) (funcall thunk)))
+
+(deftest vm-2d-array-access-matches-the-functions
+  (let ((get (vf-comp '(lambda (a i j) (aref a i j)))) (put (vf-comp '(lambda (a i j v) (setf (aref a i j) v)))))
+    (is (member :aref2 (vf-ops get)))
+    (is (member :aset2 (vf-ops put)))
+    (vf-both-modes
+     (lambda ()
+       (let ((subs '(-1 0 1 2 3 4 100 1.5 nil x)) (vals (list 5 1.5d0 'sym nil -1 300 #\a 1152921504606846976 "s")))
+         (loop for n from 0 below 13
+               do (dolist (i subs)
+                    (dolist (j '(0 1 2 4 -1 nil))
+                      (let ((a1 (nth n (vf-make-2d-arrays))) (a2 (nth n (vf-make-2d-arrays))))
+                        (is-equal (vf-try (lambda () (vf-fn 'aref a1 i j))) (vf-try (lambda () (funcall get a2 i j))))))))
+         (loop for n from 0 below 13
+               do (dolist (v vals)
+                    (dolist (ij '((0 0) (1 2) (2 3) (3 0) (0 4) (-1 1) (1 1.5)))
+                      (let ((a1 (nth n (vf-make-2d-arrays))) (a2 (nth n (vf-make-2d-arrays))))
+                        (is-equal (vf-try (lambda () (vf-fn '%aset a1 (first ij) (second ij) v)))
+                                  (vf-try (lambda () (funcall put a2 (first ij) (second ij) v))))
+                        (is-equal (vf-contents a1) (vf-contents a2)))))))))))
+
+(deftest vm-2d-array-write-keeps-the-gc-write-barrier
+  (let ((put (vf-comp '(lambda (a i j v) (setf (aref a i j) v)))) (get (vf-comp '(lambda (a i j) (aref a i j)))))
+    (vf-both-modes
+     (lambda ()
+       (let ((m (make-array '(4 4) :initial-element 0)))
+         (gc)
+         (dotimes (i 4) (dotimes (j 4) (funcall put m i j (list i j (make-string 16 :initial-element #\x)))))
+         (gc) (gc)
+         (is-equal 3 (car (funcall get m 3 2)))
+         (is-equal 2 (cadr (funcall get m 3 2)))
+         (is-equal 16 (length (caddr (funcall get m 0 0)))))))))
+
+(deftest vm-2d-array-matrix-multiply
+  ;; the benchmark's inner loop, both ways, against a straightforward computation with the generic functions
+  (let ((mm (vf-comp '(lambda (n)
+                        (let ((a (make-array (list n n) :initial-element 0d0)) (b (make-array (list n n) :initial-element 0d0))
+                              (c (make-array (list n n) :initial-element 0d0)) (sum 0d0))
+                          (dotimes (i n) (dotimes (j n) (setf (aref a i j) (float (mod (+ i j) 7) 1d0) (aref b i j) (float (mod (* i j) 5) 1d0))))
+                          (dotimes (i n) (dotimes (j n) (let ((s 0d0)) (dotimes (k n) (setq s (+ s (* (aref a i k) (aref b k j))))) (setf (aref c i j) s))))
+                          (dotimes (i n) (dotimes (j n) (setq sum (+ sum (aref c i j)))))
+                          sum)))))
+    (let ((expected (let ((n 12) (sum 0d0))
+                      (dotimes (i n) (dotimes (j n)
+                                       (let ((s 0d0)) (dotimes (k n) (setq s (+ s (* (float (mod (+ i k) 7) 1d0) (float (mod (* k j) 5) 1d0)))))
+                                         (setq sum (+ sum s)))))
+                      sum)))
+      (vf-both-modes (lambda () (is-equal expected (funcall mm 12)))))))

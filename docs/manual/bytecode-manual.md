@@ -440,6 +440,8 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(svset)` | `( v i x -- x )` | Store X at subscript I of V (the generic (setf aref) when V is not a simple vector in range); leave X. |
 | `(schar)` | `( s i -- c )` | The character at subscript I of the string S. |
 | `(ixchk lo hi function name)` | `( i -- offset )` | Check the array subscript I against LO..HI (HI NIL: no upper bound) and rebase it: a fixnum in range becomes I-LO inline; anything else becomes (FUNCTION I LO HI NAME), which signals the error.  Used by the Pascal and Fortran toolkits. |
+| `(aref2)` | `( a i j -- x )` | Element (I, J) of the two-dimensional array A: a non-displaced array with plain-vector storage and fixnum subscripts in range is read inline, everything else calls AREF. |
+| `(aset2)` | `( a i j v -- v )` | Store V at (I, J) of the two-dimensional array A and leave V (inline when the array, the subscripts and the element type allow it, else %ASET). |
 | `(caref)` | `( array index -- element )` | The C toolkit's checked array read (%CR-AREF): an in-range element that is not a symbol is read inline, everything else calls %CR-AREF. |
 | `(carefagg)` | `( array index -- element )` | The C toolkit's read of an aggregate element, with no uninitialised check (%CR-AREF-AGG); same inline fast path. |
 | `(caset)` | `( array index value -- value )` | The C toolkit's checked array write (%CR-ASET): an in-range store over a non-symbol is done inline, everything else calls %CR-ASET. |
