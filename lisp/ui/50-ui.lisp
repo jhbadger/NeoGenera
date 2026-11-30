@@ -38,6 +38,7 @@ THEME, when given, overrides the saved theme."
   (when (getenv "NG_NODEBUG") (setq *debugger-enabled* nil))
   (handler-case (settings-load)
     (error (e) (format t "~&Could not load settings: ~A~%" e)))
+  (load-init-file)                      ; after the settings, so the init file can override them
   (when theme (set-theme theme))
   (settings-mark-clean)
   (if (not (%term-isatty))

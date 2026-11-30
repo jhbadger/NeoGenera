@@ -22,6 +22,26 @@ the viewer's indentation) on the editor's kill ring, so `C-y` pastes it into any
 on the system clipboard too. A left click on code in another language (a fence such as ```` ```pascal ````) copies it.
 A name in code font that is a known function is a link as well.
 
+## The Document Examiner commands
+
+Beyond `:doc` and `:search-doc`, the viewer has the lookup tools of the Genera Document Examiner. Commands can be
+abbreviated by word, so `:show cand prefix edit` works.
+
+| Command | What it does |
+|---|---|
+| `:show-candidates [strategy] words` | list topics that match; the strategy is `smart` (ranked full text, the default), `substring` or `prefix` (of a topic's name or title), `keyword` (the keywords of a document) or `exact` |
+| `:show-overview topic` | where a topic fits: its category and keywords, the documents at the same level, its sections, what it refers to and what refers to it. In any page, the right button on a link offers *Overview* |
+| `:show-table-of-contents [topic]` | the sections of a document, or the documents of a category (a link in the overview) |
+| `:reselect-candidates` | the candidate lists and searches shown so far, newest first; click one to see it again |
+| `:select-viewer name` | switch to a named viewer, creating it if needed; `:show-viewers` lists them and `:remove-viewer name` closes one. Lookups from the Listener go to the current viewer; a click inside a viewer stays in it |
+| `:save-private-document name` | save the bookmarks as a private document, in the `private/` directory beside the settings file |
+| `:read-private-document name` | show all the topics of a private document in one page |
+| `:load-private-document name` | make its topics the bookmarks |
+| `:show-private-documents` | list the saved private documents |
+
+The right-button menu of a link also has *Table of contents* and *Insert a bookmark*. Bookmarks are shared by all
+viewers (unlike Genera, where each viewer has its own) and are kept in the settings file.
+
 ## Writing docstrings
 
 A string after the lambda list of [defun](fn:defun) or [defmacro](fn:defmacro), and after the value in

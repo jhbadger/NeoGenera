@@ -401,3 +401,140 @@ It continues here.
     (type-line wm "(+ 3 4)")
     (type-line wm "\"anything\"")
     (is (screen-has wm "Lesson complete: Test lesson"))))
+
+;;; ---- Document Examiner commands (15-examiner.lisp) and the init file ---------------------------------------
+
+(deftest candidate-strategies
+  (let ((smart (doc-candidate-list "undo" "smart")) (sub (doc-candidate-list "edit" "substring"))
+        (pre (doc-candidate-list "editor" "prefix")) (ex (doc-candidate-list "mapcar" "exact"))
+        (kw (doc-candidate-list "dired" "keyword")))
+    (is (member :editor-manual (mapcar #'first smart)))
+    (is (member :editor-manual (mapcar #'first sub)))
+    (is (member :editor-manual (mapcar #'first pre)))
+    (is (every (lambda (h) (or (%starts-with (%topic-text (first h)) "editor") (%starts-with (string-downcase (third h)) "editor"))) pre))
+    (is-equal '(mapcar) (mapcar #'first ex))
+    (is (member :editor-manual (mapcar #'first kw)))
+    (is (every (lambda (h) (eq (second h) :document)) kw))
+    (is-equal nil (doc-candidate-list "" "smart"))
+    (is-equal nil (doc-candidate-list "zzzzqqqq" "substring"))
+    (signals-error (doc-candidate-list "x" "bogus")))
+  ;; "[strategy] words"
+  (is-equal '(:candidates "prefix" . "ed") (%candidates-topic "prefix ed"))
+  (is-equal '(:candidates "smart" . "undo prefix ed") (%candidates-topic "undo prefix ed"))
+  (is-equal '(:candidates "smart" . "prefix") (%candidates-topic "prefix")))   ; a lone strategy word is a query
+
+(deftest overview-and-contents
+  (is (member :window-system (doc-referenced-by :editor-manual)) "other documents refer to the editor manual")
+  (is (not (member :editor-manual (doc-referenced-by :editor-manual))))
+  (is (member "Searching" (mapcar #'second (doc-outline (find-document :editor-manual))) :test #'string=))
+  (is (every (lambda (h) (integerp (first h))) (doc-outline (find-document :editor-manual))))
+  (is (functionp (overview-producer :editor-manual)))
+  (is (functionp (toc-producer :editor-manual)))
+  (is (functionp (toc-producer (doc-category (find-document :editor-manual))))))
+
+(deftest private-documents
+  (let ((*settings-path* (%string-concat "/tmp/ng-private-test-" (princ-to-string (get-universal-time)) "-"
+                                         (princ-to-string (get-internal-real-time)) "/settings.lisp"))
+        (*doc-bookmarks* nil))
+    (signals-error (save-private-document "mine"))                  ; no bookmarks yet
+    (bookmark-topic :editor-manual)
+    (bookmark-topic 'mapcar)
+    (signals-error (private-document-path "../evil"))
+    (signals-error (private-document-path ""))
+    (is (probe-file (save-private-document "mine")))
+    (is-equal '("mine") (private-document-names))
+    (is-equal '(:editor-manual mapcar) (private-document-topics "mine"))
+    (signals-error (private-document-topics "absent"))
+    (delete-file (private-document-path "mine"))))
+
+(deftest init-file
+  (let* ((dir (%string-concat "/tmp/ng-init-test-" (princ-to-string (get-universal-time)) "-" (princ-to-string (get-internal-real-time))))
+         (path (%string-concat dir "/init.lisp"))
+         (*init-file-path* path) (*init-file-loaded* nil) (*init-file-status* nil) (*init-file-enabled* t)
+         (*package* *package*) (before (package-name *package*)))
+    (%make-directory dir)
+    (is-equal :none (load-init-file))                               ; no file: quietly nothing
+    (is-equal :skipped (load-init-file))                            ; once per process
+    (with-open-file (s path :direction :output)
+      (format s "(defvar cl-user::*init-test-value* 42)~%(in-package :cl)~%"))
+    (is-equal :loaded (load-init-file t))
+    (is-equal 42 (symbol-value (intern "*INIT-TEST-VALUE*" "CL-USER")))
+    (is-equal before (package-name *package*) "the init file's in-package does not leak")
+    ;; an error is reported and swallowed
+    (with-open-file (s path :direction :output) (format s "(error \"boom\")~%"))
+    (let ((out (with-output-to-string (*standard-output*) (setq *init-file-status* (load-init-file t)))))
+      (is (consp *init-file-status*))
+      (is (%string-search "boom" out 0)))
+    ;; disabled
+    (setq *init-file-loaded* nil *init-file-enabled* nil)
+    (is-equal :disabled (load-init-file))
+    (delete-file path)))
+
+(defun doc-cmd (wm line)
+  "Type the command LINE in the Listener; when it opens a documentation window, return it after redrawing."
+  (type-line wm line)
+  (wm-draw wm)
+  (find-doc-window wm))
+
+(defun doc-close (wm) (let ((w (find-doc-window wm))) (when w (wm-close-window wm w)) (wm-draw wm)))
+
+(deftest examiner-viewer
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (setq *doc-bookmarks* nil *candidate-history* nil *current-viewer* "Default")
+    (doc-cmd wm ":show-candidates prefix editor")
+    (is (screen-has wm "Candidates: editor"))
+    (doc-close wm)
+    (doc-cmd wm ":show-overview editor-manual")
+    (is (screen-has wm "Overview: The Editor"))
+    (is (screen-has wm "Part of"))
+    (is (screen-has wm "Keywords"))
+    (doc-close wm)
+    (doc-cmd wm ":show-table-of-contents editor-manual")
+    (is (screen-has wm "Table of contents: The Editor"))
+    (doc-close wm)
+    (doc-cmd wm ":search-doc undo")
+    (doc-close wm)
+    (doc-cmd wm ":reselect-candidates")
+    (is (screen-has wm "Candidate lists so far"))
+    (is (screen-has wm "candidates (prefix) editor"))
+    (click-at wm (screen-has wm "candidates (prefix) editor") 2)      ; clicking a list shows it again
+    (is (screen-has wm "Candidates: editor"))
+    (doc-close wm)
+    ;; named viewers
+    (type-line wm ":select-viewer notes")
+    (is (equal "notes" *current-viewer*))
+    (is (find-doc-window wm "notes"))
+    (doc-close wm)
+    (is (null (find-doc-window wm "notes")))
+    (type-line wm ":select-viewer notes")
+    (wm-raise wm lw)
+    (type-line wm ":doc editor-manual")
+    (is-equal "notes" (doc-window-viewer (find-doc-window wm)))
+    (is (screen-has wm "Documentation [notes]"))
+    (wm-raise wm lw)
+    (type-line wm ":show-viewers")
+    (type-line wm ":remove-viewer notes")
+    (is (null (find-doc-window wm "notes")))
+    (is-equal "Default" *current-viewer*)))
+
+(deftest examiner-private-viewer
+  (multiple-value-bind (wm lw) (make-test-wm)
+    (let ((*settings-path* (%string-concat "/tmp/ng-private-test-v-" (princ-to-string (get-universal-time)) "-"
+                                           (princ-to-string (get-internal-real-time)) "/settings.lisp"))
+          (*doc-bookmarks* nil) (*current-viewer* "Default"))
+      (bookmark-topic :editor-manual)
+      (bookmark-topic 'mapcar)
+      (type-line wm ":save-private-document mine")
+      (wm-draw wm)
+      (is (screen-has wm "Saved 2 bookmarks"))
+      (type-line wm ":show-private-documents")
+      (is (screen-has wm "mine"))
+      (doc-cmd wm ":read-private-document mine")
+      (is (screen-has wm "Private document: mine  (2 topics)"))
+      (doc-close wm)
+      (setq *doc-bookmarks* nil)
+      (type-line wm ":load-private-document mine")
+      (is-equal 2 (length *doc-bookmarks*))
+      (type-line wm ":read-private-document nothere")
+      (is (screen-has wm "No private document"))
+      (delete-file (private-document-path "mine")))))

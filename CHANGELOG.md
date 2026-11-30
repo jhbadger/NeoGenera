@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* **Init file.** `~/.neogenera/init.lisp` (or `$NEOGENERA_HOME/init.lisp`) is loaded in CL-USER at startup, by the line
+  Listener and the window system, after the saved settings; errors are reported and ignored. `:init-file` shows,
+  edits or reloads it; `NG_NO_INIT=1` skips it (`:doc user-guide`).
+
+* **Document Examiner commands.** `:show-candidates` with five search strategies, `:show-overview`,
+  `:show-table-of-contents`, `:reselect-candidates`, named viewers (`:select-viewer`) and private documents
+  (`:save-private-document`, `:read-private-document`, `:load-private-document`), from the Genera User's Guide
+  (`:doc documentation-system`).
+
 * **Reversi and Mines in the games menu.** Reversi: the disc-turning board game against the computer, with legal moves
   marked, undo, hints, either colour and four levels. Mines: uncover a field without setting off a mine, with flags,
   clearing around numbers, three sizes, a clock and best times; drawn in text so the numbers are sharp everywhere, and

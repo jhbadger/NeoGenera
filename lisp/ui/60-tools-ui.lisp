@@ -51,8 +51,8 @@
           ((eq c :pgdn) (window-scroll-by w (- (max 1 (- (window-h w) 4)))) t)
           (t nil))))
 
-(defun open-report (wm title producer &key (class 'report-window) subject (w 74) (h 20))
-  (let ((win (make-instance class :title title :producer producer :subject subject :x 3 :y 2 :w (min w (wm-cols wm)) :h (min h (wm-area-height wm)))))
+(defun open-report (wm title producer &key (class 'report-window) subject (w 74) (h 20) initargs)
+  (let ((win (apply #'make-instance class :title title :producer producer :subject subject :x 3 :y 2 :w (min w (wm-cols wm)) :h (min h (wm-area-height wm)) initargs)))
     (wm-add-window wm win)
     win))
 

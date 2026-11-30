@@ -16,6 +16,21 @@ bin/neogenera --ui     # the window system (needs a terminal)
 In the window system type Lisp forms at the prompt and press Return. Results are *presentations*:
 click one to act on it. The [Window System Manual](topic:window-system) describes the mouse and window keys.
 
+## Your init file
+
+As on Genera, you can keep a Lisp program that runs every time NeoGenera starts, in the line Listener and in the
+window system alike: `~/.neogenera/init.lisp` (or `$NEOGENERA_HOME/init.lisp`). It is loaded in `CL-USER`, once, after the
+saved settings, so it can override them. Use it for your own functions, packages, systems to load or settings:
+
+```
+(defun hello () (format t "Hello from my init file~%"))
+(set-setting :theme :green)
+```
+
+An error in it is reported and startup carries on. `:init-file` shows where it is and what happened, `:init-file edit`
+opens it in the editor and `:init-file load` runs it again. To skip it, set `NG_NO_INIT=1`, or pass
+`--eval "(setq *init-file-enabled* nil)"`.
+
 ## The Listener
 
 Type a form and press Return; an unbalanced form continues on the next line. The value is printed after `=>`.

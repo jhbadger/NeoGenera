@@ -312,6 +312,25 @@ other entries of an existing file are kept.  Returns PATH."
 (define-command (save-settings :documentation "Save the settings to the settings file") ()
   (format t "~&Settings saved to ~A~%" (settings-save)))
 
+(define-command (init-file :documentation "Show the init file (:init-file load re-runs it, :init-file edit opens it)")
+    ((action word :default ""))
+  (let ((path (init-file-path)))
+    (cond ((null path) (format t "~&No home directory: set HOME or NEOGENERA_HOME to use an init file~%"))
+          ((string= action "load")
+           (let ((r (load-init-file t)))
+             (format t "~&Init file ~A: ~A~%" path (cond ((eq r :none) "not found") ((consp r) "failed") (t "loaded")))))
+          ((string= action "edit")
+           (if *wm* (open-editor *wm* :file path) (format t "~&The editor needs the window system (--ui)~%")))
+          ((string= action "")
+           (format t "~&Init file: ~A~%  ~A (loaded in CL-USER at startup, after the settings; NG_NO_INIT=1 skips it)~%"
+                   path
+                   (cond ((not (probe-file path)) "not created yet: :init-file edit makes it")
+                         ((eq *init-file-status* :loaded) "loaded at startup")
+                         ((eq *init-file-status* :disabled) "present, but disabled")
+                         ((consp *init-file-status*) (format nil "failed: ~A" (cadr *init-file-status*)))
+                         (t "present; :init-file load runs it"))))
+          (t (error "Unknown action ~A (try load or edit)" action)))))
+
 (define-command (settings :documentation "Open the Settings window (theme, layout, history, ...)") ()
   (if *wm* (open-settings-window *wm*) (format t "~&The Settings window needs the window system (try :set)~%")))
 

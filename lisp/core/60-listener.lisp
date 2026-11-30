@@ -66,9 +66,47 @@
          (%time-it (lambda () (%listener-eval-and-print (cadr form)))))
         (t (%listener-eval-and-print form))))
 
+;;; ---- the init file -----------------------------------------------------------------------------------
+;;; As on Genera, a user can keep a Lisp program that runs at startup: ~/.neogenera/init.lisp (or
+;;; $NEOGENERA_HOME/init.lisp).  It is loaded in CL-USER, once per process, by both the line Listener and the
+;;; window system (after the saved settings, so it can override them).  An error in it is reported and startup goes
+;;; on.  Opt out with the environment variable NG_NO_INIT, or --eval "(setq *init-file-enabled* nil)".
+
+(defvar *init-file-enabled* t "When NIL, LOAD-INIT-FILE does nothing.")
+(defvar *init-file-path* nil "When non-NIL, the init file to use instead of the default location.")
+(defvar *init-file-loaded* nil "Set once LOAD-INIT-FILE has run in this process.")
+(defvar *init-file-status* nil "What the last LOAD-INIT-FILE did: :loaded, :none, :disabled or (:error message).")
+
+(defun init-file-path ()
+  "The init file: *INIT-FILE-PATH*, else $NEOGENERA_HOME/init.lisp, else ~/.neogenera/init.lisp.  NIL without a home."
+  (or *init-file-path*
+      (let ((nh (getenv "NEOGENERA_HOME")) (home (getenv "HOME")))
+        (cond ((and nh (> (length nh) 0)) (%string-concat nh "/init.lisp"))
+              ((and home (> (length home) 0)) (%string-concat home "/.neogenera/init.lisp"))
+              (t nil)))))
+
+(defun load-init-file (&optional force)
+  "Load the init file in CL-USER.  Runs once per process unless FORCE.  Never signals: an error is printed and
+returned as (:error message).  Returns :loaded, :none (no such file), :disabled or :skipped (already loaded)."
+  (cond ((and *init-file-loaded* (not force)) :skipped)
+        ((and (not force) (or (not *init-file-enabled*) (getenv "NG_NO_INIT")))
+         (setq *init-file-loaded* t *init-file-status* :disabled))
+        (t
+         (setq *init-file-loaded* t)
+         (let ((path (init-file-path)))
+           (setq *init-file-status*
+                 (if (not (and path (probe-file path)))
+                     :none
+                     (handler-case (let ((*package* (find-package "CL-USER"))) (load path) :loaded)
+                       (error (e)
+                         (let ((msg (format nil "~A" e)))
+                           (format t "~&Error in init file ~A: ~A~%" path msg)
+                           (list :error msg))))))))))
+
 (defun ng-toplevel ()
   (setq *listener-running* t)
   (when (getenv "NG_NODEBUG") (setq *debugger-enabled* nil))
+  (load-init-file)
   (format t "~&NeoGenera ~A -- type :help for help, :quit to leave.~%" *ng-version*)
   (when (and (boundp '*world-saved*) (symbol-value '*world-saved*))
     (let ((w (symbol-value '*world-saved*)))

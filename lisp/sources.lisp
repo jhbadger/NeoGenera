@@ -102,6 +102,7 @@
     "lisp/asm/50-asm-editor.lisp"
     "lisp/docs/00-docs.lisp"
     "lisp/docs/10-viewer.lisp"
+    "lisp/docs/15-examiner.lisp"
     "lisp/docs/20-export.lisp"
     "lisp/docs/30-tutorial.lisp"
     "lisp/docs/40-api-docs.lisp"

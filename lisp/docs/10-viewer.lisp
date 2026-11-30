@@ -7,7 +7,8 @@
 
 (in-package :cl)
 
-(defclass doc-window (report-window) ())
+(defclass doc-window (report-window)
+  ((viewer :initarg :viewer :initform "Default" :accessor doc-window-viewer)))   ; the viewer's name (see :viewer)
 (defmethod window-word-wrap ((w doc-window)) t)
 
 ;; documents are read from the top: scroll all the way back (the draw clamps it)
@@ -160,34 +161,55 @@
 
 ;;; ---- windows -------------------------------------------------------------------------------------------
 
-(defun doc-window-title (topic)
-  (let ((d (and (not (member topic '(:contents :bookmarks))) (not (and (consp topic) (eq (car topic) :search))) (resolve-topic topic))))
-    (cond (d (%string-concat "Documentation: " (doc-title d)))
-          ((and (consp topic) (eq (car topic) :search)) (%string-concat "Documentation: search " (cdr topic)))
-          (t "Documentation"))))
+(defvar *current-viewer* "Default" "The name of the viewer that :doc and the other lookup commands show topics in.")
+
+(defun %special-topic-p (topic)
+  "True for the viewer's own pages: (:search . q), (:candidates strategy . q), (:overview . topic), (:toc . topic),
+(:private . name) and (:reselect)."
+  (and (consp topic) (keywordp (car topic))))
+
+(defun doc-window-title (topic &optional (viewer *current-viewer*))
+  (let* ((d (and (not (member topic '(:contents :bookmarks))) (not (%special-topic-p topic)) (resolve-topic topic)))
+         (tag (if (string= viewer "Default") "Documentation" (%string-concat "Documentation [" viewer "]"))))
+    (cond (d (%string-concat tag ": " (doc-title d)))
+          ((%special-topic-p topic) (%string-concat tag ": " (%special-topic-title topic)))
+          (t tag))))
 
 (defun doc-topic-producer (topic)
   (cond ((eq topic :contents) (contents-producer))
-        ((and (consp topic) (eq (car topic) :search)) (search-producer (cdr topic)))
+        ((%special-topic-p topic) (%special-topic-producer topic))
         (t (doc-producer topic))))
 
-(defun find-doc-window (wm) (dolist (w (wm-windows wm) nil) (when (typep w 'doc-window) (return w))))
+(defun doc-viewers (wm)
+  "The documentation windows (viewers) of WM, in window order."
+  (remove-if-not (lambda (w) (typep w 'doc-window)) (wm-windows wm)))
 
-(defun open-doc-window (wm topic)
-  (open-report wm (doc-window-title topic) (doc-topic-producer topic) :class 'doc-window :subject topic :w 84 :h 26))
+(defun find-doc-window (wm &optional name)
+  "The viewer called NAME (default: the current viewer), else any documentation window, else NIL."
+  (or (dolist (w (doc-viewers wm) nil) (when (string= (doc-window-viewer w) (or name *current-viewer*)) (return w)))
+      (and (null name) (car (doc-viewers wm)))))
+
+(defun open-doc-window (wm topic &optional (viewer *current-viewer*))
+  (open-report wm (doc-window-title topic viewer) (doc-topic-producer topic) :class 'doc-window :subject topic :w 84 :h 26
+               :initargs (list :viewer viewer)))
 
 (defun show-doc (topic &optional (wm *wm*))
-  "Show TOPIC in the documentation window (reusing the one the click came from)."
+  "Show TOPIC in the documentation window (reusing the one the click came from, else the current viewer)."
   (let ((w (cond ((typep *current-listener* 'doc-window) *current-listener*) (t (find-doc-window wm)))))
+    (note-candidate-list topic)
     (if w
-        (progn (report-navigate w (doc-topic-producer topic) topic (doc-window-title topic)) (wm-raise wm w) w)
+        (progn (report-navigate w (doc-topic-producer topic) topic (doc-window-title topic (doc-window-viewer w)))
+               (wm-raise wm w) w)
         (open-doc-window wm topic))))
 
 (defmethod window-key ((w doc-window) key)
   (let ((c (key-code key)) (m (key-mods key)))
     (cond ((and (eql c 98) (zerop m))
-           (bookmark-topic (rw-subject w))
-           (setf (wm-message (window-wm w)) (format nil "Bookmarked: ~A" (doc-window-title (rw-subject w)))) t)
+           (if (and (not (%special-topic-p (rw-subject w))) (resolve-topic (rw-subject w)))
+               (progn (bookmark-topic (rw-subject w))
+                      (setf (wm-message (window-wm w)) (format nil "Bookmarked: ~A" (window-title w))))
+               (setf (wm-message (window-wm w)) "Nothing to bookmark on this page"))
+           t)
           ((and (eql c 116) (zerop m)) (report-navigate w (contents-producer) :contents "Documentation: Contents") t)
           (t (call-next-method)))))
 
@@ -259,8 +281,9 @@
 (define-command (contents :documentation "Show the documentation contents page") () (show-doc :contents))
 (define-command (bookmark :documentation "Bookmark the topic shown in the documentation window") ()
   (let ((w (find-doc-window *wm*)))
-    (if w (progn (bookmark-topic (rw-subject w)) (format t "~&Bookmarked ~A~%" (doc-window-title (rw-subject w))))
-        (format t "~&No documentation window~%"))))
+    (cond ((null w) (format t "~&No documentation window~%"))
+          ((or (%special-topic-p (rw-subject w)) (not (resolve-topic (rw-subject w)))) (format t "~&Nothing to bookmark on this page~%"))
+          (t (bookmark-topic (rw-subject w)) (format t "~&Bookmarked ~A~%" (window-title w))))))
 (define-command (bookmarks :documentation "List documentation bookmarks") ()
   (if (null *doc-bookmarks*) (format t "~&No bookmarks~%")
       (dolist (b *doc-bookmarks*)
