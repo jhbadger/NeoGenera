@@ -46,7 +46,9 @@
               (:gefx 0) (:numeqfx 0) (:logandfx 0) (:logiorfx 0) (:logxorfx 0) (:remfx 0) (:modfx 0) (:ashfx 1)
               (:addfl 0) (:subfl 0) (:mulfl 0) (:divfl 0) (:ltfl 0) (:gtfl 0) (:lefl 0) (:gefl 0) (:numeqfl 0)
               (:fixtofl 0) (:carx 0) (:cdrx 0) (:svref 0) (:svrefx 0) (:svset 0) (:svsetx 0) (:schar 0)
-              (:chkfix 0) (:chktype 1) (:chkrange 1)))))
+              (:chkfix 0) (:chktype 1) (:chkrange 1)
+              ;; for the C/Pascal/Fortran toolkits: wrap an integer to a C type; check for the uninitialised marker
+              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1)))))
 
 (defun op-code (op) (cadr (assq op *opcodes*)))
 (defun op-nargs (op) (caddr (assq op *opcodes*)))
@@ -56,8 +58,8 @@
     ((:const :lref :fref :gref :gfun :dup) 1)
     ((:lset :gset :pop :jnil :jnnil :bind :ret :retv :cons :eq :add :sub :lt :gt :le :ge :numeq :boxset
       :mul :addfx :subfx :mulfx :ltfx :gtfx :lefx :gefx :numeqfx :logandfx :logiorfx :logxorfx :remfx :modfx
-      :addfl :subfl :mulfl :divfl :ltfl :gtfl :lefl :gefl :numeqfl :svref :svrefx :schar) -1)
-    ((:svset :svsetx) -2)
+      :addfl :subfl :mulfl :divfl :ltfl :gtfl :lefl :gefl :numeqfl :svref :svrefx :schar :caref :carefagg :cdiv :crem) -1)
+    ((:svset :svsetx :caset) -2)
     ((:call :tailcall) (- (car args)))
     (:closure (- 1 (cadr args)))
     (:slide (- (car args)))
@@ -65,4 +67,6 @@
 
 (defparameter *inline-ops*
   '((car :car 1) (cdr :cdr 1) (cons :cons 2) (eq :eq 2) (not :not 1) (null :not 1)
-    (+ :add 2) (* :mul 2) (- :sub 2) (< :lt 2) (> :gt 2) (<= :le 2) (>= :ge 2) (= :numeq 2)))
+    (+ :add 2) (* :mul 2) (- :sub 2) (< :lt 2) (> :gt 2) (<= :le 2) (>= :ge 2) (= :numeq 2)
+    ;; the C toolkit's array access and integer division (the instructions fall back to the functions of these names)
+    (%cr-aref :caref 2) (%cr-aref-agg :carefagg 2) (%cr-aset :caset 3) (%cr-div :cdiv 2) (%cr-rem :crem 2)))

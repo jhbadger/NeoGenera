@@ -529,6 +529,7 @@ PRIM(p_make_code) {
   SLOT(c, C_NAME) = argv[0]; SLOT(c, C_NREQ) = argv[1]; SLOT(c, C_NOPT) = argv[2];
   SLOT(c, C_REST) = argv[3]; SLOT(c, C_INSTRS) = bytes; SLOT(c, C_CONSTS) = argv[5];
   SLOT(c, C_ARGLIST) = argv[6];
+  vm_quicken(c);
   return c;
 }
 PRIM(p_code_parts) {

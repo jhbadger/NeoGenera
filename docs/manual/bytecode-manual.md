@@ -392,6 +392,9 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(add)` | `( a b -- sum )` | A + B with a fixnum fast path; any numbers. |
 | `(sub)` | `( a b -- diff )` | A - B with a fixnum fast path; any numbers. |
 | `(mul)` | `( a b -- prod )` | A * B with a fixnum fast path; any numbers. |
+| `(wrap type)` | `( x -- y )` | Wrap the integer X to the C integer type TYPE (s8 u8 s16 u16 s32 u32 s64 u64) by two's-complement truncation; a fixnum is converted inline, a bignum calls the wrapping function.  Used by the C, Pascal and Fortran toolkits. |
+| `(cdiv)` | `( a b -- q )` | The C toolkit's integer division, truncating toward zero (%CR-DIV): two fixnums with a non-zero divisor inline, everything else calls %CR-DIV. |
+| `(crem)` | `( a b -- r )` | The C toolkit's integer remainder (%CR-REM): two fixnums with a non-zero divisor inline, everything else calls %CR-REM. |
 
 ### Fixnum operations
 
@@ -436,6 +439,10 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(svref)` | `( v i -- x )` | AREF of a vector and one subscript; a simple vector in range takes the fast path, anything else generic AREF. |
 | `(svset)` | `( v i x -- x )` | Store X at subscript I of V (the generic (setf aref) when V is not a simple vector in range); leave X. |
 | `(schar)` | `( s i -- c )` | The character at subscript I of the string S. |
+| `(ixchk lo hi function name)` | `( i -- offset )` | Check the array subscript I against LO..HI (HI NIL: no upper bound) and rebase it: a fixnum in range becomes I-LO inline; anything else becomes (FUNCTION I LO HI NAME), which signals the error.  Used by the Pascal and Fortran toolkits. |
+| `(caref)` | `( array index -- element )` | The C toolkit's checked array read (%CR-AREF): an in-range element that is not a symbol is read inline, everything else calls %CR-AREF. |
+| `(carefagg)` | `( array index -- element )` | The C toolkit's read of an aggregate element, with no uninitialised check (%CR-AREF-AGG); same inline fast path. |
+| `(caset)` | `( array index value -- value )` | The C toolkit's checked array write (%CR-ASET): an in-range store over a non-symbol is done inline, everything else calls %CR-ASET. |
 | `(svrefx)` | `( v i -- x )` | SVREF with the vector, the index and the range all trusted.  Only in a routine declared (:unsafe). |
 | `(svsetx)` | `( v i x -- x )` | SVSET with everything trusted.  Only in a routine declared (:unsafe). |
 
@@ -446,6 +453,7 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(chkfix)` | `( x -- x )` | Signal a type error unless X is a fixnum.  Afterwards the assembler knows X is a fixnum. |
 | `(chktype type)` | `( x -- x )` | Signal a type error unless X has TYPE: fixnum integer double-float real number cons list symbol null string simple-vector character. |
 | `(chkrange lo hi)` | `( x -- x )` | Signal a type error unless X is a fixnum between LO and HI.  Afterwards X is a known fixnum. |
+| `(chkundef marker function name)` | `( x -- x )` | If X is MARKER (a toolkit's "no value yet" symbol), call FUNCTION with NAME, which signals the error; otherwise leave X.  Used by the C, Pascal and Fortran toolkits. |
 
 
 ## See also

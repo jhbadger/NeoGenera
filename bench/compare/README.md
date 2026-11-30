@@ -48,7 +48,12 @@ comparison), so for steadier native numbers multiply the size (e.g. `mandel` N b
   number of "calls", but it measures loop/array speed rather than call speed.
 - **C** `fib`: gcc -O2 partly unrolls the recursion, so native `fib` is flattered compared with the other kernels.
 - Native gfortran, fpc and SBCL were **not available** where these were written; only gcc (C) was run natively. The
-  Pascal/FORTRAN/Lisp sources run and agree under NeoGenera but have not been compiled by fpc/gfortran/sbcl yet.
+  Pascal/FORTRAN/Lisp sources run and agree under NeoGenera. (gfortran, fpc and sbcl have since been run natively by the user.)
+- **SBCL arguments.** `sbcl --script file args` does not reliably leave the script name in `*posix-argv*`, which the first version
+  of `common.lisp` relied on; every SBCL run then used the program's default size and reported ~0 s. The arguments now travel in
+  the environment variable `BENCH_ARGS` (falling back to the trailing integers of `*posix-argv*`), each program prints an `ARGS ...`
+  line, and `run-all.sh native lisp` marks a run `FAILED` when that line differs from `sizes.txt`. If in doubt:
+  `echo '(print sb-ext:*posix-argv*)' > /tmp/a.lisp; sbcl --script /tmp/a.lisp 1 2`.
 
 ## Compiler finding (NeoGenera)
 

@@ -189,11 +189,38 @@
                             (:string 9) (:svec 10) (:char 11)
                             (t (error "gen: no check for the type ~S" ty)))))))
 
+(defparameter *wrap-ops*
+  '((%cr-s8 . 0) (%cr-u8 . 1) (%cr-s16 . 2) (%cr-u16 . 3) (%cr-s32 . 4) (%cr-u32 . 5) (%cr-s64 . 6) (%cr-u64 . 7))
+  "Functions of the C toolkit that wrap an integer to a C type; one argument compiles to the WRAP instruction.")
+
 (defun gen-call (node tail &optional plain notail)
   ;; PLAIN: a real call even to an open-coded function; NOTAIL: a call in tail position is not merged into a jump
   ;; (DEBUG 3), so the caller stays on the stack for the debugger.
   (let* ((fn (cadr node)) (args (cddr node)) (n (length args)))
     (cond (plain (gen-plain-call fn args n tail notail))
+          ((and (eq (car fn) :gfun) (= n 1) (assq (cadr fn) *wrap-ops*))
+           (gen (car args) nil)
+           (emit :wrap (cdr (assq (cadr fn) *wrap-ops*)))
+           (finish tail))
+          ((and (eq (car fn) :gfun) (eq (cadr fn) '%index-check) (= n 5) (every (lambda (a) (eq (car a) :const)) (cdr args))
+                (typep (cadr (cadr args)) 'fixnum) (or (null (cadr (caddr args))) (typep (cadr (caddr args)) 'fixnum))
+                (symbolp (cadr (cadddr args))))
+           ;; (%index-check subscript lo hi 'function 'name): a subscript check with literal bounds
+           (gen (car args) nil)
+           (emit :ixchk (const-index (cons (cadr (cadr args)) (cons (cadr (caddr args)) (cons (cadr (cadddr args)) (cadr (car (cddddr args))))))))
+           (finish tail))
+          ((and (eq (car fn) :gfun) (eq (cadr fn) '%pidx) (= n 3) (eq (car (cadr args)) :const) (eq (car (caddr args)) :const)
+                (typep (cadr (cadr args)) 'fixnum) (typep (cadr (caddr args)) 'fixnum))
+           ;; Pascal's (%pidx subscript lo hi) with literal bounds
+           (gen (car args) nil)
+           (emit :ixchk (const-index (cons (cadr (cadr args)) (cons (cadr (caddr args)) (cons '%pidx4 nil)))))
+           (finish tail))
+          ((and (eq (car fn) :gfun) (eq (cadr fn) '%chk-undefined) (= n 4)
+                (every (lambda (a) (eq (car a) :const)) (cdr args)) (symbolp (cadr (cadr args))) (symbolp (cadr (caddr args))))
+           ;; (%chk-undefined value 'marker 'function 'name): the toolkits' check for a variable with no value yet
+           (gen (car args) nil)
+           (emit :chkundef (const-index (cons (cadr (cadr args)) (cons (cadr (caddr args)) (cadr (cadddr args))))))
+           (finish tail))
           ((and (eq (car fn) :gfun) (inline-spec (cadr fn) n))
            (dolist (a args) (gen a nil))
            (emit (cadr (inline-spec (cadr fn) n)))

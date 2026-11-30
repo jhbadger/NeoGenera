@@ -123,6 +123,18 @@
 
 (defun compiled-eval (form) (funcall (%compile-toplevel form)))
 
+(defun %index-check (value lo hi function name)
+  "The zero-based offset of the subscript VALUE of an array dimension LO..HI (HI NIL: no upper bound); a subscript that is
+not an integer in range is passed to FUNCTION with LO, HI and NAME, which signals the error.  The Pascal and Fortran
+toolkits check every subscript through this; with literal bounds the compiler turns it into the IXCHK instruction."
+  (if (and (typep value 'fixnum) (>= value lo) (or (null hi) (<= value hi))) (- value lo) (funcall function value lo hi name)))
+
+(defun %chk-undefined (value marker function name)
+  "VALUE, unless it is MARKER (a toolkit's \"no value yet\" symbol): then FUNCTION is called with NAME to signal the error.
+The C, Pascal and Fortran toolkits read every variable through this; the compiler turns a call whose last three
+arguments are quoted symbols into the single CHKUNDEF instruction."
+  (if (eq value marker) (funcall function name) value))
+
 (defun compile (name &optional definition)
   (let* ((def (or definition (and name (symbol-function name))))
          (fn (cond ((and (consp def) (eq (car def) 'lambda))

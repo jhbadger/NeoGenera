@@ -53,10 +53,7 @@
 
 (defmacro %cchk (form name)
   "FORM's value, which must not be the uninitialised marker."
-  (let ((v (if (symbolp form) form (gensym "V"))))
-    (if (symbolp form)
-        `(if (eq ,v '%cundef) (%cr-undef ,name) ,v)
-        `(let ((,v ,form)) (if (eq ,v '%cundef) (%cr-undef ,name) ,v)))))
+  `(%chk-undefined ,form '%cundef '%cr-undef ,name))
 
 (defun %cr-check-value (v what)
   (cond ((eq v '%cundef) (%crerror "~A is used before it has been given a value" what))

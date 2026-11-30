@@ -42,17 +42,103 @@ static void vm_enter(int n) {
   vfp++;
 }
 
+/* Call the Lisp function NAME (in CL) on the top N stack values, which stay where they are; the result is returned.
+   The slow path of the toolkit instructions (WRAP, CAREF ...). */
+static Obj slow_call(const char *name, int n) {
+  Obj fn = SYM_FUNC(intern(name, PKG_CL));
+  PUSH(fn);
+  for (int k = 0; k < n; k++) { Obj x = vstack[vsp - n - 1]; PUSH(x); }
+  return apply_stack(n);
+}
+
+/* the Lisp function that wraps an integer to the C type K (slow path of OP_WRAP) */
+static Obj wrap_fn(int k) {
+  static const char *const names[] = { "%CR-S8", "%CR-U8", "%CR-S16", "%CR-U16", "%CR-S32", "%CR-U32", "%CR-S64", "%CR-U64" };
+  return SYM_FUNC(intern(names[k], PKG_CL));
+}
+
+/* ---- quickening: fused instruction sequences ----
+   Each code object carries a second instruction array, C_QINSTRS, of the same length as C_INSTRS.  vm_quicken replaces
+   the first word of some sequences by one of the internal opcodes below; the words that follow stay as they were, so
+   the fused instruction reads its operands from where the originals were and advances PC past the whole sequence.
+   Because nothing moves, jump targets and the pcs saved in frames are the same in both arrays, and a jump into the
+   middle of a sequence simply runs the original instructions.  The compare-and-jump forms are for JNIL only. */
+#define CMPKINDS(X) \
+  X(LT, OP_LT, <, 0) X(GT, OP_GT, >, 0) X(LE, OP_LE, <=, 0) X(GE, OP_GE, >=, 0) X(NUMEQ, OP_NUMEQ, ==, 0) \
+  X(LTFX, OP_LTFX, <, 1) X(GTFX, OP_GTFX, >, 1) X(LEFX, OP_LEFX, <=, 1) X(GEFX, OP_GEFX, >=, 1) X(NUMEQFX, OP_NUMEQFX, ==, 1) \
+  X(LTFL, OP_LTFL, <, 2) X(GTFL, OP_GTFL, >, 2) X(LEFL, OP_LEFL, <=, 2) X(GEFL, OP_GEFL, >=, 2) X(NUMEQFL, OP_NUMEQFL, ==, 2)
+enum {
+  QLREF2 = OP_COUNT,                                    /* LREF a  LREF b */
+  QLREFC,                                               /* LREF a  CONST k */
+  QLREFRET,                                             /* LREF a  RET */
+  QLK_ADD, QLK_SUB, QLK_ADDFX, QLK_SUBFX,               /* LREF a  CONST k  ADD|SUB|ADDFX|SUBFX */
+  QLREF3,                                               /* LREF a  LREF b  LREF c */
+  QSETLOC,                                              /* DUP  LSET a  POP: an assignment whose value is not used */
+  QCONSTPOP,                                            /* CONST k  POP: nothing */
+  QSLIDE_POP, QSLIDE2, QSLIDE3,                         /* SLIDE a  POP | SLIDE a  SLIDE b | SLIDE a  SLIDE b  SLIDE c */
+  Q_CMP0,
+#define X(name, bop, op, kind) QJ_##name, QJLC_##name, QJLL_##name,
+  CMPKINDS(X)                                           /* CMP JNIL | LREF CONST CMP JNIL | LREF LREF CMP JNIL */
+#undef X
+  Q_COUNT
+};
+#define SLOW_LT(a, b) (num_cmp(a, b) < 0)
+#define SLOW_GT(a, b) (num_cmp(a, b) > 0)
+#define SLOW_LE(a, b) (num_cmp(a, b) <= 0)
+#define SLOW_GE(a, b) (num_cmp(a, b) >= 0)
+#define SLOW_NUMEQ(a, b) num_equal(a, b)
+#define CT_0(name, op, a, b) ((FIXP(a) && FIXP(b)) ? ((SObj)(a) op (SObj)(b)) : \
+    (FLONUMP(a) && FLONUMP(b)) ? (flonum_value_i(a) op flonum_value_i(b)) : (OUT(), SLOW_##name(a, b)))
+#define CT_1(name, op, a, b) ((SObj)(a) op (SObj)(b))
+#define CT_2(name, op, a, b) (flonum_value_i(a) op flonum_value_i(b))
+#define CT(kind, name, op, a, b) CT_##kind(name, op, a, b)
+
+/* The interpreter loop keeps the value-stack pointer (SP), the stack base (STK) and the stack limit in locals: the
+   compiler cannot keep the globals VSP/VSTACK in registers, because every store through a pointer might alias them
+   (the build uses -fno-strict-aliasing).  Inside this function VSP and VSTACK name the locals.  The rules:
+     OUT()   before anything that may read the value stack, signal an error, collect garbage or run Lisp: stores SP
+             in the global VSP;
+     RELOAD() after such a call (and after a process switch): reloads SP, STK and the frame state from the globals.
+   RELOAD_FRAME() reloads only the frame state (code, constants, base, pc); the VM's own call and return use it. */
+static inline void vm_store_vsp(int v) { vsp = v; }
+static inline int vm_load_vsp(void) { return vsp; }
+static inline Obj *vm_load_vstack(void) { return vstack; }
+static inline int vm_load_splim(void) { return vstack_size - 8; }
+static void vm_exhausted(int sp) { vsp = sp; lisp_error("value stack exhausted"); }
+
+#define vsp sp
+#define vstack stk
+#undef PUSH
+#define PUSH(x) do { if (sp >= splim) vm_exhausted(sp); stk[sp++] = (x); } while (0)
+#define OUT() vm_store_vsp(sp)
+
 static Obj vm_execute(int stop_vfp) {
   VFrame *fr;
-  Obj closure, code, *consts;
+  Obj closure, code, *consts, *stk;
   int32_t *ip;
-  int base, pc;
+  int base, pc, sp, splim;
   Obj r;
 
-#define RELOAD() do { \
+#define RELOAD_FRAME() do { \
     fr = &vframes[vfp - 1]; closure = fr->closure; code = SLOT(closure, 0); \
-    ip = (int32_t *)NSTR_DATA(SLOT(code, C_INSTRS)); consts = &SLOT(SLOT(code, C_CONSTS), 0); \
+    ip = (int32_t *)NSTR_DATA(SLOT(code, C_QINSTRS)); consts = &SLOT(SLOT(code, C_CONSTS), 0); \
     base = fr->base; pc = fr->pc; } while (0)
+#define RELOAD() do { sp = vm_load_vsp(); stk = vm_load_vstack(); splim = vm_load_splim(); RELOAD_FRAME(); } while (0)
+/* a call to a closure that takes exactly N required arguments: push its frame inline (anything else: VM_ENTER) */
+#define ENTER_CLOSURE(fnv, n) do { \
+    Obj fn_ = (fnv), code_ = SLOT(fn_, 0); \
+    if ((n) == UNFIX(SLOT(code_, C_NREQ)) && SLOT(code_, C_NOPT) == FIX(0) && SLOT(code_, C_REST) == NIL \
+        && vfp < ng_vfp_limit && sp <= ng_vsp_limit) { \
+      VFrame *nf_ = &vframes[vfp++]; nf_->closure = fn_; nf_->pc = 0; nf_->base = sp - (n); nf_->spsp = spsp; \
+      RELOAD_FRAME(); \
+    } else { OUT(); vm_enter(n); RELOAD(); } } while (0)
+/* the GC safe point at a call: the profiler, the collector and the process scheduler */
+#define SAFEPOINT() do { \
+    fr->pc = pc; \
+    if (__builtin_expect(prof_pending || gc_pending || ng_attention, 0)) { \
+      if (prof_pending) { OUT(); prof_record(); } \
+      if (gc_pending && !gc_inhibit) { OUT(); gc(); RELOAD(); } \
+      if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); } } } while (0)
 
   RELOAD();
   for (;;) {
@@ -64,21 +150,21 @@ static Obj vm_execute(int stop_vfp) {
     case OP_GREF: {
       Obj s = consts[ip[pc++]];
       Obj v = SYM_VALUE(s);
-      if (v == UNBOUND) lisp_error("The variable %s is unbound", STR_C(SYM_NAME(s)));
+      if (v == UNBOUND) { OUT(); lisp_error("The variable %s is unbound", STR_C(SYM_NAME(s))); }
       PUSH(v);
       break;
     }
     case OP_GSET: {
       Obj s = consts[ip[pc++]];
-      if (UNFIX(SYM_FLAGS(s)) & SF_CONSTANT) lisp_error("Cannot assign to the constant %s", STR_C(SYM_NAME(s)));
+      if (UNFIX(SYM_FLAGS(s)) & SF_CONSTANT) { OUT(); lisp_error("Cannot assign to the constant %s", STR_C(SYM_NAME(s))); }
       SYM_VALUE(s) = vstack[--vsp]; WB(s, SYM_VALUE(s));
       break;
     }
     case OP_GFUN: {
       Obj s = consts[ip[pc++]];
       Obj f = SYM_FUNC(s);
-      if (f == NIL) lisp_error("The function %s is undefined", STR_C(SYM_NAME(s)));
-      if (CONSP(f)) lisp_error("%s is a macro, not a function", STR_C(SYM_NAME(s)));
+      if (f == NIL) { OUT(); lisp_error("The function %s is undefined", STR_C(SYM_NAME(s))); }
+      if (CONSP(f)) { OUT(); lisp_error("%s is a macro, not a function", STR_C(SYM_NAME(s))); }
       PUSH(f);
       break;
     }
@@ -88,8 +174,8 @@ static Obj vm_execute(int stop_vfp) {
       int t = ip[pc];
       if (t < pc && (prof_pending || ng_attention)) {
         fr->pc = pc;
-        if (prof_pending) prof_record();
-        if (ng_attention && !gc_inhibit) { proc_attention(); RELOAD(); }
+        if (prof_pending) { OUT(); prof_record(); }
+        if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); }
       }
       pc = t;
       break;
@@ -98,12 +184,10 @@ static Obj vm_execute(int stop_vfp) {
     case OP_JNNIL: { int t = ip[pc++]; if (vstack[--vsp] != NIL) pc = t; break; }
     case OP_CALL: {
       int n = ip[pc++];
-      fr->pc = pc;
-      if (prof_pending) prof_record();
-      if (gc_pending && !gc_inhibit) { gc(); RELOAD(); }
-      if (ng_attention && !gc_inhibit) { proc_attention(); RELOAD(); }
+      SAFEPOINT();
       Obj fn = vstack[vsp - n - 1];
-      if (IS_TYPE(fn, T_CLOSURE)) { vm_enter(n); RELOAD(); break; }
+      if (IS_TYPE(fn, T_CLOSURE)) { ENTER_CLOSURE(fn, n); break; }
+      OUT();
       r = apply_stack(n);
       RELOAD();
       PUSH(r);
@@ -111,20 +195,17 @@ static Obj vm_execute(int stop_vfp) {
     }
     case OP_TAILCALL: {
       int n = ip[pc++];
-      fr->pc = pc;
-      if (prof_pending) prof_record();
-      if (gc_pending && !gc_inhibit) { gc(); RELOAD(); }
-      if (ng_attention && !gc_inhibit) { proc_attention(); RELOAD(); }
+      SAFEPOINT();
       Obj fn = vstack[vsp - n - 1];
       if (IS_TYPE(fn, T_CLOSURE)) {
         int dst = base - 1;
         memmove(&vstack[dst], &vstack[vsp - n - 1], (size_t)(n + 1) * sizeof(Obj));
         vsp = dst + n + 1;
         vfp--;
-        vm_enter(n);
-        RELOAD();
+        ENTER_CLOSURE(fn, n);
         break;
       }
+      OUT();
       r = apply_stack(n);
       RELOAD();
       goto do_return;                   /* preserves multiple values */
@@ -135,15 +216,16 @@ static Obj vm_execute(int stop_vfp) {
     do_return:
       vsp = base - 1;
       vfp--;
-      if (vfp == stop_vfp) return r;
+      if (vfp == stop_vfp) { OUT(); return r; }
       PUSH(r);
-      RELOAD();
+      RELOAD_FRAME();
       break;
     case OP_RETV:                       /* return, keeping the multiple values left by the preceding call */
       r = vstack[--vsp];
       goto do_return;
     case OP_CLOSURE: {
       int k = ip[pc++], n = ip[pc++];
+      OUT();
       Obj c = make_obj(T_CLOSURE, (size_t)(1 + n));
       SLOT(c, 0) = consts[k];
       for (int i = 0; i < n; i++) SLOT(c, 1 + i) = vstack[vsp - n + i];
@@ -151,45 +233,49 @@ static Obj vm_execute(int stop_vfp) {
       PUSH(c);
       break;
     }
-    case OP_BOX: vstack[vsp - 1] = cons(vstack[vsp - 1], NIL); break;
+    case OP_BOX: OUT(); vstack[vsp - 1] = cons(vstack[vsp - 1], NIL); break;
     case OP_UNBOX: vstack[vsp - 1] = CAR(vstack[vsp - 1]); break;
     case OP_BOXSET: { Obj v = vstack[--vsp]; Obj b = vstack[vsp - 1]; CAR(b) = v; WB(b, v); vstack[vsp - 1] = v; break; }
-    case OP_BIND: { Obj s = consts[ip[pc++]]; dynbind(s, vstack[--vsp]); break; }
-    case OP_UNBIND: { int n = ip[pc++]; unbind_to(spsp - n); break; }
+    case OP_BIND: { Obj s = consts[ip[pc++]]; OUT(); dynbind(s, vstack[--vsp]); break; }
+    case OP_UNBIND: { int n = ip[pc++]; OUT(); unbind_to(spsp - n); break; }
     case OP_SLIDE: { int n = ip[pc++]; Obj top = vstack[vsp - 1]; vsp -= n; vstack[vsp - 1] = top; break; }
-    case OP_CAR: { Obj v = vstack[vsp - 1]; vstack[vsp - 1] = CONSP(v) ? CAR(v) : car_of(v); break; }
-    case OP_CDR: { Obj v = vstack[vsp - 1]; vstack[vsp - 1] = CONSP(v) ? CDR(v) : cdr_of(v); break; }
-    case OP_CONS: { Obj d = vstack[--vsp]; vstack[vsp - 1] = cons(vstack[vsp - 1], d); break; }
+    case OP_CAR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CAR(v); else { OUT(); vstack[vsp - 1] = car_of(v); } break; }
+    case OP_CDR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CDR(v); else { OUT(); vstack[vsp - 1] = cdr_of(v); } break; }
+    case OP_CONS: { Obj d = vstack[--vsp]; OUT(); vstack[vsp - 1] = cons(vstack[vsp - 1], d); break; }
     case OP_EQ: { Obj b = vstack[--vsp]; vstack[vsp - 1] = BOOL(vstack[vsp - 1] == b); break; }
     case OP_NOT: vstack[vsp - 1] = BOOL(vstack[vsp - 1] == NIL); break;
     case OP_ADD: {
       Obj b = vstack[--vsp], a = vstack[vsp - 1], s;
       if (FIXP(a) && FIXP(b) && !__builtin_add_overflow((SObj)a, (SObj)b, (SObj *)&s)) vstack[vsp - 1] = s;
-      else vstack[vsp - 1] = num_add(a, b);
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) + flonum_value_i(b)); }
+      else { OUT(); vstack[vsp - 1] = num_add(a, b); }
       break;
     }
     case OP_SUB: {
       Obj b = vstack[--vsp], a = vstack[vsp - 1], s;
       if (FIXP(a) && FIXP(b) && !__builtin_sub_overflow((SObj)a, (SObj)b, (SObj *)&s)) vstack[vsp - 1] = s;
-      else vstack[vsp - 1] = num_sub(a, b);
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) - flonum_value_i(b)); }
+      else { OUT(); vstack[vsp - 1] = num_sub(a, b); }
       break;
     }
 #define CMPOP(OPC, OP) \
     case OPC: { Obj b = vstack[--vsp], a = vstack[vsp - 1]; \
       if (FIXP(a) && FIXP(b)) { vstack[vsp - 1] = BOOL((SObj)a OP (SObj)b); } \
-      else { vstack[vsp - 1] = BOOL(num_cmp(a, b) OP 0); } \
+      else if (FLONUMP(a) && FLONUMP(b)) { vstack[vsp - 1] = BOOL(flonum_value_i(a) OP flonum_value_i(b)); } \
+      else { OUT(); vstack[vsp - 1] = BOOL(num_cmp(a, b) OP 0); } \
       break; }
     CMPOP(OP_LT, <)
     CMPOP(OP_GT, >)
     CMPOP(OP_LE, <=)
     CMPOP(OP_GE, >=)
     case OP_NUMEQ: { Obj b = vstack[--vsp], a = vstack[vsp - 1];
-      vstack[vsp - 1] = (FIXP(a) && FIXP(b)) ? BOOL(a == b) : BOOL(num_equal(a, b));
+      if (FIXP(a) && FIXP(b)) vstack[vsp - 1] = BOOL(a == b); else { OUT(); vstack[vsp - 1] = BOOL(num_equal(a, b)); }
       break; }
     case OP_MUL: {
       Obj b = vstack[--vsp], a = vstack[vsp - 1]; SObj p;
       if (FIXP(a) && FIXP(b) && !__builtin_mul_overflow(UNFIX(a), UNFIX(b), &p) && FIX_FITS(p)) vstack[vsp - 1] = FIX(p);
-      else vstack[vsp - 1] = num_mul(a, b);
+      else if (FLONUMP(a) && FLONUMP(b)) { OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) * flonum_value_i(b)); }
+      else { OUT(); vstack[vsp - 1] = num_mul(a, b); }
       break;
     }
     /* ---- specialised operations (operand types established by the compiler) ---- */
@@ -205,13 +291,13 @@ static Obj vm_execute(int stop_vfp) {
     case OP_LOGXORFX: { Obj b = vstack[--vsp]; vstack[vsp - 1] ^= b; break; }
     case OP_REMFX: {
       SObj y = UNFIX(vstack[--vsp]);
-      if (y == 0) lisp_error("Division by zero");
+      if (y == 0) { OUT(); lisp_error("Division by zero"); }
       vstack[vsp - 1] = FIX(UNFIX(vstack[vsp - 1]) % y);
       break;
     }
     case OP_MODFX: {
       SObj y = UNFIX(vstack[--vsp]);
-      if (y == 0) lisp_error("Division by zero");
+      if (y == 0) { OUT(); lisp_error("Division by zero"); }
       SObj r = UNFIX(vstack[vsp - 1]) % y;
       if (r != 0 && ((r < 0) != (y < 0))) r += y;
       vstack[vsp - 1] = FIX(r);
@@ -224,31 +310,31 @@ static Obj vm_execute(int stop_vfp) {
       else { int s = -k > 63 ? 63 : -k; vstack[vsp - 1] = (Obj)((uint64_t)((SObj)w >> s) & ~(uint64_t)7); }
       break;
     }
-    case OP_ADDFL: { Obj b = vstack[--vsp]; vstack[vsp - 1] = make_flonum(flonum_value(vstack[vsp - 1]) + flonum_value(b)); break; }
-    case OP_SUBFL: { Obj b = vstack[--vsp]; vstack[vsp - 1] = make_flonum(flonum_value(vstack[vsp - 1]) - flonum_value(b)); break; }
-    case OP_MULFL: { Obj b = vstack[--vsp]; vstack[vsp - 1] = make_flonum(flonum_value(vstack[vsp - 1]) * flonum_value(b)); break; }
+    case OP_ADDFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) + flonum_value_i(b)); break; }
+    case OP_SUBFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) - flonum_value_i(b)); break; }
+    case OP_MULFL: { Obj b = vstack[--vsp]; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) * flonum_value_i(b)); break; }
     case OP_DIVFL: {
-      double d = flonum_value(vstack[--vsp]);
-      if (d == 0.0) lisp_error("Division by zero");
-      vstack[vsp - 1] = make_flonum(flonum_value(vstack[vsp - 1]) / d);
+      double d = flonum_value_i(vstack[--vsp]);
+      if (d == 0.0) { OUT(); lisp_error("Division by zero"); }
+      OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(vstack[vsp - 1]) / d);
       break;
     }
-#define CMPFL(OPC, OP) case OPC: { double b = flonum_value(vstack[--vsp]); vstack[vsp - 1] = BOOL(flonum_value(vstack[vsp - 1]) OP b); break; }
+#define CMPFL(OPC, OP) case OPC: { double b = flonum_value_i(vstack[--vsp]); vstack[vsp - 1] = BOOL(flonum_value_i(vstack[vsp - 1]) OP b); break; }
     CMPFL(OP_LTFL, <) CMPFL(OP_GTFL, >) CMPFL(OP_LEFL, <=) CMPFL(OP_GEFL, >=) CMPFL(OP_NUMEQFL, ==)
-    case OP_FIXTOFL: vstack[vsp - 1] = make_flonum((double)UNFIX(vstack[vsp - 1])); break;
+    case OP_FIXTOFL: OUT(); vstack[vsp - 1] = make_flonum_fast((double)UNFIX(vstack[vsp - 1])); break;
     case OP_CARX: vstack[vsp - 1] = CAR(vstack[vsp - 1]); break;
     case OP_CDRX: vstack[vsp - 1] = CDR(vstack[vsp - 1]); break;
     case OP_SVREF: {                    /* AREF / SVREF on one subscript; anything but a simple vector goes the generic way */
       Obj i = vstack[--vsp], x = vstack[vsp - 1];
       if (VECTORP(x) && FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(x)) vstack[vsp - 1] = SLOT(x, UNFIX(i));
-      else vstack[vsp - 1] = ng_aref2(x, i);
+      else { OUT(); vstack[vsp - 1] = ng_aref2(x, i); }
       break;
     }
     case OP_SVREFX: { Obj i = vstack[--vsp]; vstack[vsp - 1] = SLOT(vstack[vsp - 1], UNFIX(i)); break; }
     case OP_SVSET: {
       Obj x = vstack[--vsp], i = vstack[vsp - 1], v = vstack[vsp - 2];
       if (VECTORP(v) && FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(v)) { SLOT(v, UNFIX(i)) = x; WB(v, x); }
-      else x = ng_aset3(v, i, x);
+      else { OUT(); x = ng_aset3(v, i, x); }
       vsp--; vstack[vsp - 1] = x;
       break;
     }
@@ -261,16 +347,16 @@ static Obj vm_execute(int stop_vfp) {
     case OP_SCHAR: {
       Obj i = vstack[--vsp], s = vstack[vsp - 1];
       if (STRINGP(s) && FIXP(i) && (uint64_t)UNFIX(i) < str_len(s)) vstack[vsp - 1] = MK_CHAR(str_ref(s, (size_t)UNFIX(i)));
-      else vstack[vsp - 1] = ng_aref2(s, i);
+      else { OUT(); vstack[vsp - 1] = ng_aref2(s, i); }
       break;
     }
-    case OP_CHKFIX: if (!FIXP(vstack[vsp - 1])) type_error("FIXNUM", vstack[vsp - 1]); break;
+    case OP_CHKFIX: if (!FIXP(vstack[vsp - 1])) { OUT(); type_error("FIXNUM", vstack[vsp - 1]); } break;
     case OP_CHKRANGE: {
       Obj c = consts[ip[pc++]], x = vstack[vsp - 1];
       if (!FIXP(x) || (SObj)x < (SObj)CAR(c) || (SObj)x > (SObj)CDR(c)) {
         char what[96];
         snprintf(what, sizeof what, "(INTEGER %ld %ld)", (long)UNFIX(CAR(c)), (long)UNFIX(CDR(c)));
-        type_error(what, x);
+        OUT(); type_error(what, x);
       }
       break;
     }
@@ -294,15 +380,150 @@ static Obj vm_execute(int stop_vfp) {
       if (!ok) {
         static const char *const names[] = { "FIXNUM", "INTEGER", "DOUBLE-FLOAT", "REAL", "NUMBER", "CONS", "LIST", "SYMBOL",
                                              "NULL", "STRING", "SIMPLE-VECTOR", "CHARACTER" };
-        type_error(tc >= 0 && tc < TC_COUNT ? names[tc] : "?", v);
+        OUT(); type_error(tc >= 0 && tc < TC_COUNT ? names[tc] : "?", v);
       }
       break;
     }
+    case QLREF2: { int a = ip[pc], b = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(stk[base + b]); break; }
+    case QLREFC: { int a = ip[pc], k = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(consts[k]); break; }
+    case QLREF3: { int a = ip[pc], b = ip[pc + 2], c = ip[pc + 4]; pc += 5;
+      PUSH(stk[base + a]); PUSH(stk[base + b]); PUSH(stk[base + c]); break; }
+    case QSETLOC: { stk[base + ip[pc + 1]] = stk[sp - 1]; sp--; pc += 3; break; }
+    case QCONSTPOP: pc += 2; break;
+    case QSLIDE_POP: sp -= ip[pc] + 1; pc += 2; break;
+    case QSLIDE2: { Obj top = stk[sp - 1]; sp -= ip[pc] + ip[pc + 2]; stk[sp - 1] = top; pc += 3; break; }
+    case QSLIDE3: { Obj top = stk[sp - 1]; sp -= ip[pc] + ip[pc + 2] + ip[pc + 4]; stk[sp - 1] = top; pc += 5; break; }
+    case QLREFRET: r = stk[base + ip[pc]]; mv_count = 1; goto do_return;
+    case QLK_ADD: {
+      Obj x = stk[base + ip[pc]], kk = consts[ip[pc + 2]], res; pc += 4;
+      if (FIXP(x) && FIXP(kk) && !__builtin_add_overflow((SObj)x, (SObj)kk, (SObj *)&res)) { PUSH(res); }
+      else { OUT(); res = num_add(x, kk); PUSH(res); }
+      break;
+    }
+    case QLK_SUB: {
+      Obj x = stk[base + ip[pc]], kk = consts[ip[pc + 2]], res; pc += 4;
+      if (FIXP(x) && FIXP(kk) && !__builtin_sub_overflow((SObj)x, (SObj)kk, (SObj *)&res)) { PUSH(res); }
+      else { OUT(); res = num_sub(x, kk); PUSH(res); }
+      break;
+    }
+    case QLK_ADDFX: { Obj x = stk[base + ip[pc]], kk = consts[ip[pc + 2]]; pc += 4; PUSH((Obj)((uint64_t)x + (uint64_t)kk)); break; }
+    case QLK_SUBFX: { Obj x = stk[base + ip[pc]], kk = consts[ip[pc + 2]]; pc += 4; PUSH((Obj)((uint64_t)x - (uint64_t)kk)); break; }
+#define X(name, bop, op, kind) \
+    case QJ_##name: { Obj b = stk[--sp]; Obj a = stk[--sp]; int t = ip[pc + 1]; \
+      if (!CT(kind, name, op, a, b)) pc = t; else pc += 2; break; } \
+    case QJLC_##name: { Obj a = stk[base + ip[pc]], b = consts[ip[pc + 2]]; int t = ip[pc + 5]; \
+      if (!CT(kind, name, op, a, b)) pc = t; else pc += 6; break; } \
+    case QJLL_##name: { Obj a = stk[base + ip[pc]], b = stk[base + ip[pc + 2]]; int t = ip[pc + 5]; \
+      if (!CT(kind, name, op, a, b)) pc = t; else pc += 6; break; }
+    CMPKINDS(X)
+#undef X
+    case OP_WRAP: {
+      int k = ip[pc++]; Obj x = vstack[vsp - 1];
+      if (FIXP(x)) {
+        SObj v = UNFIX(x);
+        switch (k) {
+        case 0: vstack[vsp - 1] = FIX((int8_t)v); goto wrap_done;
+        case 1: vstack[vsp - 1] = FIX((uint8_t)v); goto wrap_done;
+        case 2: vstack[vsp - 1] = FIX((int16_t)v); goto wrap_done;
+        case 3: vstack[vsp - 1] = FIX((uint16_t)v); goto wrap_done;
+        case 4: vstack[vsp - 1] = FIX((int32_t)v); goto wrap_done;
+        case 5: vstack[vsp - 1] = FIX((uint32_t)v); goto wrap_done;
+        case 6: goto wrap_done;                         /* every fixnum is a valid signed 64-bit value */
+        case 7: if (v >= 0) goto wrap_done; break;      /* a negative fixnum becomes a bignum: slow path */
+        }
+      }
+      fr->pc = pc; OUT();
+      { Obj fn = wrap_fn(k); PUSH(fn); PUSH(x); }
+      OUT();
+      r = apply_stack(1);
+      RELOAD();
+      vstack[vsp - 1] = r;
+    wrap_done:
+      break;
+    }
+    case OP_CHKUNDEF: {
+      Obj c = consts[ip[pc++]];
+      if (vstack[vsp - 1] == CAR(c)) {
+        fr->pc = pc; OUT();
+        { Obj fn = SYM_FUNC(CAR(CDR(c))), arg = CDR(CDR(c)); PUSH(fn); PUSH(arg); }
+        OUT();
+        r = apply_stack(1);
+        RELOAD();
+        vstack[vsp - 1] = r;
+      }
+      break;
+    }
+    case OP_IXCHK: {                                    /* ( subscript -- offset ) */
+      Obj c = consts[ip[pc++]], x = vstack[vsp - 1], rest = CDR(c), hi = CAR(rest);
+      if (FIXP(x) && (SObj)x >= (SObj)CAR(c) && (hi == NIL || (SObj)x <= (SObj)hi)) {
+        SObj off;                                       /* X-LO of two tagged fixnums */
+        if (!__builtin_sub_overflow((SObj)x, (SObj)CAR(c), &off)) vstack[vsp - 1] = (Obj)off;
+        else { OUT(); vstack[vsp - 1] = num_sub(x, CAR(c)); }   /* in range but too big for a fixnum: a bignum offset */
+        break;
+      }
+      fr->pc = pc; OUT();
+      { Obj fn = SYM_FUNC(CAR(CDR(rest))), lo = CAR(c), name = CDR(CDR(rest)); PUSH(fn); PUSH(x); PUSH(lo); PUSH(hi); PUSH(name); }
+      OUT();
+      r = apply_stack(4);
+      RELOAD();
+      vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_CAREF: case OP_CAREFAGG: {                  /* ( array index -- element ) */
+      Obj i = vstack[vsp - 1], a = vstack[vsp - 2];
+      if (VECTORP(a) && FIXP(i) && UNFIX(i) >= 0 && UNFIX(i) < (SObj)OBJ_NWORDS(a) - 1) {
+        Obj e = SLOT(a, UNFIX(i));
+        if (!SYMBOLP(e)) { vsp--; vstack[vsp - 1] = e; break; }
+      }
+      fr->pc = pc; OUT();
+      r = slow_call(ip[pc - 1] == OP_CAREF ? "%CR-AREF" : "%CR-AREF-AGG", 2);
+      RELOAD();
+      vsp--; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_CASET: {                                    /* ( array index value -- value ) */
+      Obj v = vstack[vsp - 1], i = vstack[vsp - 2], a = vstack[vsp - 3];
+      if (VECTORP(a) && FIXP(i) && UNFIX(i) >= 0 && UNFIX(i) < (SObj)OBJ_NWORDS(a) - 1 && !SYMBOLP(SLOT(a, UNFIX(i)))) {
+        SLOT(a, UNFIX(i)) = v; WB(a, v);
+        vsp -= 2; vstack[vsp - 1] = v;
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("%CR-ASET", 3);
+      RELOAD();
+      vsp -= 2; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_CDIV: case OP_CREM: {                       /* ( a b -- quotient-or-remainder ), truncating */
+      Obj b = vstack[vsp - 1], a = vstack[vsp - 2];
+      if (FIXP(a) && FIXP(b) && b != FIX(0)) {
+        SObj x = UNFIX(a), y = UNFIX(b);
+        if (ip[pc - 1] == OP_CREM) { vsp--; vstack[vsp - 1] = FIX(x % y); break; }
+        SObj q = x / y;                                 /* most-negative-fixnum / -1 is 2^60: a bignum, so slow path */
+        if (FIX_FITS(q)) { vsp--; vstack[vsp - 1] = FIX(q); break; }
+      }
+      fr->pc = pc; OUT();
+      r = slow_call(ip[pc - 1] == OP_CDIV ? "%CR-DIV" : "%CR-REM", 2);
+      RELOAD();
+      vsp--; vstack[vsp - 1] = r;
+      break;
+    }
     default:
-      lisp_error("VM: bad opcode %d", ip[pc - 1]);
+      OUT(); lisp_error("VM: bad opcode %d", ip[pc - 1]);
     }
   }
 }
+
+#undef vsp
+#undef vstack
+#undef PUSH
+#define PUSH(x) do { if (vsp >= vstack_size - 8) lisp_error("value stack exhausted"); vstack[vsp++] = (x); } while (0)
+#undef OUT
+#undef RELOAD
+#undef RELOAD_FRAME
+#undef ENTER_CLOSURE
+#undef SAFEPOINT
+#undef CT
 
 /* ---- returning from and restarting frames (the debugger) ----
    Every nested VM run has an F_VMENTRY frame.  Frames within one run are flat (no C between them), so to return
@@ -321,10 +542,68 @@ static int frame_nparams(int k) {
 static const int op_nargs[OP_COUNT] = {
   [OP_CONST] = 1, [OP_LREF] = 1, [OP_LSET] = 1, [OP_FREF] = 1, [OP_GREF] = 1, [OP_GSET] = 1, [OP_GFUN] = 1,
   [OP_JMP] = 1, [OP_JNIL] = 1, [OP_JNNIL] = 1, [OP_CALL] = 1, [OP_TAILCALL] = 1, [OP_CLOSURE] = 2,
-  [OP_BIND] = 1, [OP_UNBIND] = 1, [OP_SLIDE] = 1, [OP_ASHFX] = 1, [OP_CHKTYPE] = 1, [OP_CHKRANGE] = 1
+  [OP_BIND] = 1, [OP_UNBIND] = 1, [OP_SLIDE] = 1, [OP_ASHFX] = 1, [OP_CHKTYPE] = 1, [OP_CHKRANGE] = 1,
+  [OP_WRAP] = 1, [OP_CHKUNDEF] = 1, [OP_IXCHK] = 1
 };
 
 int vm_op_nargs(int op) { return op < 0 || op >= OP_COUNT ? -1 : op_nargs[op]; }
+
+/* the length in words of the instruction with opcode OP (huge for a bad opcode, so that sequence matching stops) */
+static size_t ilen(int op) { return op >= 0 && op < OP_COUNT ? 1 + (size_t)op_nargs[op] : (size_t)1 << 30; }
+
+/* index (in CMPKINDS order) of a comparison opcode, or -1 */
+static int cmp_index(int op) {
+  switch (op) {
+#define X(name, bop, o, kind) case bop: return (int)(QJ_##name - Q_CMP0 - 1) / 3;
+  CMPKINDS(X)
+#undef X
+  default: return -1;
+  }
+}
+
+/* Build the quickened copy of the instructions of the new code object CODE (see the comment on QLREF2). */
+void vm_quicken(Obj code) {
+  Obj instrs = SLOT(code, C_INSTRS);
+  size_t nbytes = NSTR_LEN(instrs), n = nbytes / 4;
+  Obj q = make_string(NULL, nbytes);
+  const int32_t *ip = (const int32_t *)NSTR_DATA(instrs);
+  int32_t *qp = (int32_t *)NSTR_DATA(q);
+  memcpy(qp, ip, nbytes);
+  for (size_t p = 0; p < n; p += ilen(ip[p])) {
+    int op = ip[p], fused = 0, ci;
+    size_t p2 = p + ilen(op);
+    if (p2 >= n) break;
+    if (op == OP_LREF) {
+      int op2 = ip[p2];
+      size_t p3 = p2 + ilen(op2);
+      if (op2 == OP_RET) fused = QLREFRET;
+      else if ((op2 == OP_CONST || op2 == OP_LREF) && p3 < n) {
+        int op3 = ip[p3];
+        size_t p4 = p3 + ilen(op3);
+        if ((ci = cmp_index(op3)) >= 0 && p4 < n && ip[p4] == OP_JNIL) fused = Q_CMP0 + 1 + 3 * ci + (op2 == OP_CONST ? 1 : 2);
+        else if (op2 == OP_CONST && op3 == OP_ADD) fused = QLK_ADD;
+        else if (op2 == OP_CONST && op3 == OP_SUB) fused = QLK_SUB;
+        else if (op2 == OP_CONST && op3 == OP_ADDFX) fused = QLK_ADDFX;
+        else if (op2 == OP_CONST && op3 == OP_SUBFX) fused = QLK_SUBFX;
+        else if (op2 == OP_LREF && op3 == OP_LREF) fused = QLREF3;
+        else fused = op2 == OP_CONST ? QLREFC : QLREF2;
+      }
+    } else if ((ci = cmp_index(op)) >= 0 && ip[p2] == OP_JNIL) {
+      fused = Q_CMP0 + 1 + 3 * ci;
+    } else if (op == OP_DUP && ip[p2] == OP_LSET && p2 + 2 < n && ip[p2 + 2] == OP_POP) {
+      fused = QSETLOC;
+    } else if (op == OP_CONST && ip[p2] == OP_POP) {
+      fused = QCONSTPOP;
+    } else if (op == OP_SLIDE) {
+      size_t p3 = p2 + ilen(ip[p2]);
+      if (ip[p2] == OP_POP) fused = QSLIDE_POP;
+      else if (ip[p2] == OP_SLIDE && p3 < n && ip[p3] == OP_SLIDE) fused = QSLIDE3;
+      else if (ip[p2] == OP_SLIDE) fused = QSLIDE2;
+    }
+    if (fused) qp[p] = fused;
+  }
+  SLOT(code, C_QINSTRS) = q;
+}
 
 /* Check an instruction stream that came from outside (a fasl file) so that the interpreter loop cannot run off its
    code or index its constants out of range.  It does not check stack depth or local slots: a fasl file is code, and
@@ -341,8 +620,11 @@ const char *vm_validate_code(const int32_t *ip, size_t n, size_t nconsts) {
     if (pc + 1 + (size_t)na > n) { err = "truncated instruction"; break; }
     start[pc] = 1;
     switch (ip[pc]) {
-    case OP_CONST: case OP_GREF: case OP_GSET: case OP_GFUN: case OP_BIND: case OP_CHKRANGE:
+    case OP_CONST: case OP_GREF: case OP_GSET: case OP_GFUN: case OP_BIND: case OP_CHKRANGE: case OP_CHKUNDEF: case OP_IXCHK:
       if (ip[pc + 1] < 0 || (size_t)ip[pc + 1] >= nconsts) err = "constant index out of range";
+      break;
+    case OP_WRAP:
+      if (ip[pc + 1] < 0 || ip[pc + 1] > 7) err = "bad wrap kind";
       break;
     case OP_CLOSURE:
       if (ip[pc + 1] < 0 || (size_t)ip[pc + 1] >= nconsts) err = "constant index out of range";

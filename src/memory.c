@@ -64,8 +64,10 @@ volatile int finalizers_pending;
 /* ---- the nursery: new objects are allocated here; a minor collection promotes the survivors into the old
    generation (the semispaces above), a major collection copies everything into the other semispace. */
 static size_t nursery;                 /* bytes in each nursery space */
-static char  *n_o_base, *n_o_limit, *n_c_base, *n_c_limit;
-static Obj   *n_o_hp, *n_c_hp;
+static char  *n_o_base, *n_c_base, *n_c_limit;
+char         *n_o_limit;          /* the nursery allocation pointer and limit are shared with the VM (make_flonum_fast) */
+Obj          *n_o_hp;
+static Obj   *n_c_hp;
 static int    major_pending;
 char *ng_old_lo, *ng_old_hi, *ng_nur_lo, *ng_nur_hi;
 

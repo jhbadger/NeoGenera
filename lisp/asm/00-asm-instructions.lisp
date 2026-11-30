@@ -80,7 +80,15 @@
     (svsetx "" "( v i x -- x )" :array "SVSET with everything trusted.  Only in a routine declared (:unsafe).")
     (chkfix "" "( x -- x )" :check "Signal a type error unless X is a fixnum.  Afterwards the assembler knows X is a fixnum.")
     (chktype "type" "( x -- x )" :check "Signal a type error unless X has TYPE: fixnum integer double-float real number cons list symbol null string simple-vector character.")
-    (chkrange "lo hi" "( x -- x )" :check "Signal a type error unless X is a fixnum between LO and HI.  Afterwards X is a known fixnum.")))
+    (chkrange "lo hi" "( x -- x )" :check "Signal a type error unless X is a fixnum between LO and HI.  Afterwards X is a known fixnum.")
+    (wrap "type" "( x -- y )" :arith "Wrap the integer X to the C integer type TYPE (s8 u8 s16 u16 s32 u32 s64 u64) by two's-complement truncation; a fixnum is converted inline, a bignum calls the wrapping function.  Used by the C, Pascal and Fortran toolkits.")
+    (chkundef "marker function name" "( x -- x )" :check "If X is MARKER (a toolkit's \"no value yet\" symbol), call FUNCTION with NAME, which signals the error; otherwise leave X.  Used by the C, Pascal and Fortran toolkits.")
+    (ixchk "lo hi function name" "( i -- offset )" :arith "Check the array subscript I against LO..HI (HI NIL: no upper bound) and rebase it: a fixnum in range becomes I-LO inline; anything else becomes (FUNCTION I LO HI NAME), which signals the error.  Used by the Pascal and Fortran toolkits.")
+    (caref "" "( array index -- element )" :array "The C toolkit's checked array read (%CR-AREF): an in-range element that is not a symbol is read inline, everything else calls %CR-AREF.")
+    (carefagg "" "( array index -- element )" :array "The C toolkit's read of an aggregate element, with no uninitialised check (%CR-AREF-AGG); same inline fast path.")
+    (caset "" "( array index value -- value )" :array "The C toolkit's checked array write (%CR-ASET): an in-range store over a non-symbol is done inline, everything else calls %CR-ASET.")
+    (cdiv "" "( a b -- q )" :arith "The C toolkit's integer division, truncating toward zero (%CR-DIV): two fixnums with a non-zero divisor inline, everything else calls %CR-DIV.")
+    (crem "" "( a b -- r )" :arith "The C toolkit's integer remainder (%CR-REM): two fixnums with a non-zero divisor inline, everything else calls %CR-REM.")))
 
 (defparameter *asm-instruction-groups*
   '((:stack "Stack and variables") (:global "Global variables, functions and dynamic binding")

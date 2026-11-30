@@ -99,7 +99,9 @@ enum { S_NAME, S_VALUE, S_FUNC, S_PLIST, S_PKG, S_FLAGS, SYM_SLOTS };
 /* evaluator closures */
 enum { EF_NAME, EF_LAMBDA, EF_BODY, EF_VARS, EF_FUNS, EF_SIMPLE, EF_SLOTS };
 /* bytecode code objects */
-enum { C_NAME, C_NREQ, C_NOPT, C_REST, C_INSTRS, C_CONSTS, C_ARGLIST, C_SLOTS };
+/* C_QINSTRS: the "quickened" copy of C_INSTRS the interpreter runs: the same words, except that the first word of some
+   instruction sequences is replaced by a fused internal opcode (vm_quicken in vm.c).  Nothing else ever sees it. */
+enum { C_NAME, C_NREQ, C_NOPT, C_REST, C_INSTRS, C_CONSTS, C_ARGLIST, C_QINSTRS, C_SLOTS };
 /* primitives */
 enum { PR_INDEX, PR_NAME, PR_MIN, PR_MAX, PR_SLOTS };
 /* streams */
@@ -165,6 +167,24 @@ Obj   make_flonum(double d);
 Obj   make_vector(size_t n, Obj init);
 Obj   make_symbol_obj(Obj name);                /* uninterned symbol        */
 double flonum_value(Obj o);
+/* Inline flonum access and allocation for the interpreter loop: the nursery bump allocator of memory.c, open-coded.
+   (Under AddressSanitizer the real functions are used, which also unpoison the new object.) */
+extern Obj *n_o_hp; extern char *n_o_limit;
+static inline double flonum_value_i(Obj o) { double d; memcpy(&d, &SLOT(o, 0), sizeof d); return d; }
+#if defined(__SANITIZE_ADDRESS__)
+#define make_flonum_fast make_flonum
+#else
+static inline Obj make_flonum_fast(double d) {
+  Obj *p = n_o_hp;
+  if (__builtin_expect((char *)(p + 2) <= n_o_limit, 1)) {
+    n_o_hp = p + 2;
+    p[0] = HDR(1, T_FLONUM);
+    memcpy(&p[1], &d, sizeof d);
+    return MK_OBJ(p);
+  }
+  return make_flonum(d);
+}
+#endif
 void  add_root(Obj *p);
 void  gc(void);                                 /* collect at a safe point (minor, or major when due) */
 void  gc_full(void);                            /* a full (major) collection */
@@ -409,6 +429,18 @@ enum {
   OP_ADDFL, OP_SUBFL, OP_MULFL, OP_DIVFL, OP_LTFL, OP_GTFL, OP_LEFL, OP_GEFL, OP_NUMEQFL, OP_FIXTOFL,
   OP_CARX, OP_CDRX, OP_SVREF, OP_SVREFX, OP_SVSET, OP_SVSETX, OP_SCHAR,
   OP_CHKFIX, OP_CHKTYPE, OP_CHKRANGE,
+  /* used by the C/Pascal/Fortran toolkits' generated code.  WRAP k wraps the integer on top of the stack to a C integer
+     type (k: 0 s8, 1 u8, 2 s16, 3 u16, 4 s32, 5 u32, 6 s64, 7 u64) -- a fixnum is converted inline, anything else
+     (a bignum, or a non-integer) calls %CR-S8 ... %CR-U64.  CHKUNDEF c: c is (MARKER FUNCTION . NAME); if the top of the
+     stack is MARKER (a toolkit's "uninitialised" symbol), call FUNCTION with NAME (it signals the error).  CAREF,
+     CAREFAGG and CASET are the C toolkit's checked array reads and writes (%CR-AREF, %CR-AREF-AGG, %CR-ASET) and CDIV
+     and CREM its integer / and % (%CR-DIV, %CR-REM): the common case is done inline and every other case -- including
+     every error -- calls the Lisp function of that name, so behaviour and messages are those of the function. */
+  OP_WRAP, OP_CHKUNDEF, OP_CAREF, OP_CAREFAGG, OP_CASET, OP_CDIV, OP_CREM,
+  /* IXCHK c: c is (LO HI FUNCTION . NAME); a subscript on top of the stack that is a fixnum in LO..HI (HI NIL: no upper
+     bound) becomes its zero-based offset X-LO, anything else is replaced by (FUNCTION X LO HI NAME) -- the Pascal and
+     Fortran toolkits' array subscript check, whose function signals the error */
+  OP_IXCHK,
   OP_COUNT
 };
 /* operand of CHKTYPE */
@@ -416,6 +448,7 @@ enum { TC_FIXNUM, TC_INTEGER, TC_FLONUM, TC_REAL, TC_NUMBER, TC_CONS, TC_LIST, T
        TC_CHAR, TC_COUNT };
 Obj   ng_aref2(Obj a, Obj i);                                /* (aref a i) and (%aset a i v) for the VM's open-coded forms */
 Obj   ng_aset3(Obj a, Obj i, Obj v);
+void  vm_quicken(Obj code);                                /* build C_QINSTRS of a new code object */
 int   vm_op_nargs(int op);                                 /* operand words of OP, or -1 for a bad opcode */
 const char *vm_validate_code(const int32_t *ip, size_t n, size_t nconsts);   /* NULL if sound, else a reason */
 

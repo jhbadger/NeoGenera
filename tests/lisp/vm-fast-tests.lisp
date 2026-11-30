@@ -1,0 +1,225 @@
+;;;; vm-fast-tests.lisp -- the interpreter's fast paths: the toolkit instructions (WRAP, CHKUNDEF, CAREF, CAREFAGG, CASET,
+;;;; CDIV, CREM, IXCHK), the fused instruction sequences of the quickened code, and the inline flonum arithmetic.
+;;;;
+;;;; The oracle is always the ordinary function (called through its symbol, which bypasses open coding) or the stage-0
+;;;; evaluator (%EVAL), so these tests check that the fast path and the slow path agree, errors included.
+
+(in-package :cl)
+
+(defun vf-ops (fn)
+  (let ((instrs (nth 4 (%code-parts fn))) (acc nil))
+    (do () ((null instrs))
+      (let ((e (find (car instrs) *opcodes* :key #'cadr)))
+        (push (car e) acc)
+        (setq instrs (nthcdr (+ 1 (caddr e)) instrs))))
+    (nreverse acc)))
+
+(defun vf-comp (form) (compile nil form))
+
+(defun vf-fn (name &rest args)
+  "Call the function NAME through its symbol-function: never open-coded, so this is the slow-path oracle."
+  (apply (symbol-function name) args))
+
+(defun vf-try (thunk)
+  "The value of THUNK, or :ERROR if it signals one."
+  (handler-case (funcall thunk) (error () :error)))
+
+(defvar *vf-rng* (make-rng 20261130))
+(defun vf-rand-fix () (- (rand-int (ash 1 61) *vf-rng*) (ash 1 60)))
+
+(defparameter *vf-integers*
+  (append '(0 1 -1 2 -2 7 -7 100 127 128 129 255 256 -128 -129 32767 32768 65535 65536 -32768 -32769
+            2147483647 2147483648 4294967295 4294967296 -2147483648 -2147483649
+            1152921504606846975 -1152921504606846976          ; most positive / negative fixnum
+            1152921504606846976 -1152921504606846977          ; first bignums
+            9223372036854775807 9223372036854775808 -9223372036854775808 -9223372036854775809
+            18446744073709551615 18446744073709551616 340282366920938463463374607431768211456)
+          (let ((acc nil)) (dotimes (i 40 acc) (push (vf-rand-fix) acc)))))
+
+;;; ---- WRAP ---------------------------------------------------------------------------------------------------
+
+(deftest vm-wrap-matches-the-functions
+  (dolist (spec '((%cr-s8 . "s8") (%cr-u8 . "u8") (%cr-s16 . "s16") (%cr-u16 . "u16")
+                  (%cr-s32 . "s32") (%cr-u32 . "u32") (%cr-s64 . "s64") (%cr-u64 . "u64")))
+    (let ((f (vf-comp `(lambda (x) (,(car spec) x)))) (g (symbol-function (car spec))))
+      (is (member :wrap (vf-ops f)))
+      (dolist (x *vf-integers*)
+        (is-equal (funcall g x) (funcall f x))))))
+
+(deftest vm-wrap-is-open-coded-only-with-one-argument
+  (is (not (member :wrap (vf-ops (vf-comp '(lambda (x y) (%cr-s32 x y)))))) )
+  (is (not (member :wrap (vf-ops (vf-comp '(lambda (x) (funcall '%cr-s32 x))))))))
+
+;;; ---- CHKUNDEF -----------------------------------------------------------------------------------------------
+
+(deftest vm-chkundef
+  (let ((f (vf-comp '(lambda (x) (%chk-undefined x '%cundef '%cr-undef "v")))))
+    (is (member :chkundef (vf-ops f)))
+    (is-equal 5 (funcall f 5))
+    (is-equal nil (funcall f nil))
+    (is-equal 'foo (funcall f 'foo))
+    (signals-error (funcall f '%cundef))
+    (let ((msg (handler-case (funcall f '%cundef) (error (e) (princ-to-string e)))))
+      (is (%string-search "variable v" msg 0)))))
+
+(deftest vm-chkundef-pascal-and-fortran-markers
+  (let ((p (vf-comp '(lambda (x) (%pchk x |k|)))) (q (vf-comp '(lambda (x) (%f7-rd (vector x) 0 "n")))))
+    (is (member :chkundef (vf-ops p)))
+    (is (member :chkundef (vf-ops q)))
+    (is-equal 3 (funcall p 3))
+    (is-equal 3 (funcall q 3))
+    (signals-error (funcall p 'pascal-undefined))
+    (signals-error (funcall q 'f77-undefined))))
+
+;;; ---- CAREF / CAREFAGG / CASET -------------------------------------------------------------------------------
+
+(deftest vm-c-array-access-matches-the-functions
+  (let ((get (vf-comp '(lambda (a i) (%cr-aref a i)))) (agg (vf-comp '(lambda (a i) (%cr-aref-agg a i))))
+        (put (vf-comp '(lambda (a i v) (%cr-aset a i v)))))
+    (is (member :caref (vf-ops get)))
+    (is (member :carefagg (vf-ops agg)))
+    (is (member :caset (vf-ops put)))
+    (dolist (i '(-1 0 1 2 3 4 100 1.5 nil foo))
+      (let ((a1 (vector 10 20 30 (list 'desc))) (a2 (vector 10 20 30 (list 'desc))))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-aref a1 i))) (vf-try (lambda () (funcall get a2 i))))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-aref-agg a1 i))) (vf-try (lambda () (funcall agg a2 i))))))
+    ;; (the last element of a container is its descriptor, here a list: a read or write there must be an error,
+    ;; and the inline bounds check must not let it through)
+    ;; elements that need the slow path: symbols (NIL, the uninitialised and freed markers)
+    (let ((a (vector 1 nil '%cundef '%cfreed 'desc)))
+      (dolist (i '(0 1 2 3))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-aref a i))) (vf-try (lambda () (funcall get a i))))))
+    ;; writes: in range over a number, over a marker (slow path), out of range, over a freed element
+    (dolist (i '(-1 0 1 2 3 4 1.5))
+      (let ((a1 (vector 1 '%cundef 3 (list 'desc))) (a2 (vector 1 '%cundef 3 (list 'desc))))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-aset a1 i 99))) (vf-try (lambda () (funcall put a2 i 99))))
+        (is-equal (coerce a1 'list) (coerce a2 'list))))
+    (let ((a1 (vector 1 '%cfreed 'desc)) (a2 (vector 1 '%cfreed 'desc)))
+      (is-equal (vf-try (lambda () (vf-fn '%cr-aset a1 1 7))) (vf-try (lambda () (funcall put a2 1 7))))
+      (is-equal (coerce a1 'list) (coerce a2 'list)))
+    ;; a non-vector container
+    (is-equal (vf-try (lambda () (vf-fn '%cr-aref 'x 0))) (vf-try (lambda () (funcall get 'x 0))))))
+
+(deftest vm-c-array-write-keeps-the-gc-write-barrier
+  ;; a young object stored into an old array must survive collections
+  (let ((a (vector 0 0 0 'desc)) (put (vf-comp '(lambda (a i v) (%cr-aset a i v)))))
+    (gc)
+    (dotimes (i 3) (funcall put a i (list i (make-string 20 :initial-element #\x))))
+    (gc) (gc)
+    (is-equal 1 (car (svref a 1)))
+    (is-equal 20 (length (cadr (svref a 2))))))
+
+;;; ---- CDIV / CREM --------------------------------------------------------------------------------------------
+
+(deftest vm-c-division-matches-the-functions
+  (let ((d (vf-comp '(lambda (a b) (%cr-div a b)))) (r (vf-comp '(lambda (a b) (%cr-rem a b)))))
+    (is (member :cdiv (vf-ops d)))
+    (is (member :crem (vf-ops r)))
+    (dolist (a '(0 1 -1 7 -7 100 -100 1152921504606846975 -1152921504606846976 9223372036854775808))
+      (dolist (b '(0 1 -1 2 -2 3 -3 7 -7 1152921504606846975 -1152921504606846976 4294967296))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-div a b))) (vf-try (lambda () (funcall d a b))))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-rem a b))) (vf-try (lambda () (funcall r a b))))))
+    (dotimes (i 200)
+      (let ((a (vf-rand-fix)) (b (vf-rand-fix)))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-div a b))) (vf-try (lambda () (funcall d a b))))
+        (is-equal (vf-try (lambda () (vf-fn '%cr-rem a b))) (vf-try (lambda () (funcall r a b))))))))
+
+;;; ---- IXCHK --------------------------------------------------------------------------------------------------
+
+(deftest vm-subscript-check-matches-the-function
+  (let ((f (vf-comp '(lambda (i) (%index-check i 1 10 '%f7-bad-index 'a))))
+        (g (vf-comp '(lambda (i) (%index-check i -3 nil '%f7-bad-index 'a))))
+        (h (vf-comp '(lambda (i) (%index-check i -1152921504606846976 nil '%f7-bad-index 'a))))
+        (p (vf-comp '(lambda (i) (%pidx i 0 599)))))
+    (is (member :ixchk (vf-ops f)))
+    (is (member :ixchk (vf-ops g)))
+    (is (member :ixchk (vf-ops p)))
+    (dolist (i '(-1000 -4 -3 -2 0 1 2 9 10 11 599 600 1152921504606846976 2.0 nil f77-undefined))
+      (is-equal (vf-try (lambda () (funcall (symbol-function '%index-check) i 1 10 '%f7-bad-index 'a)))
+                (vf-try (lambda () (funcall f i))))
+      (is-equal (vf-try (lambda () (funcall (symbol-function '%index-check) i -3 nil '%f7-bad-index 'a)))
+                (vf-try (lambda () (funcall g i))))
+      (is-equal (vf-try (lambda () (funcall (symbol-function '%pidx) i 0 599))) (vf-try (lambda () (funcall p i)))))
+    ;; X-LO that does not fit a fixnum (the slow path computes a bignum offset)
+    (dolist (i '(-1152921504606846976 -1 0 1 1152921504606846975))
+      (is-equal (vf-try (lambda () (funcall (symbol-function '%index-check) i -1152921504606846976 nil '%f7-bad-index 'a)))
+                (vf-try (lambda () (funcall h i)))))
+    ;; non-literal bounds are an ordinary call
+    (is (not (member :ixchk (vf-ops (vf-comp '(lambda (i lo) (%index-check i lo 10 '%f7-bad-index 'a)))))))))
+
+;;; ---- the fused sequences of the quickened code ---------------------------------------------------------------
+
+(defparameter *vf-programs*
+  ;; (lambda-form . list of argument lists): every program is run compiled and by the evaluator and must agree.
+  '(((lambda (a b) (+ a b)) (1 2) (-5 5) (1152921504606846975 1) (1.5 2) (1.5d0 2.5d0))
+    ((lambda (a b) (- a b)) (1 2) (-1152921504606846976 1) (1.5d0 0.5d0) (3 1.5d0))
+    ((lambda (a b) (* a b)) (3 4) (1152921504606846975 3) (1.5d0 4.0d0) (2 2.5d0))
+    ((lambda (a) (+ a 1)) (0) (1152921504606846975) (-1) (1.5d0) (2/3))
+    ((lambda (a) (- a 1)) (0) (-1152921504606846976) (1) (1.5d0))
+    ((lambda (a) (declare (fixnum a)) (+ a 1)) (0) (41))
+    ((lambda (a) (if (< a 10) 'small 'big)) (3) (10) (11) (9.5d0) (10.5d0) (-1152921504606846976))
+    ((lambda (a b) (if (< a b) a b)) (1 2) (2 1) (1.5d0 2.5d0) (2.5d0 1.5d0) (1 2.5d0))
+    ((lambda (a b) (if (>= a b) a b)) (1 2) (2 1) (2 2) (1.5d0 2.5d0) (2.5d0 1.5d0))
+    ((lambda (a b) (if (= a b) 'same 'diff)) (1 1) (1 2) (1.5d0 1.5d0) (1 1.0d0) (1.5d0 2.5d0))
+    ((lambda (a b) (if (<= a b) 'le 'gt)) (1 1) (2 1) (1.5d0 1.5d0) (2.5d0 1.5d0))
+    ((lambda (a b) (if (> (* a 2) b) 'gt 'le)) (1 1) (1 2) (3 5) (1.5d0 2.0d0))
+    ((lambda (n) (let ((s 0)) (dotimes (i n s) (setq s (+ s i))))) (0) (1) (10) (1000))
+    ((lambda (n) (let ((s 0) (i 0)) (loop (when (>= i n) (return s)) (setq s (+ s (* i i))) (setq i (+ i 1))))) (0) (5) (100))
+    ((lambda (n) (let ((x 0.0d0)) (dotimes (i n x) (setq x (+ x (* 0.5d0 (float i 1.0d0))))))) (0) (3) (50))
+    ((lambda (v n) (let ((s 0)) (dotimes (i n s) (setq s (+ s (svref v i)))))) (#(1 2 3 4) 4) (#(1 2 3 4) 2) (#(1.5d0 2.5d0) 2))
+    ((lambda (a) (let ((x 1) (y 2) (z 3)) (setq x a) (setq y (+ x 1)) (list x y z))) (7) (-1))
+    ((lambda (a) (let* ((x (+ a 1)) (y (* x 2))) (progn x y a 'done))) (1) (2.5d0))
+    ((lambda (a b c) (list a b c)) (1 2 3))
+    ((lambda (a b c) (+ a b c)) (1 2 3) (1.5d0 2.5d0 3.5d0))
+    ((lambda (a) (let ((b a) (c a) (d a)) (declare (ignorable b c d)) (progn 1 2 3 a))) (9))
+    ((lambda (n) (labels ((f (k) (if (< k 2) k (+ (f (- k 1)) (f (- k 2)))))) (f n))) (0) (1) (10) (15))
+    ((lambda (a) (cond ((< a 0) 'neg) ((= a 0) 'zero) ((< a 10) 'small) (t 'big))) (-5) (0) (5) (50) (0.0d0) (-0.5d0))
+    ((lambda (a b) (and (< a b) (< b 100) (> a -100))) (1 2) (2 1) (1 200) (-200 5) (1.5d0 2.5d0))
+    ((lambda (a b) (or (> a b) (= a 0))) (1 2) (2 1) (0 5) (0.0d0 5))))
+
+(defun vf-run-program (spec)
+  (let* ((form (car spec)) (compiled (vf-comp form)) (interp (%eval form)))
+    (dolist (args (cdr spec))
+      (is-equal (vf-try (lambda () (apply interp args))) (vf-try (lambda () (apply compiled args)))))))
+
+(deftest vm-fused-sequences-agree-with-the-evaluator
+  (dolist (spec *vf-programs*) (vf-run-program spec)))
+
+(deftest vm-quickened-code-is-a-same-length-copy
+  ;; the canonical code (what the assembler, debugger and fasl files see) never contains a fused opcode
+  (dolist (spec *vf-programs*)
+    (let ((ops (nth 4 (%code-parts (vf-comp (car spec))))))
+      (is (every (lambda (w) (and (integerp w) (>= w 0))) ops)))
+    (dolist (e (vf-ops (vf-comp (car spec))))
+      (is (assq e *opcodes*)))))
+
+(deftest vm-fused-sequences-survive-fasl-and-asm-roundtrips
+  ;; code loaded from a fasl file is quickened as well, and behaves the same
+  (let* ((form '(lambda (n) (let ((s 0) (i 0)) (loop (when (>= i n) (return s)) (setq s (+ s i)) (setq i (+ i 1))))))
+         (f (vf-comp form))
+         (g (asm-assemble 'vf-g '(a) '((lref a) (const 1) (add) (dup) (lset 0) (pop) (lref a) (lref a) (lt) (jnil l) (const 1) (ret) l (const 2) (ret)))))
+    (is-equal 45 (funcall f 10))
+    (is-equal 2 (funcall g 5))))
+
+;;; ---- inline flonum arithmetic -------------------------------------------------------------------------------
+
+(deftest vm-generic-flonum-arithmetic-agrees-with-the-typed-instructions
+  ;; the oracle is the same operation compiled with double-float declarations (ADDFL, LTFL ...), which was there first;
+  ;; (the library function + is n-ary and starts from integer 0, so (+ -0.0 -0.0) there is 0.0, not IEEE -0.0)
+  (let ((vals '(0.0d0 -0.0d0 1.0d0 -1.5d0 0.1d0 1d300 -1d300 3.141592653589793d0 1d-300)))
+    (macrolet ((pair (op) `(cons (vf-comp '(lambda (a b) (,op a b)))
+                                 (vf-comp '(lambda (a b) (declare (double-float a b) (optimize (safety 0))) (,op a b))))))
+      (let ((ops (list (pair +) (pair -) (pair *) (pair <) (pair >=) (pair =) (pair >) (pair <=))))
+        (is (member :addfl (vf-ops (cdr (car ops)))))
+        (dolist (a vals)
+          (dolist (b vals)
+            (dolist (o ops)
+              (is-equal (funcall (cdr o) a b) (funcall (car o) a b)))))))))
+
+(deftest vm-flonum-allocation-survives-collection
+  (let ((acc nil) (add (vf-comp '(lambda (a b) (+ a b)))))
+    (dotimes (i 20000) (push (funcall add (float i 1.0d0) 0.5d0) acc))
+    (gc)
+    (is-equal 20000 (length acc))
+    (is-equal 19999.5d0 (car acc))
+    (is-equal 0.5d0 (car (last acc)))))

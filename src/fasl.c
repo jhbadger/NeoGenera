@@ -321,6 +321,12 @@ static Obj dec_code(Dec *d) {
       Obj r = SLOT(consts, ip[i + 1]);
       if (!CONSP(r) || !FIXP(CAR(r)) || !FIXP(CDR(r))) bad("CHKRANGE constant is not a pair of fixnums");
     }
+    if (op == OP_CHKUNDEF && !CONSP(SLOT(consts, ip[i + 1]))) bad("CHKUNDEF constant is not a pair");
+    if (op == OP_IXCHK) {
+      Obj r = SLOT(consts, ip[i + 1]);
+      if (!CONSP(r) || !FIXP(CAR(r)) || !CONSP(CDR(r)) || !(FIXP(CAR(CDR(r))) || CAR(CDR(r)) == NIL) || !CONSP(CDR(CDR(r))) ||
+          !SYMBOLP(CAR(CDR(CDR(r))))) bad("IXCHK constant is malformed");
+    }
     if ((op == OP_GREF || op == OP_GSET || op == OP_GFUN || op == OP_BIND) && !SYMBOLP(SLOT(consts, ip[i + 1])))
       bad("global operand is not a symbol");
     i += 1 + (size_t)vm_op_nargs(op);
@@ -328,6 +334,7 @@ static Obj dec_code(Dec *d) {
   Obj c = make_obj(T_CODE, C_SLOTS);
   SLOT(c, C_NAME) = name; SLOT(c, C_NREQ) = nreq; SLOT(c, C_NOPT) = nopt; SLOT(c, C_REST) = rest;
   SLOT(c, C_INSTRS) = bytes; SLOT(c, C_CONSTS) = consts; SLOT(c, C_ARGLIST) = arglist;
+  vm_quicken(c);
   return c;
 }
 

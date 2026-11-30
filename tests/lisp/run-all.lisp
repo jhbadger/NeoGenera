@@ -33,6 +33,7 @@
 (load "tests/lisp/mop-tests.lisp")
 (load "tests/lisp/array-tests.lisp")
 (load "tests/lisp/asm-tests.lisp")
+(load "tests/lisp/vm-fast-tests.lisp")
 (load "tests/lisp/ansi-additions-tests.lisp")
 (let ((ok (run-tests)))
   (exit (if ok 0 1)))

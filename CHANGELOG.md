@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* **Faster VM and toolkits (1.3x to 5.5x on `bench/compare`).** Profiling showed a C call costing about four VM calls, because the
+  C, Pascal and Fortran code generators called a Lisp function for every integer wrap, array access, subscript check and
+  uninitialised-variable test. These are now instructions with inline fast paths and the old functions as the slow path
+  (`WRAP`, `CHKUNDEF`, `CAREF`, `CAREFAGG`, `CASET`, `CDIV`, `CREM`, `IXCHK`; errors and messages unchanged). The interpreter loop keeps
+  the stack pointer in locals, enters ordinary closure calls inline, allocates flonums inline and has flonum fast paths in the generic
+  arithmetic and comparisons. Code objects carry a second, "quickened" instruction array in which common sequences (`LREF LREF`,
+  `LREF CONST ADD`, compare-and-jump, `DUP LSET POP`, `SLIDE`s ...) are fused; it has the same length as the canonical code, so jump
+  targets, the debugger, the assembler and fasl files are unaffected. Measured before/after on identical sizes: Lisp fib 0.84 s to
+  0.44 s, nbody 1.28 s to 0.61 s; C fib 2.9x, sieve 3.6x, nbody 5.5x, matmul 3.6x; Pascal nbody 3.9x; Fortran nbody 2.7x.
+  See docs/design/vm.md ("Interpreter loop", "Quickened code"). Tests: `tests/lisp/vm-fast-tests.lisp`.
+* **Benchmark fix.** `bench/compare/lisp/common.lisp` took the sizes from `*posix-argv*` by searching for the script name, which found
+  nothing under `sbcl --script`, so every native SBCL run used its default size (fib 32, ...) and reported about 0 s. Arguments now
+  come from `BENCH_ARGS` (set by `run-all.sh`) or the trailing integers of `*posix-argv*`, the program prints the `ARGS` it used and
+  `run-all.sh` reports `FAILED` if they differ from `sizes.txt`.
+
 * **Flavor and Class Examiner.** Genera's Flavor Examiner, for flavors and CLOS classes alike. Listener commands `:Show Flavor`,
   `:Show Flavor Components`, `Dependents`, `Instance Variables`, `Initializations`, `Methods`, `Operations`, `Handler` (with `:code yes`
   for a template of the combined method) and `Differences`, and their CLOS counterparts `:Show Class`, `Superclasses`, `Subclasses`,

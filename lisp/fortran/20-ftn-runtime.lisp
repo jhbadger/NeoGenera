@@ -51,16 +51,11 @@
 
 (defmacro %f7-rd (vec idx name)
   "The entry IDX of VEC, which must not be undefined."
-  (let ((v (gensym "V")))
-    `(let ((,v (svref ,vec ,idx))) (if (eq ,v 'f77-undefined) (%f7-undef ',name) ,v))))
+  `(%chk-undefined (svref ,vec ,idx) 'f77-undefined '%f7-undef ',name))
 
 (defmacro %f7-ix (i lo hi name)
   "The zero-based offset of subscript I of an array dimension LO..HI (HI NIL: assumed size)."
-  (let ((v (gensym "I")))
-    `(let ((,v ,i))
-       (if (and (integerp ,v) (>= ,v ,lo) ,@(when hi `((<= ,v ,hi))))
-           (- ,v ,lo)
-           (%f7-bad-index ,v ,lo ,hi ',name)))))
+  `(%index-check ,i ,lo ,hi '%f7-bad-index ',name))
 
 (defun %f7-bad-index (i lo hi name)
   (cond ((eq i 'f77-undefined) (%f7-undef "subscript"))

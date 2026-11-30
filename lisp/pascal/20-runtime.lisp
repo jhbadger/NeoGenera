@@ -41,10 +41,7 @@
 
 (defmacro %pchk (form name)
   "FORM's value, which must not be the undefined marker."
-  (let ((v (if (symbolp form) form (gensym "V"))))
-    (if (symbolp form)
-        `(if (eq ,v 'pascal-undefined) (%pundef ',name) ,v)
-        `(let ((,v ,form)) (if (eq ,v 'pascal-undefined) (%pundef ',name) ,v)))))
+  `(%chk-undefined ,form 'pascal-undefined '%pundef ',name))
 
 ;;; ---- arithmetic -------------------------------------------------------------------------------------------
 
@@ -84,6 +81,11 @@
   "The zero-based index of subscript I of an array indexed LO..HI."
   (if (and (integerp i) (<= lo i) (<= i hi)) (- i lo)
       (if (eq i 'pascal-undefined) (%pundef "subscript") (%perror "Index ~A is out of the array bounds ~D..~D" i lo hi))))
+
+(defun %pidx4 (i lo hi name)
+  "%PIDX with the extra argument the IXCHK instruction passes."
+  (declare (ignore name))
+  (%pidx i lo hi))
 
 (defun %prange (v lo hi)
   "V, which must be in LO..HI (either bound may be NIL)."

@@ -22,7 +22,11 @@ while read -r lang name args; do
                res=$( { time echo $args | ./build/f-$name; } 2>&1 ) ;;
       pascal)  mkdir -p build/pas; $FPC -O2 -Mobjfpc -FEbuild/pas -obuild/p-$name pascal/$name.pas >/dev/null || continue
                res=$( { time echo $args | ./build/p-$name; } 2>&1 ) ;;
-      lisp)    res=$( $SBCL --script lisp/$name.lisp $args 2>&1 ) ;;
+      lisp)    res=$( BENCH_ARGS="$args" $SBCL --script lisp/$name.lisp $args 2>&1 )
+               # the program echoes the arguments it actually used; a mismatch means it ran at the wrong (default) size
+               used=$(echo "$res" | sed -n 's/^ARGS *//p' | head -1)
+               if [ "$used" != "$args" ]; then echo "  ARGS MISMATCH: wanted '$args', program used '$used'" >&2
+                 res="FAILED (arguments not passed)"; fi ;;
     esac
   fi
   secs=$(echo "$res" | sed -n 's/^ELAPSED \([0-9.]*\) s.*/\1/p' | tail -1)
