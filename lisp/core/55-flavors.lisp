@@ -39,7 +39,7 @@ elsewhere it is the special variable that SEND binds, so a function called from 
   (required-keywords nil) (gettable nil) (settable nil) (inittable nil) (init-keywords nil) (default-init-plist nil)
   (default-handler nil) (abstract nil) (documentation nil) (combinations nil) (no-vanilla nil)
   (methods nil) (cache nil) (epoch -1) (checked -1)
-  (special nil) (alternatives nil) (instantiation-function nil))
+  (special nil) (alternatives nil) (instantiation-function nil) (sources nil))
 
 (define-condition unclaimed-message (cell-error)
   ((instance :initarg :instance :initform nil :reader unclaimed-message-object)
@@ -188,7 +188,7 @@ of the flavor's variables, or with a list of names), :init-keywords, :default-in
           (%flv-required-ivars f) nil (%flv-required-methods f) nil (%flv-required-keywords f) nil (%flv-gettable f) nil
           (%flv-settable f) nil (%flv-inittable f) nil (%flv-init-keywords f) nil (%flv-default-init-plist f) nil
           (%flv-default-handler f) nil (%flv-documentation f) nil (%flv-combinations f) nil (%flv-no-vanilla f) nil (%flv-abstract f) nil
-          (%flv-special f) nil (%flv-alternatives f) nil (%flv-instantiation-function f) nil)
+          (%flv-special f) nil (%flv-alternatives f) nil (%flv-instantiation-function f) nil (%flv-sources f) nil)
     (dolist (o options)
       (let ((key (if (consp o) (car o) o)) (args (if (consp o) (cdr o) nil)))
         (case key
