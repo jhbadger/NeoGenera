@@ -73,6 +73,8 @@ enum {
   QLREFRET,                                             /* LREF a  RET */
   QLK_ADD, QLK_SUB, QLK_ADDFX, QLK_SUBFX,               /* LREF a  CONST k  ADD|SUB|ADDFX|SUBFX */
   QLREF3,                                               /* LREF a  LREF b  LREF c */
+  QGSETC,                                               /* CONST k  DUP  GSET s  POP: a global assigned a constant (line tracking) */
+  QLREFCHK,                                             /* LREF a  CHKUNDEF c */
   QSETLOC,                                              /* DUP  LSET a  POP: an assignment whose value is not used */
   QCONSTPOP,                                            /* CONST k  POP: nothing */
   QSLIDE_POP, QSLIDE2, QSLIDE3,                         /* SLIDE a  POP | SLIDE a  SLIDE b | SLIDE a  SLIDE b  SLIDE c */
@@ -238,8 +240,18 @@ static Obj vm_execute(int stop_vfp) {
     case OP_BOX: OUT(); vstack[vsp - 1] = cons(vstack[vsp - 1], NIL); break;
     case OP_UNBOX: vstack[vsp - 1] = CAR(vstack[vsp - 1]); break;
     case OP_BOXSET: { Obj v = vstack[--vsp]; Obj b = vstack[vsp - 1]; CAR(b) = v; WB(b, v); vstack[vsp - 1] = v; break; }
-    case OP_BIND: { Obj s = consts[ip[pc++]]; OUT(); dynbind(s, vstack[--vsp]); break; }
-    case OP_UNBIND: { int n = ip[pc++]; OUT(); unbind_to(spsp - n); break; }
+    case OP_BIND: {
+      Obj sym = consts[ip[pc++]], v = vstack[--vsp];
+      if (spsp >= spec_size) { OUT(); lisp_error("special binding stack exhausted"); }
+      specpdl[spsp].sym = sym; specpdl[spsp].old = SYM_VALUE(sym); spsp++;
+      SYM_VALUE(sym) = v; WB(sym, v);
+      break;
+    }
+    case OP_UNBIND: {
+      int n = ip[pc++];
+      while (n-- > 0) { spsp--; Obj sym = specpdl[spsp].sym, old = specpdl[spsp].old; SYM_VALUE(sym) = old; WB(sym, old); }
+      break;
+    }
     case OP_SLIDE: { int n = ip[pc++]; Obj top = vstack[vsp - 1]; vsp -= n; vstack[vsp - 1] = top; break; }
     case OP_CAR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CAR(v); else { OUT(); vstack[vsp - 1] = car_of(v); } break; }
     case OP_CDR: { Obj v = vstack[vsp - 1]; if (CONSP(v)) vstack[vsp - 1] = CDR(v); else { OUT(); vstack[vsp - 1] = cdr_of(v); } break; }
@@ -390,6 +402,27 @@ static Obj vm_execute(int stop_vfp) {
     case QLREFC: { int a = ip[pc], k = ip[pc + 2]; pc += 3; PUSH(stk[base + a]); PUSH(consts[k]); break; }
     case QLREF3: { int a = ip[pc], b = ip[pc + 2], c = ip[pc + 4]; pc += 5;
       PUSH(stk[base + a]); PUSH(stk[base + b]); PUSH(stk[base + c]); break; }
+    case QGSETC: {
+      Obj v = consts[ip[pc]], sym = consts[ip[pc + 3]];
+      pc += 5;
+      if (UNFIX(SYM_FLAGS(sym)) & SF_CONSTANT) { OUT(); lisp_error("Cannot assign to the constant %s", STR_C(SYM_NAME(sym))); }
+      SYM_VALUE(sym) = v; WB(sym, v);
+      break;
+    }
+    case QLREFCHK: {
+      Obj v = stk[base + ip[pc]], c = consts[ip[pc + 2]];
+      pc += 3;
+      PUSH(v);
+      if (v == CAR(c)) {
+        fr->pc = pc; OUT();
+        { Obj fn = SYM_FUNC(CAR(CDR(c))), arg = CDR(CDR(c)); PUSH(fn); PUSH(arg); }
+        OUT();
+        r = apply_stack(1);
+        RELOAD();
+        vstack[vsp - 1] = r;
+      }
+      break;
+    }
     case QSETLOC: { stk[base + ip[pc + 1]] = stk[sp - 1]; sp--; pc += 3; break; }
     case QCONSTPOP: pc += 2; break;
     case QSLIDE_POP: sp -= ip[pc] + 1; pc += 2; break;
@@ -579,6 +612,7 @@ void vm_quicken(Obj code) {
       int op2 = ip[p2];
       size_t p3 = p2 + ilen(op2);
       if (op2 == OP_RET) fused = QLREFRET;
+      else if (op2 == OP_CHKUNDEF) fused = QLREFCHK;
       else if ((op2 == OP_CONST || op2 == OP_LREF) && p3 < n) {
         int op3 = ip[p3];
         size_t p4 = p3 + ilen(op3);
@@ -594,6 +628,8 @@ void vm_quicken(Obj code) {
       fused = Q_CMP0 + 1 + 3 * ci;
     } else if (op == OP_DUP && ip[p2] == OP_LSET && p2 + 2 < n && ip[p2 + 2] == OP_POP) {
       fused = QSETLOC;
+    } else if (op == OP_CONST && ip[p2] == OP_DUP && p2 + 3 < n && ip[p2 + 1] == OP_GSET && ip[p2 + 3] == OP_POP) {
+      fused = QGSETC;
     } else if (op == OP_CONST && ip[p2] == OP_POP) {
       fused = QCONSTPOP;
     } else if (op == OP_SLIDE) {

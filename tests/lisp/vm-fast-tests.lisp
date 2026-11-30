@@ -149,6 +149,9 @@
 
 ;;; ---- the fused sequences of the quickened code ---------------------------------------------------------------
 
+(defvar *vf-sp* 0)
+(defvar *vf-sp2* 0)
+
 (defparameter *vf-programs*
   ;; (lambda-form . list of argument lists): every program is run compiled and by the evaluator and must agree.
   '(((lambda (a b) (+ a b)) (1 2) (-5 5) (1152921504606846975 1) (1.5 2) (1.5d0 2.5d0))
@@ -175,7 +178,11 @@
     ((lambda (n) (labels ((f (k) (if (< k 2) k (+ (f (- k 1)) (f (- k 2)))))) (f n))) (0) (1) (10) (15))
     ((lambda (a) (cond ((< a 0) 'neg) ((= a 0) 'zero) ((< a 10) 'small) (t 'big))) (-5) (0) (5) (50) (0.0d0) (-0.5d0))
     ((lambda (a b) (and (< a b) (< b 100) (> a -100))) (1 2) (2 1) (1 200) (-200 5) (1.5d0 2.5d0))
-    ((lambda (a b) (or (> a b) (= a 0))) (1 2) (2 1) (0 5) (0.0d0 5))))
+    ((lambda (a b) (or (> a b) (= a 0))) (1 2) (2 1) (0 5) (0.0d0 5))
+    ((lambda (a) (let ((*vf-sp* a) (*vf-sp2* 2)) (setq *vf-sp* 6) (list *vf-sp* *vf-sp2* a))) (1) (-1))
+    ((lambda (a) (setq *vf-sp* 7) (+ a *vf-sp*)) (1) (2.5d0))
+    ((lambda (n) (if (< n 2) n (let ((*vf-sp* n)) (setq *vf-sp* 3) (+ *vf-sp* n)))) (0) (5))))
+
 
 (defun vf-run-program (spec)
   (let* ((form (car spec)) (compiled (vf-comp form)) (interp (%eval form)))
@@ -228,3 +235,11 @@
   ;; a loop whose body allocates flonums but makes no calls: the collector must still run (at the backward jump)
   (let ((f (vf-comp '(lambda (n) (let ((x 0.5d0) (i 0)) (loop (when (>= i n) (return x)) (setq x (+ x 0.25d0)) (setq i (+ i 1))))))))
     (is-equal 2500000.5d0 (funcall f 10000000))))
+
+(deftest vm-special-binding-unwinds-on-error-and-restores
+  (defvar *vf-sp3* 'outer)
+  (let ((f (vf-comp '(lambda (x) (let ((*vf-sp3* x)) (if (eq x 'boom) (error "boom") *vf-sp3*))))))
+    (is-equal 'a (funcall f 'a))
+    (is-equal 'outer *vf-sp3*)
+    (signals-error (funcall f 'boom))
+    (is-equal 'outer *vf-sp3*)))
