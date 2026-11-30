@@ -642,11 +642,13 @@ PRIM(p_jit_configure) {
   return prev < 0 ? NIL : prev ? TT : FIX(0);          /* NIL: not available; T: it was on; 0: it was off */
 }
 PRIM(p_jit_info) { UNUSED_ARGS; return NG_JIT_AVAILABLE ? FIX(jit_ncodes) : NIL; }
+PRIM(p_jit_state) { UNUSED_ARGS; return !NG_JIT_AVAILABLE ? NIL : jit_enabled ? TT : FIX(0); }   /* NIL: not available; T: on; 0: off */
 
 void init_vm(void) {
   jit_init();
   defprim("%JIT-CONFIGURE", p_jit_configure, 2, 2);
   defprim("%JIT-INFO", p_jit_info, 0, 0);
+  defprim("%JIT-STATE", p_jit_state, 0, 0);
   add_root(&frame_resume_values); frame_resume_values = NIL;
   defprim("%FRAME-RETURN", p_frame_return, 2, 2);
   defprim("%FRAME-RESTART", p_frame_restart, 1, 1);

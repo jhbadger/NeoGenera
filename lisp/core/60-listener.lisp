@@ -103,11 +103,15 @@ returned as (:error message).  Returns :loaded, :none (no such file), :disabled 
                            (format t "~&Error in init file ~A: ~A~%" path msg)
                            (list :error msg))))))))))
 
+(defun jit-status ()
+  "Whether the native-code compiler is running: \"JIT on\", \"JIT off\" (NG_JIT=0), or \"JIT unavailable\" (it exists for aarch64 only)."
+  (let ((s (%jit-state))) (cond ((null s) "JIT unavailable") ((eq s t) "JIT on") (t "JIT off"))))
+
 (defun ng-toplevel ()
   (setq *listener-running* t)
   (when (getenv "NG_NODEBUG") (setq *debugger-enabled* nil))
   (load-init-file)
-  (format t "~&NeoGenera ~A -- type :help for help, :quit to leave.~%" *ng-version*)
+  (format t "~&NeoGenera ~A [~A] -- type :help for help, :quit to leave.~%" *ng-version* (jit-status))
   (when (and (boundp '*world-saved*) (symbol-value '*world-saved*))
     (let ((w (symbol-value '*world-saved*)))
       (format t "~&; A saved world: ~A~@[ (~A)~]~%" (namestring (car w)) (caddr w))))

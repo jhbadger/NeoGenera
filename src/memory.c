@@ -644,6 +644,10 @@ int save_image(const char *path) {
   int saved_stress = gc_stress; gc_stress = 0;
   gc_major(); if (cur != 0) gc_major();
   gc_stress = saved_stress;
+  /* Native-code bookkeeping belongs to this process: its handles carry a per-process epoch and its hotness counters differ from
+     run to run, so neither goes into an image (the images must be reproducible, and code runs from scratch after a restore). */
+  for (Obj *p = (Obj *)o_base; (char *)p < (char *)o_hp; p += 1 + (p[0] >> 16))
+    if (((p[0] >> 8) & 0xff) == T_CODE) { p[1 + C_JITCNT] = FIX(0); p[1 + C_JIT] = FIX(0); }
   char tmp[4096];
   if (snprintf(tmp, sizeof tmp, "%s.tmp.%ld", path, (long)getpid()) >= (int)sizeof tmp) return -1;
   FILE *f = fopen(tmp, "wb");

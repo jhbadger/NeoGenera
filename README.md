@@ -72,7 +72,7 @@ In the window system: type Lisp forms or `:commands` (Tab completes, `:help`), c
 Keys: F6 next window, F7 tile, F8 theme, F10 quit.
 
 ```
-NeoGenera 1.0.0 -- type :help for help, :quit to leave.
+NeoGenera 1.0.0 [JIT on] -- type :help for help, :quit to leave.
 CL-USER> (defun fact (n) (if (<= n 1) 1 (* n (fact (- n 1)))))
 FACT
 CL-USER> (fact 20)

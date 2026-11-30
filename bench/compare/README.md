@@ -57,8 +57,8 @@ comparison), so for steadier native numbers multiply the size (e.g. `mandel` N b
 
 ## Native code (JIT)
 
-`NG_JIT=1 ./run-all.sh neogenera` runs the NeoGenera benchmarks with the aarch64 native-code compiler (docs/design/jit.md); the
-environment variable passes through to `run-neogenera.sh`. Compare with a run without it.
+The aarch64 native-code compiler (docs/design/jit.md) is on by default, so `./run-all.sh neogenera` uses it. `NG_JIT=0 ./run-all.sh
+neogenera` runs the interpreter alone for comparison (the variable passes through to `run-neogenera.sh`).
 
 ## Integer modes
 

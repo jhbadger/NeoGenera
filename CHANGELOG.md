@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **Native code is on by default on aarch64**, off elsewhere (there is no x86-64 back end yet); `NG_JIT=0` turns it off. The startup
+  banners say `[JIT on]`, `[JIT off]` or `[JIT unavailable]`, and `(jit-status)` returns the same. Saved images no longer carry the
+  compiler's per-process bookkeeping (cleared in `save_image`), so they stay reproducible.
 * **A native-code compiler (aarch64).** `NG_JIT=1` compiles hot bytecode functions to machine code (src/jit.c, docs/design/jit.md):
   open-coded fixnum, flonum, vector, global, special-binding and toolkit instructions with out-of-line slow paths that run the
   interpreter's own handlers (the data instructions moved to `src/vm_dataops.h`, shared by the interpreter loop and `vm_step`),

@@ -826,8 +826,8 @@ int jit_configure(int enabled, int threshold) {
 }
 
 void jit_init(void) {
-  const char *e = getenv("NG_JIT");
-  jit_enabled = e && e[0] && strcmp(e, "0") != 0;
+  const char *e = getenv("NG_JIT");                              /* on by default; NG_JIT=0 (or off, no, false) turns it off */
+  jit_enabled = !(e && (!strcmp(e, "0") || !strcmp(e, "off") || !strcmp(e, "no") || !strcmp(e, "false")));
   const char *t = getenv("NG_JIT_THRESHOLD");
   if (t) jit_threshold = atoi(t);
   jit_verbose = getenv("NG_JIT_VERBOSE") != NULL;

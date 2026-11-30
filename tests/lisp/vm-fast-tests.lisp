@@ -376,3 +376,10 @@ nothing where native code is not available."
       (let ((native (funcall f 1000)))
         (%jit-configure nil 200)
         (is-equal (funcall f 1000) native)))))
+
+(deftest jit-status-describes-the-state
+  (let ((s (jit-status)))
+    (is (member s '("JIT on" "JIT off" "JIT unavailable") :test #'string=))
+    (is-equal (null (%jit-info)) (string= s "JIT unavailable"))
+    (with-jit (200) (is-equal "JIT on" (jit-status)))
+    (is-equal s (jit-status))))

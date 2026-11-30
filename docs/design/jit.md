@@ -1,17 +1,21 @@
 # Native code (the JIT)
 
 `src/jit.c` translates hot bytecode functions to aarch64 machine code. It is a *baseline* compiler: one native template per bytecode
-instruction, no register allocation across instructions, the same value stack in memory as the interpreter. It is off by default.
+instruction, no register allocation across instructions, the same value stack in memory as the interpreter. It is **on by default
+on aarch64** (Linux and macOS) and unavailable elsewhere; the startup banner says which (`NeoGenera 1.0.0 [JIT on]`, `[JIT off]`,
+`[JIT unavailable]`), as does `(jit-status)`.
 
-    NG_JIT=1 build/neogenera ...            # on; a function is compiled the 200th time it is entered or looped
+    NG_JIT=0 build/neogenera ...            # off (also off, no, false); otherwise on: a function is compiled the 200th time it is entered or looped
     NG_JIT_THRESHOLD=0                      # compile every function the first time it runs (used by the tests)
+    NG_JIT_THRESHOLD=200                    # the default
     NG_JIT_VERBOSE=1                        # report each compilation on stderr
     NG_JIT_STATS=1                          # at exit: functions compiled, code size, the instructions still run by vm_step
     NG_JIT_DUMP=1                           # write each blob to /tmp/jitdump-N.bin (objdump -D -b binary -m aarch64)
     (%jit-configure enabled threshold)      # from Lisp: returns the previous state (T, 0 or NIL when native code is unavailable)
     (%jit-info)                             # the number of functions compiled so far
 
-Available on aarch64 under Linux and macOS (Apple Silicon); elsewhere `NG_JIT` is ignored and everything is interpreted.
+On other CPUs (x86-64 ...) `NG_JIT` is ignored and everything is interpreted. Saved heap images carry no native-code state: the handles
+and hotness counters are cleared when an image is saved, so images stay reproducible and code starts cold after a restore.
 
 ## What it does
 
