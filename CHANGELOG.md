@@ -12,6 +12,13 @@
   targets, the debugger, the assembler and fasl files are unaffected. Measured before/after on identical sizes: Lisp fib 0.84 s to
   0.44 s, nbody 1.28 s to 0.61 s; C fib 2.9x, sieve 3.6x, nbody 5.5x, matmul 3.6x; Pascal nbody 3.9x; Fortran nbody 2.7x.
   See docs/design/vm.md ("Interpreter loop", "Quickened code"). Tests: `tests/lisp/vm-fast-tests.lisp`.
+* **Opt-in typed integers for C (`*c-integers*`, default `:generic`).** `:fixnum` declares integer locals and parameters (exact ranges for
+  `int`, `short`, `char`; fixnum for `long`), starts them at 0 without the uninitialised check, and uses fixnum instructions for 64-bit
+  `+ - *` (new `%fx+ %fx- %fx*`, checked arguments, wrap modulo 2^61). Generic mode is unchanged and keeps exact 64-bit wraparound.
+  The compiler also knows that `%cr-s8 ... %cr-u32` return a value in their C type's range. `bench/compare/run-all.sh neogenera-fixnum`
+  runs the benchmarks in this mode and `compare.py` prints the comparison. Measured: sieve 1.06x, matmul 1.11x, nbody 1.07x, mandel
+  1.04x, but fib 0.88x (slower: call results and `%fx+` arguments are checked). Pascal and FORTRAN have no such mode yet: their
+  integers are unbounded (so bignums work) and their variables live in global cells and storage vectors that cannot be declared.
 * **Benchmark fix.** `bench/compare/lisp/common.lisp` took the sizes from `*posix-argv*` by searching for the script name, which found
   nothing under `sbcl --script`, so every native SBCL run used its default size (fib 32, ...) and reported about 0 s. Arguments now
   come from `BENCH_ARGS` (set by `run-all.sh`) or the trailing integers of `*posix-argv*`, the program prints the `ARGS` it used and

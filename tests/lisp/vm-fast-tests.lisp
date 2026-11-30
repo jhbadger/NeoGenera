@@ -243,3 +243,44 @@
     (is-equal 'outer *vf-sp3*)
     (signals-error (funcall f 'boom))
     (is-equal 'outer *vf-sp3*)))
+
+;;; ---- the C toolkit's opt-in :FIXNUM integer mode ----------------------------------------------------------------
+
+(defun vf-c-run (source mode &optional args)
+  "The output of the C program SOURCE compiled and run with *C-INTEGERS* bound to MODE."
+  (let ((*c-integers* mode) (out (make-string-output-stream)))
+    (multiple-value-bind (names errors) (c-compile-string source)
+      (declare (ignore names))
+      (when errors (error "C errors: ~A" errors)))
+    (c-execute :args args :output out)
+    (get-output-stream-string out)))
+
+(defun vf-slurp (path)
+  (with-open-file (s path) (let ((str (make-string (file-length s)))) (subseq str 0 (read-sequence str s)))))
+
+(deftest c-fixnum-mode-agrees-with-generic-on-the-benchmarks
+  (dolist (spec '(("fib" "20") ("sieve" "20000" "2") ("nbody" "300") ("mandel" "30") ("matmul" "24")))
+    (let ((src (vf-slurp (format nil "bench/compare/c/~A.c" (car spec)))))
+      (is-equal (vf-c-run src :generic (cdr spec)) (vf-c-run src :fixnum (cdr spec))))))
+
+(deftest c-int-arithmetic-wraps-the-same-in-both-modes
+  (let ((src "#include <stdio.h>
+int main(void) { int x = 2147483647; int y = -2147483647; unsigned u = 4294967295u; short s = 32767; char c = 127;
+  x = x + 1; y = y - 5; u = u + 2; s = s + 1; c = c + 1;
+  printf(\"%d %d %u %d %d\\n\", x, y, u, s, c); return 0; }"))
+    (let ((g (vf-c-run src :generic)))
+      (is-equal "-2147483648 2147483644 1 -32768 -128" (string-right-trim '(#\Newline) g))
+      (is-equal g (vf-c-run src :fixnum)))))
+
+(deftest c-long-is-exact-in-generic-mode
+  ;; generic mode keeps 64-bit wraparound (bignum intermediates); :fixnum mode wraps at 61 bits and says so
+  (let ((src "#include <stdio.h>
+int main(void) { long x = 1; int i; for (i = 0; i < 62; i++) x = x * 2; printf(\"%ld\\n\", x); return 0; }"))
+    (is-equal "4611686018427387904" (string-right-trim '(#\Newline) (vf-c-run src :generic)))
+    (is (not (equal "4611686018427387904" (string-right-trim '(#\Newline) (vf-c-run src :fixnum)))))))
+
+(deftest c-fixnum-mode-still-detects-uninitialised-pointers-and-arrays
+  ;; typed integer locals start at 0; arrays, pointers and doubles keep the uninitialised-value checks
+  (let ((src "#include <stdio.h>
+int main(void) { double d; int a[3]; a[0] = 1; printf(\"%d\\n\", a[1]); return 0; }"))
+    (signals-error (vf-c-run src :fixnum))))

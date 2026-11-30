@@ -14,6 +14,10 @@ case $lang in
   fortran) form="(progn (f77-load-file \"$here/fortran/$name.f\") (bench-run (lambda () (f77:execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
   *) echo "unknown language $lang" >&2; exit 2 ;;
 esac
+# NG_INTEGERS=fixnum runs the C, Pascal and FORTRAN toolkits in their opt-in typed-integer mode (default: generic)
+mode=${NG_INTEGERS:-generic}
+case $mode in generic|fixnum) ;; *) echo "NG_INTEGERS must be generic or fixnum" >&2; exit 2 ;; esac
+modeform="(progn (when (boundp '*c-integers*) (setq *c-integers* :$mode)) (when (boundp '*pascal-integers*) (setq *pascal-integers* :$mode)) (when (boundp '*f77-integers*) (setq *f77-integers* :$mode)))"
 # bench-run times only the run (not loading/compiling the source), then prints "ELAPSED seconds"
 prelude='(defun bench-run (thunk) (let ((t0 (get-internal-real-time))) (funcall thunk) (format t "~&ELAPSED ~,2F s (run only, compile excluded)~%" (/ (float (- (get-internal-real-time) t0)) internal-time-units-per-second))))'
-cd "$NG_DIR" && NG_SOURCE_ROOT=. exec build/neogenera -i build/neogenera.img --no-toplevel --eval "$prelude" --eval "$form"
+cd "$NG_DIR" && NG_SOURCE_ROOT=. exec build/neogenera -i build/neogenera.img --no-toplevel --eval "$modeform" --eval "$prelude" --eval "$form"

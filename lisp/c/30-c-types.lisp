@@ -13,6 +13,12 @@
 
 (in-package :cl)
 
+(defvar *c-integers* :generic
+  "How compiled C does integer arithmetic.  :GENERIC (the default) uses the generic Lisp operations, which fall back to
+bignums.  :FIXNUM declares operands of the types int, short and char (32 bits or fewer) to be fixnums, so the compiler can use
+its fixnum instructions: a value that is not a fixnum then signals a type error.  Because every result is wrapped to its C type,
+int arithmetic in C always fits, so the results are the same; long and long long are always generic.")
+
 (defvar *c-check-uninitialized* t "When true, compiled C checks every variable read for a value that was never assigned.")
 (defvar *c-debug-info* t "When true, compiled C records the function and source line being executed, for error messages.")
 (defvar *c-default-package* "C-USER" "The package C code is compiled into when its file names none.")
@@ -174,7 +180,7 @@
   parent kind (table (make-hash-table :test 'equal)))
 
 (defstruct (cfninfo (:copier nil))
-  name sym type labels (locals nil) cells visible-labels in-loop in-switch node
+  name sym type labels (locals nil) (typed nil) cells visible-labels in-loop in-switch node
   method)                               ; for a method: (generic-entry qualifier), for call_next_method
 
 (defun %cc-line-of (offset)

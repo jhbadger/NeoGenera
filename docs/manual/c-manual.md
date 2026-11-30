@@ -126,6 +126,7 @@ compilation):
 | Variable | Default | |
 |---|---|---|
 | `*c-check-uninitialized*` | `t` | Check reads of local variables for values never assigned |
+| `*c-integers*` | `:generic` | `:generic` does integer arithmetic with the generic Lisp operations (bignum intermediates, so `long` wraps exactly modulo 2^64). `:fixnum` is an opt-in speed mode: integer locals and parameters are declared (`int`, `short`, `char`: their exact range; `long` and `long long`: fixnum), start at 0 and are not checked for "uninitialised", and `+ - *` on 64-bit types use fixnum instructions. `int` and smaller behave exactly as in generic mode; `long` wraps modulo 2^61 instead of 2^64 and a value outside the fixnum range signals a type error. About 5-15% faster on integer loops, slower on call-heavy code (see bench/compare). Set it per compilation: `(let ((*c-integers* :fixnum)) (c-load-file "x.c"))` |
 | `*c-debug-info*` | `t` | Record the function and line being executed (for error messages); off, code is faster |
 | `*c-init-locals-to-zero*` | `nil` | Start local variables without an initializer at zero |
 

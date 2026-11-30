@@ -55,6 +55,13 @@ comparison), so for steadier native numbers multiply the size (e.g. `mandel` N b
   line, and `run-all.sh native lisp` marks a run `FAILED` when that line differs from `sizes.txt`. If in doubt:
   `echo '(print sb-ext:*posix-argv*)' > /tmp/a.lisp; sbcl --script /tmp/a.lisp 1 2`.
 
+## Integer modes
+
+The C toolkit has an opt-in typed-integer mode (`*c-integers*`, default `:generic`; see docs/manual/c-manual.md). `./run-all.sh
+neogenera-fixnum` runs the C benchmarks with it (`LANGS_FIXNUM` changes the language list; `NG_INTEGERS=fixnum ./run-neogenera.sh c fib 30`
+runs one) and `./compare.py` then prints a generic-vs-fixnum table. Results are bit-identical in both modes (tests/lisp/vm-fast-tests.lisp
+checks it); `long` arithmetic wraps at 2^61 in `:fixnum` mode instead of 2^64.
+
 ## Compiler finding (NeoGenera)
 
 `(declare (type (simple-array (unsigned-byte 8) (*)) v))` followed by `(aref v i)` fails in compiled code with

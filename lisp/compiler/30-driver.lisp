@@ -123,6 +123,11 @@
 
 (defun compiled-eval (form) (funcall (%compile-toplevel form)))
 
+(defun %wrap61 (n) (- (logand (+ n 1152921504606846976) 2305843009213693951) 1152921504606846976))
+(defun %fx+ (a b) "A + B for fixnums, wrapping modulo 2^61 (what the ADDFX instruction does); the toolkits' :FIXNUM mode." (%wrap61 (+ (the fixnum a) (the fixnum b))))
+(defun %fx- (a b) "A - B for fixnums, wrapping modulo 2^61 (what the SUBFX instruction does); the toolkits' :FIXNUM mode." (%wrap61 (- (the fixnum a) (the fixnum b))))
+(defun %fx* (a b) "A * B for fixnums, wrapping modulo 2^61 (what the MULFX instruction does); the toolkits' :FIXNUM mode." (%wrap61 (* (the fixnum a) (the fixnum b))))
+
 (defun %index-check (value lo hi function name)
   "The zero-based offset of the subscript VALUE of an array dimension LO..HI (HI NIL: no upper bound); a subscript that is
 not an integer in range is passed to FUNCTION with LO, HI and NAME, which signals the error.  The Pascal and Fortran

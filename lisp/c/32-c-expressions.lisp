@@ -36,7 +36,9 @@
 
 (defun %cc-checked (form type name)
   "FORM (reading a variable of TYPE) with the check that it has been given a value."
-  (if (and *c-check-uninitialized* (%ct-scalar-p type) (or (symbolp form) (consp form)) (not (null form))
+  (if (and *c-check-uninitialized* (%ct-scalar-p type)
+           (not (and (symbolp form) *cc-fn* (assq form (cfninfo-typed *cc-fn*))))
+           (or (symbolp form) (consp form)) (not (null form))
            (not (and (consp form) (member (car form) '(%cr-aref %cr-load %cr-loadi %cr-load-at quote lclos-slot)))))
       `(%cchk ,form ,name)
       form))
@@ -382,6 +384,26 @@ class and T."
 (defun %cc-wrap (form ty)
   (if (%ct-integer-p ty) (%cc-fold (list (%ct-wrap-fn ty) (%cc-fold form))) (%cc-fold form)))
 
+(defun %cc-fixnum-spec (ty)
+  "In :FIXNUM mode the Lisp type of an integer variable of the C type TY (its range, or FIXNUM for the 64-bit types), else NIL."
+  (and (eq *c-integers* :fixnum) (%ct-integer-p ty) (not (%ct-bool-p ty))
+       (if (<= (ct-size ty) 4) (list (if (ct-signed ty) 'signed-byte 'unsigned-byte) (* 8 (ct-size ty))) 'fixnum)))
+
+(defun %cc-fx (form ty)
+  "FORM, declared an integer of TY's range when *C-INTEGERS* is :FIXNUM and TY is an integer type of at most 32 bits, or a
+fixnum for the 64-bit types."
+  (cond ((not (and (eq *c-integers* :fixnum) (%ct-integer-p ty) (not (integerp form)))) form)
+        ((<= (ct-size ty) 4) `(the ,(let ((bits (* 8 (ct-size ty)))) (list (if (ct-signed ty) 'signed-byte 'unsigned-byte) bits)) ,form))
+        (t `(the fixnum ,form))))
+
+(defun %cc-fx-arith (lisp-op a b ty)
+  "A op B for the integer type TY: in :FIXNUM mode the 64-bit types use the checked fixnum operations, which wrap modulo 2^61
+(the one place where :FIXNUM differs from C, whose long wraps modulo 2^64); everything else is wrapped to TY as usual."
+  (if (and (eq *c-integers* :fixnum) (%ct-integer-p ty) (>= (ct-size ty) 8)
+           (not (and (integerp a) (integerp b))))
+      (list (ecase lisp-op (+ '%fx+) (- '%fx-) (* '%fx*)) a b)
+      (%cc-wrap (list lisp-op a b) ty)))
+
 (defun %cc-unop (node env)
   (destructuring-bind (op x) (cnode-args node)
     (case op
@@ -422,13 +444,14 @@ class and T."
        (let ((ty (%ct-integer-promote lt)))
          (values (%cc-wrap (list (if (eq op :shl) '%cr-shl '%cr-shr) (%cc-convert lf lt ty node) rf (* 8 (ct-size ty))) ty) ty)))
       (t
-       (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-convert lf lt ty node)) (b (%cc-convert rf rt ty node)) (intp (%ct-integer-p ty)))
+       (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fx (%cc-convert lf lt ty node) ty)) (b (%cc-fx (%cc-convert rf rt ty node) ty))
+              (intp (%ct-integer-p ty)))
          (when (and (member op '(:percent :amp :bar :caret)) (not intp)) (bad))
          (values
           (case op
-            (:plus (%cc-wrap `(+ ,a ,b) ty))
-            (:minus (%cc-wrap `(- ,a ,b) ty))
-            (:star (%cc-wrap `(* ,a ,b) ty))
+            (:plus (%cc-fx-arith '+ a b ty))
+            (:minus (%cc-fx-arith '- a b ty))
+            (:star (%cc-fx-arith '* a b ty))
             (:slash (if intp (%cc-wrap `(%cr-div ,a ,b) ty) (%cc-fold `(%cr-fdiv ,a ,b))))
             (:percent (%cc-fold `(%cr-rem ,a ,b)))
             (:amp (%cc-fold `(logand ,a ,b)))
@@ -469,7 +492,7 @@ class and T."
         (let ((lisp-op (case op (:lt '<) (:gt '>) (:le '<=) (:ge '>=) (:eq '=) (:ne '/=))))
           (cond
             ((and (%ct-arith-p lt) (%ct-arith-p rt))
-             (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-convert lf lt ty node)) (b (%cc-convert rf rt ty node)))
+             (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fx (%cc-convert lf lt ty node) ty)) (b (%cc-fx (%cc-convert rf rt ty node) ty)))
                (if (and (realp a) (realp b)) (funcall lisp-op a b) (list lisp-op a b))))
             ((or (%ct-pointer-p lt) (%ct-pointer-p rt))
              (let ((lnull (%cc-null-constant-p lf lt)) (rnull (%cc-null-constant-p rf rt)))

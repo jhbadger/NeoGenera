@@ -2,9 +2,15 @@
 # run-all.sh neogenera|native [LANG ...]
 #   neogenera : run every benchmark in sizes.txt inside NeoGenera   (NG_DIR = checkout, default ../..; needs `make world`)
 #   native    : build with gcc / gfortran / fpc / sbcl and run the same sizes  (override with CC FC FPC SBCL)
+#   neogenera-fixnum : the same, with the toolkits' opt-in typed-integer mode (NG_INTEGERS=fixnum; only the languages that
+#                      have one: LANGS_FIXNUM, default "c").  Writes results-neogenera-fixnum.txt; compare with results-neogenera.txt.
 # Writes results-<mode>.txt:  language kernel args seconds   (run only; compile time excluded).  Then: ./compare.py
 here=$(cd "$(dirname "$0")" && pwd); cd "$here" || exit 1
 mode=${1:-neogenera}; shift; want=" $* "
+if [ "$mode" = neogenera-fixnum ]; then
+  export NG_INTEGERS=fixnum
+  [ "$want" = "  " ] && want=" ${LANGS_FIXNUM:-c} "
+fi
 CC=${CC:-cc}; FC=${FC:-gfortran}; FPC=${FPC:-fpc}; SBCL=${SBCL:-sbcl}
 TIMEFORMAT='ELAPSED %R s'
 out=results-$mode.txt; : > "$out"; mkdir -p build
@@ -12,7 +18,7 @@ while read -r lang name args; do
   case $lang in ''|\#*) continue;; esac
   [ "$want" != "  " ] && [[ "$want" != *" $lang "* ]] && continue
   printf '%-8s %-7s %-16s ' "$lang" "$name" "$args"
-  if [ "$mode" = neogenera ]; then
+  if [ "$mode" = neogenera ] || [ "$mode" = neogenera-fixnum ]; then
     res=$(./run-neogenera.sh "$lang" "$name" $args 2>&1)
   else
     case $lang in
