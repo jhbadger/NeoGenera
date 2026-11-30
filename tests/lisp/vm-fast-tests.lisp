@@ -223,3 +223,8 @@
     (is-equal 20000 (length acc))
     (is-equal 19999.5d0 (car acc))
     (is-equal 0.5d0 (car (last acc)))))
+
+(deftest vm-call-free-loop-reaches-a-collection-point
+  ;; a loop whose body allocates flonums but makes no calls: the collector must still run (at the backward jump)
+  (let ((f (vf-comp '(lambda (n) (let ((x 0.5d0) (i 0)) (loop (when (>= i n) (return x)) (setq x (+ x 0.25d0)) (setq i (+ i 1))))))))
+    (is-equal 2500000.5d0 (funcall f 10000000))))

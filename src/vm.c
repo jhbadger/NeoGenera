@@ -172,9 +172,11 @@ static Obj vm_execute(int stop_vfp) {
     case OP_DUP: { Obj v = vstack[vsp - 1]; PUSH(v); break; }
     case OP_JMP: {
       int t = ip[pc];
-      if (t < pc && (prof_pending || ng_attention)) {
+      if (t < pc && (prof_pending || gc_pending || ng_attention)) {
         fr->pc = pc;
         if (prof_pending) { OUT(); prof_record(); }
+        /* a loop with no calls must still reach a collection point: inline instructions allocate (flonums) */
+        if (gc_pending && !gc_inhibit) { OUT(); gc(); RELOAD(); }
         if (ng_attention && !gc_inhibit) { OUT(); proc_attention(); RELOAD(); }
       }
       pc = t;
