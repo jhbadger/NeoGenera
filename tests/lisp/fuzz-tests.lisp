@@ -379,6 +379,67 @@ int main(void) { Node n = { 1, 0 }; printf(\"%d %s\\n\", f(3, \"abc\"), n.next ?
     (is (null (let ((*c-max-expansion* 20000)) (c-translate (format nil "#define A B B~%#define B C C~%#define C D D~%#define D E E~%#define E F F~%#define F G G~%#define G H H~%#define H I I~%#define I J J~%#define J K K~%#define K L L~%#define L M M~%#define M N N~%#define N O O~%#define O P P~%#define P Q Q~%#define Q R R~%#define R S S~%#define S T T~%#define T U U~%#define U V V~%#define V W W~%A")))))
     (is (null (%cr-malloc 1000000000)))))
 
+;;; ---- Joshua ---------------------------------------------------------------------------------------------------------------------------
+
+(defun fuzz-jo-term (depth vars)
+  "A random argument for a Joshua predication: atoms, strings, numbers, lists and shared named logic variables."
+  (let ((k (rand-int (if (<= depth 0) 5 7) *fuzz-rng*)))
+    (case k
+      (0 (rand-choice '(alpha beta gamma delta |two words| nil t) *fuzz-rng*))
+      (1 (rand-int 1000 *fuzz-rng*))
+      (2 (rand-choice '("s" "two words" "with \"quotes\"" "back\\slash" "") *fuzz-rng*))
+      (3 (* 1.5d0 (rand-int 100 *fuzz-rng*)))
+      (4 (let ((n (rand-int 3 *fuzz-rng*)))
+           (if (and vars (< (rand-uniform *fuzz-rng*) 0.7) (> n 0) (car vars))
+               (nth (rand-int (length (car vars)) *fuzz-rng*) (car vars))
+               (let ((v (%make-jv (format nil "?V~D" (length (car vars)))))) (push v (car vars)) v))))
+      (5 (let ((l nil)) (dotimes (i (rand-int 4 *fuzz-rng*)) (push (fuzz-jo-term (- depth 1) vars) l)) l))
+      (t (cons (fuzz-jo-term (- depth 1) vars) (fuzz-jo-term (- depth 1) vars))))))
+
+(deftest fuzz-joshua
+  ;; the Joshua reader: mutated and random text is read or rejected, never a crash
+  (jo-reset)
+  (let ((seed "[and [foo a ?x 3 \"s\" (l 1) ,(+ 1 2)] [not [bar ?y . ?z]] ; comment
+                 [baz ? ?]]"))
+    (multiple-value-bind (ok errors) (fuzz-each (s 2500 (fuzz-mutate seed)) (jo-read-from-string s))
+      (is (> (+ ok errors) 2499)) (is (> ok 100)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 2000 (fuzz-string 60)) (jo-read-from-string s))
+      (is (> (+ ok errors) 1999))))
+  ;; random rules and facts: defining and running them either works or signals an ordinary error
+  (jo-define-predicate 'fz-a '(x y)) (jo-define-predicate 'fz-b '(x))
+  (let ((safe (list "(jo-defrule fz-r1 (:forward) if [fz-a ?x ?y] then [fz-b ?x])"
+                    "(jo-defrule fz-r2 (:backward) if [and [fz-a ?x ?y] [fz-b ?y]] then [fz-b ?x])")))
+    (multiple-value-bind (ok errors)
+        (fuzz-each (s 300 (fuzz-mutate (rand-choice safe *fuzz-rng*)))
+          (let ((form (jo-read-from-string (substitute #\Space #\# s))))
+            (when (and (consp form) (symbolp (car form)) (string= (symbol-name (car form)) "JO-DEFRULE")) (eval form))))
+      (is (> (+ ok errors) 299)))
+    (jo-clear t t))
+  ;; a printed predication reads back as a variant of itself
+  (let ((bad 0) (total 0))
+    (dotimes (i 800)
+      (let* ((vars (list nil))
+             (p (jo-make-pred 'fz-a (list (fuzz-jo-term 3 vars) (fuzz-jo-term 3 vars)) (if (zerop (rand-int 2 *fuzz-rng*)) :true :false))))
+        (handler-case
+            (let* ((text (princ-to-string p)) (q (eval (jo-read-from-string text))))
+              (setq total (+ total 1))
+              (unless (jo-variant-p p q)
+                (setq bad (+ bad 1))
+                (when (< bad 4) (format t "~&joshua round trip: ~A~%" text))))
+          (error (e) (setq bad (+ bad 1)) (when (< bad 4) (format t "~&joshua round trip error: ~A ~A~%" (princ-to-string p) e))))))
+    (is (> total 700))
+    (is (= bad 0)))
+  ;; unification is symmetric and a successful unifier makes both sides equal
+  (let ((bad 0))
+    (dotimes (i 600)
+      (let* ((vars (list nil)) (a (fuzz-jo-term 3 vars)) (b (fuzz-jo-term 3 vars)) (m *jo-trail*)
+             (ab (jo-unify a b)))
+        (when ab (unless (jo-variant-p (jo-resolve a) (jo-resolve b)) (setq bad (+ bad 1))))
+        (jo-undo m)
+        (let ((ba (jo-unify b a))) (jo-undo m) (unless (eq (and ab t) (and ba t)) (setq bad (+ bad 1))))))
+    (is (= bad 0)))
+  (jo-reset))
+
 ;;; the Flavor / Class Examiner's option parser and its readers of method source forms
 (deftest fuzz-examiner
   (let ((spec '((:brief :bool) (:levels :integer) (:match :string) (:methods :opt-string) (:sort :enum ("alphabetical" "flavor")))))

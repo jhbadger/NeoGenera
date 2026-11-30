@@ -107,3 +107,18 @@
     (is (handler-case (equal (build 300000) (build 300000)) (error () t)))
     (is (handler-case (progn (copy-tree (build 100000)) t) (error () t))))
   (is-equal 4 (+ 2 2)))
+
+(deftest reader-feature-expression-errors-keep-the-package
+  ;; the expression of #+ and #- is read with keywords, but a read error inside it must not leave *PACKAGE* changed
+  ;; (found by fuzzing the Joshua reader with random text)
+  (let ((before *package*))
+    (signals-error (read-from-string "#-(_!| (_YC:0Yx&{5Y"))
+    (is (eq before *package*))
+    (signals-error (read-from-string "#+(and foo"))
+    (is (eq before *package*))
+    (signals-error (read-from-string "#+(or :a . b) 1"))
+    (is (eq before *package*)))
+  (is-equal 1 (read-from-string "#-nonexistent-feature-zzz 1 2"))
+  (is-equal 2 (read-from-string "#+nonexistent-feature-zzz 1 2"))
+  (is-equal 3 (read-from-string "#+(or nonexistent-feature-zzz common-lisp) 3 4"))
+  (is-equal 5 (read-from-string "#+(and common-lisp (not nonexistent-feature-zzz)) 5 6")))

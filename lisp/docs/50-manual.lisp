@@ -41,6 +41,9 @@
 (import-markdown :statice-manual "docs/manual/statice-manual.md" :category :manual
                  :keywords (statice database persistent transactions entity schema query for-each index inverse locking object-oriented symbolics genera))
 
+(import-markdown :joshua-manual "docs/manual/joshua-manual.md" :category :manual
+                 :keywords (joshua expert-system rules forward-chaining backward-chaining predications tms ltms truth-maintenance unification questions))
+
 (import-markdown :bytecode-manual "docs/manual/bytecode-manual.md" :category :manual
                  :keywords (bytecode assembler assembly defasm vm instructions verifier asm-mode disassemble stack-machine))
 

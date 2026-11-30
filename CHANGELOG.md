@@ -26,6 +26,24 @@
   Lisp worlds (detected and refused), page-level areas and clusters. New manual `:doc statice-manual`; design notes
   `docs/design/statice.md`; example `examples/19-statice.lisp`. Files: `lisp/statice/`. Tests: `tests/lisp/statice-tests.lisp`.
 
+* **Joshua.** An implementation of the Symbolics expert-system shell, from the *User's Guide to Basic Joshua* and the rule, question
+  and TMS parts of the *Reference Manual*: `define-predicate` and predications in `[ ]` syntax with logic variables, `tell`, `untell`,
+  `ask` with continuations (`print-query`, `say-query`, `print-query-results`, `graph-query-results`), `known`/`provable`, forward and
+  backward rules (`defrule`, `:importance`, `:support`, Lisp nodes and `succeed`), questions (`defquestion`, default and `:code`),
+  `unify`/`with-unification`/`variant`, `say` methods, `with-atomic-action`, the LTMS model with `explain`, `support`, `unjustify`,
+  automatic retraction of dependent beliefs and the contradiction conditions `tms-contradiction` / `tms-hard-contradiction` with a
+  `*contradiction-policy*`, tracing, and the Listener commands `:Show Joshua Database`, `:Show Joshua Rules`, `:Enable Joshua Tracing`
+  and others (`:Set Lisp Context Joshua` for the syntax). The **Object Facility**: `define-object-type` (slots with `:initform`,
+  `:set-valued`, `:truth-maintenance`, `:attached-actions`, `:object-notifying`; included types, `:parts`, `:equalities`,
+  `:initializations`), `make-object`, paths, `value-of`, `ltms:value-of`, `object-type-of`, `part-of`, `equated`, `add-action` and
+  `define-object-method`, `:Show Joshua Objects`. Not provided: user-defined predicate models and the modelling protocols, metering. New manual `:doc joshua-manual`; design notes `docs/design/joshua.md`; example `examples/18-joshua.lisp`
+  with `examples/joshua/` (animal identification with explanation and retraction, backward rules, questions and contradictions, a voltage divider from objects).
+  Files: `lisp/joshua/`. Tests: `tests/lisp/joshua-tests.lisp`, `fuzz-joshua`.
+
+* **Reader fix: `#+` and `#-`.** A malformed feature expression (`#-(a (b`) left `*package*` set to KEYWORD after the read error. The
+  expression is now read in the keyword package by a flag in the reader instead of by changing `*package*` (found by fuzzing the Joshua
+  reader).
+
 * **The C evaluator and C environment commands.** A Listener line that begins with a comma is C -- an expression (its
   value is shown), a statement or a declaration -- evaluated in a C package with its functions and variables, as in the
   Genera C Listener. `:Find C Name`, `:Show C Callers`, `:Edit C Definition` (and `M-.` in C mode), `:Kill C Definition`,

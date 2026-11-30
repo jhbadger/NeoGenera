@@ -172,6 +172,7 @@ static int parse_number(const char *tok, Obj *out) {
 
 /* ---- tokens ------------------------------------------------------------ */
 static int read_uninterned;                        /* #: is reading the token: make an uninterned symbol */
+static int feature_reading;                        /* inside the expression of #+ or #-: symbols without a package marker are keywords */
 static Obj make_symbol_from_token(const char *buf, size_t len, int *colons, int ncolons, int escaped) {
   (void)escaped;
   if (read_uninterned) {
@@ -180,7 +181,7 @@ static Obj make_symbol_from_token(const char *buf, size_t len, int *colons, int 
   }
   if (ncolons == 0) {
     int st; Obj str = make_string_utf8(buf, len);
-    return intern_obj(str, current_package(), &st);
+    return intern_obj(str, feature_reading > 0 ? PKG_KEYWORD : current_package(), &st);
   }
   int first = colons[0];
   int dbl = (ncolons >= 2 && colons[1] == first + 1);
@@ -586,10 +587,9 @@ static Obj read_hash_builtin(Obj s, int c) {
     return NOVALUE;
   }
   case '+': case '-': {
-    Obj saved = SYM_VALUE(Q_package);
-    SYM_VALUE(Q_package) = PKG_KEYWORD;
+    feature_reading++;                              /* not by binding *PACKAGE*: an error in the expression would leave it changed */
     Obj feat = rd(s);
-    SYM_VALUE(Q_package) = saved; WB(Q_package, saved);
+    feature_reading--;
     int ok = !suppressing() && feature_test(feat);   /* inside a skipped form the expression is all NILs: skip */
     if (c == '-' && !suppressing()) ok = !ok;
     if (ok) return rd(s);
@@ -698,6 +698,7 @@ Obj read_form(Obj stream, int *eof) {
   qq_depth = 0;
   read_labels = NIL;
   suppress_depth = 0;                               /* an earlier read may have been abandoned inside a skipped form */
+  feature_reading = 0;                              /* ... or inside the expression of #+ or #- */
   if (forced_suppress) { SYM_VALUE(Q_read_suppress) = NIL; forced_suppress = 0; }
   for (;;) {
     int c = skip_ws(stream);

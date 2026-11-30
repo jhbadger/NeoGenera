@@ -40,6 +40,10 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
   atomic isolated transactions with deadlock detection and automatic restart, inverse and multiple indexes, the `for-each` query form
   with `:where`, `:order-by` and joins, set-valued attributes, schema examination and update, dump and load. See `:doc statice-manual`
   and `examples/19-statice.lisp`.
+* **Joshua.** The Symbolics expert-system shell: predications such as `[has-condition John measles today]` in a database, forward and
+  backward rules, questions that ask the user, unification from Lisp code, and a truth maintenance system (LTMS) that explains
+  conclusions, retracts what depended on a retracted assumption and handles contradictions. Its Object Facility keeps object-attribute-value knowledge in typed objects with slots, parts and equalities. Joshua syntax (`[p ?x]`) is switched on with
+  `:Set Lisp Context Joshua`. See `:doc joshua-manual` and `examples/18-joshua.lisp`.
 * **The Bytecode Assembler.** Write a function as raw instructions for the bytecode machine with `defasm`: labels, a full instruction set,
   and a verifier that checks stack depth, slots, jumps, dynamic bindings and the types the unchecked instructions assume before the
   routine exists. `asm-listing` turns any compiled function back into assembly source that assembles to the same code, and ASM mode in
