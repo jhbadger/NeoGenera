@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **Program Development Tutorial.** A new manual, `:doc program-development-tutorial`, modelled on Genera's tutorial of the
+  same name: chapter 1 grows the game of Life through five versions (text, graphics, a command, a flavor-based window with
+  `define-game` and a select key, and a system with logical pathnames and patches); chapter 2 covers the editor, finding out
+  about code, compiling and debugging; chapter 3 applies the same steps to a CpG-island finder built on the bioinformatics
+  tools; a closing table lists the differences from Genera. Its programs are in `examples/tutorial/` and are run by
+  `tests/lisp/tutorial-tests.lisp`.
+
+* **`defsystem` through logical pathnames.** A system file loaded through a logical pathname
+  (`(load "GAMES:LIFE;LIFE.SYSTEM")`) now finds its component files through the translation instead of looking in a directory
+  named `LIFE;`.
+
 * **Init file.** `~/.neogenera/init.lisp` (or `$NEOGENERA_HOME/init.lisp`) is loaded in CL-USER at startup, by the line
   Listener and the window system, after the saved settings; errors are reported and ignored. `:init-file` shows,
   edits or reloads it; `NG_NO_INIT=1` skips it (`:doc user-guide`).

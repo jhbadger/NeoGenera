@@ -20,6 +20,12 @@
 (defun %expand-home (dir)
   (if (and (> (length dir) 1) (string= (subseq dir 0 2) "~/")) (%string-concat (or (getenv "HOME") "") (subseq dir 1)) dir))
 
+(defun %physical-pathname (x)
+  "X as a physical pathname: a logical pathname (such as the one a system file loaded as GAMES:LIFE;LIFE.SYSTEM has)
+is translated, anything else is left alone."
+  (let ((p (if (stringp x) (or (ignore-errors (pathname x)) x) x)))
+    (if (typep p 'logical-pathname) (translate-logical-pathname p) x)))
+
 (defmacro defsystem (name (&key pathname description version depends-on) &rest components)
   "Define the system NAME: its COMPONENTS are file names (without .lisp) relative to PATHNAME (by default the
 directory of the file being loaded), loaded in order after the systems in DEPENDS-ON.
@@ -27,8 +33,8 @@ directory of the file being loaded), loaded in order after the systems in DEPEND
   `(%define-system ',name ,pathname ,description ,version ',depends-on ',components))
 
 (defun %define-system (name pathname description version depends-on components)
-  (let* ((dir (cond (pathname (%expand-home (namestring pathname)))
-                    (*load-pathname* (directory-namestring *load-pathname*))
+  (let* ((dir (cond (pathname (%expand-home (namestring (%physical-pathname pathname))))
+                    (*load-pathname* (directory-namestring (%physical-pathname *load-pathname*)))
                     (t "")))
          (old (gethash (%system-key name) *systems*))
          (sys (%make-system :name (%system-key name) :pathname (pathname dir) :description description :version version

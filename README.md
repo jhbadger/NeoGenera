@@ -41,6 +41,9 @@ mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour r
   routine exists. `asm-listing` turns any compiled function back into assembly source that assembles to the same code, and ASM mode in
   the editor lays routines out like an assembler, assembles them from the buffer and points errors at the instruction. See
   `:doc bytecode-manual` and `examples/15-bytecode-assembly.lisp`.
+* **Program Development Tutorial.** Learn to develop programs the Genera way: the game of Life grown from a few functions to a
+  window with its own select key, packaged as a system with logical pathnames and patches, then a CpG-island finder on the
+  bioinformatics tools. See `:doc program-development-tutorial` and `examples/tutorial/`.
 * **Bioinformatics.** Sequences, FASTA/FASTQ/GenBank/GFF3/GTF/BED/VCF/SAM/BAM, pairwise alignment, suffix arrays, seeded search, motifs, phylogenetics, genomic
   intervals and a safe layer for BLAST, minimap2 and samtools, with clickable sequence, alignment and tree viewers.
 * **Hardened.** Every parser is fuzzed under ASan/UBSan; memory and stack exhaustion are recoverable errors; heap images are checksummed and saved atomically;

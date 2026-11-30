@@ -1,0 +1,5 @@
+;;; The Life system: the stages of the Program Development Tutorial, loaded in order.
+;;; (load-system 'life) loads them; editing a file and loading again reloads only what changed.
+
+(defsystem life (:version "1.0" :description "The game of Life, from the Program Development Tutorial")
+  "life-1-basic" "life-2-graphics" "life-3-commands" "life-4-window")

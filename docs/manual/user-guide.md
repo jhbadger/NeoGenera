@@ -86,6 +86,9 @@ the selected function. See [Developer Tools](topic:tools-manual).
 
 ## Where next
 
+* [The Program Development Tutorial](topic:program-development-tutorial) develops a program from the first line to a window of its
+  own, with the editor, the Listener, the debugger, systems and logical pathnames, as Genera's tutorial does; start here to learn
+  to write programs in NeoGenera.
 * [The Editor](topic:editor-manual) for editing and Lisp mode.
 * [Developer Tools](topic:tools-manual) for the Inspector, cross-reference, trace, stepper and profiler.
 * [Processes and Peek](topic:processes) for running several processes and watching them.
