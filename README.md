@@ -2,7 +2,7 @@
 
 A Lisp environment in the spirit of the Symbolics Genera workstations: a small C kernel, and a system written in
 Lisp itself, with a text-mode window system, an Emacs-style editor, integrated hypertext documentation and libraries for
-mathematics, statistics and bioinformatics. Version **1.0.0**. A scripted tour recorded from the real program is in
+mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour recorded from the real program is in
 `docs/tour.cast` (`asciinema play docs/tour.cast`).
 
 ## What it is
@@ -72,7 +72,7 @@ In the window system: type Lisp forms or `:commands` (Tab completes, `:help`), c
 Keys: F6 next window, F7 tile, F8 theme, F10 quit.
 
 ```
-NeoGenera 1.0.0 [JIT on] -- type :help for help, :quit to leave.
+NeoGenera 1.1.0 [JIT on] -- type :help for help, :quit to leave.
 CL-USER> (defun fact (n) (if (<= n 1) 1 (* n (fact (- n 1)))))
 FACT
 CL-USER> (fact 20)
@@ -90,8 +90,8 @@ More in [`examples/`](examples/) (seventeen annotated programs, including a Mand
 
 ```sh
 make install PREFIX=/usr/local      # binary, image, sources, HTML manuals, man page
-make dist                           # build/dist/neogenera-1.0.0-<os>-<arch>.tar.gz + SHA256SUMS (a prebuilt world)
-make deb                            # build/deb/neogenera_1.0.0_<arch>.deb
+make dist                           # build/dist/neogenera-1.1.0-<os>-<arch>.tar.gz + SHA256SUMS (a prebuilt world)
+make deb                            # build/deb/neogenera_1.1.0_<arch>.deb
 docker build -t neogenera . && docker run -it --rm neogenera --ui
 ```
 

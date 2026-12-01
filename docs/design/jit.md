@@ -4,7 +4,7 @@ Two code generators share one design: `src/jit.c` translates hot bytecode functi
 (included by `jit.c`) to **x86-64**. Each is a *baseline* compiler: one native template per bytecode instruction, no register allocation
 across instructions, the same value stack in memory as the interpreter. Native code is **on by default on aarch64 (Linux and macOS) and
 on x86-64 (Linux and macOS/Intel)** and unavailable elsewhere; exactly one generator is compiled in, chosen by `NG_JIT_A64` / `NG_JIT_X64`
-in `neogenera.h`. The startup banner says which state you are in (`NeoGenera 1.0.0 [JIT on]`, `[JIT off]`, `[JIT unavailable]`), as does
+in `neogenera.h`. The startup banner says which state you are in (`NeoGenera 1.1.0 [JIT on]`, `[JIT off]`, `[JIT unavailable]`), as does
 `(jit-status)`. Everything below describes the aarch64 generator (register names `x19` ...); the x86-64 differences are in
 [x86-64](#x86-64) at the end.
 

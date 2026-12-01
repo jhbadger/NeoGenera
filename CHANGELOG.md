@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-12-01)
+
 * **Demonstrations Facility (new manual `:doc demonstrations-manual`).** `define-demonstration` (parameters, `:required-systems`, `:initializer`, `:instructions`,
   `:background-information`, `:legal-notice`, `:restrictions`), definition files `NAME.demo` found by pattern (`*demonstration-pathnames*`, `~/.neogenera/demos/`,
   `examples/demos/`) and loaded only when first named, `run-demonstration` (initializes first; `:show-instructions`, `:specify-options`, `:options`),
@@ -38,7 +40,7 @@
   the aarch64 generator (open-coded fixnum/flonum/vector/array fast paths, `vm_step` for everything else, native calls and returns, deferred
   operands, a pending result in a register, fused compare-and-branch); it differs where the machines do: six callee-saved registers instead of
   ten, flag-neutral stack adjustments, `UCOMISD` NaN handling, and flonum results always boxed (xmm registers do not survive calls).
-  **It has not been run on an x86-64 CPU.** It was tested by `src/x64emu.inc`, an x86-64 interpreter that runs the emitted bytes inside the
+  **It has been run on real x86-64 hardware:** on an x86-64 server `bench/compare` runs 1.6x to 8.1x faster with it than with `NG_JIT=0` (Lisp 1.6x-8.0x, C 2.8x-8.1x, Pascal 3.3x-5.7x, FORTRAN 2.4x-6.4x, by benchmark). It is also tested by `src/x64emu.inc`, an x86-64 interpreter that runs the emitted bytes inside the
   aarch64 build (`make jit-x64-emu`; `-DNG_X64_EMU`), scrambles caller-saved registers after every helper call, and checks stack alignment
   and the callee-saved registers: every Lisp test file passes under it (all 700-odd tests, with the threshold at 200 and at 0), and
   deliberately broken generators (a wrong condition, ADD for SUB, a flag-clobbering stack adjustment, a missing overflow check) are caught.

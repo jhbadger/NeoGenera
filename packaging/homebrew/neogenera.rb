@@ -3,7 +3,7 @@
 class Neogenera < Formula
   desc "Lisp environment evoking the Symbolics Genera workstations"
   homepage "https://example.invalid/neogenera"
-  url "https://example.invalid/neogenera/archive/refs/tags/v1.0.0.tar.gz"
+  url "https://example.invalid/neogenera/archive/refs/tags/v1.1.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "MIT"
   head "https://example.invalid/neogenera.git", branch: "main"

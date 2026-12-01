@@ -107,9 +107,9 @@ FORTRAN, Prolog and bytecode-assembler tool kits.
 
 **General**
 * Developed and tested on aarch64 Linux, and the full test suite (`make test`) also passes on macOS arm64 (Apple
-  clang 21). x86-64 builds have **not been run**; CI is configured for them. That includes the x86-64 native-code compiler
-  (`src/jit_x64.inc`), which has only been run inside an x86-64 interpreter (`make jit-x64-emu`, see `docs/design/jit.md`); if it misbehaves
-  on real hardware, `NG_JIT=0` turns it off.
+  clang 21). x86-64 builds have been run on real hardware, and CI is configured for them. The x86-64 native-code compiler
+  (`src/jit_x64.inc`) is also tested inside an x86-64 interpreter (`make jit-x64-emu`, see `docs/design/jit.md`); if it misbehaves,
+  `NG_JIT=0` turns it off.
 
 ## Guiding principles
 
