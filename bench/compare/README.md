@@ -11,10 +11,11 @@ Five kernels, each written in Lisp, Pascal, C and FORTRAN 77, with identical res
 | `mandel` | double-float inner loops with data-dependent exit, N x N grid, 100 iterations max |
 | `matmul` | 2-D double-float arrays, N x N matrix multiply |
 
-`sizes.txt` holds the problem size of each benchmark, chosen so that **each takes roughly 30 s in NeoGenera**
-(measured: 25-36 s on a 4-core aarch64 Linux VM; see `results-neogenera-reference.txt`). Sizes differ between
-languages because NeoGenera runs them at different speeds, so compare each language with *its own* native compiler at
-the *same* size. `run-all.sh native` does exactly that.
+`sizes.txt` holds the problem size of each benchmark, **the same in every language**, so all four versions of a kernel do the
+same work (they print identical results) and the languages can be compared with one another as well as with their native
+compilers; `run-all.sh native` runs the native programs at the same sizes. In NeoGenera (aarch64, native code on) each takes a
+few seconds to about 20 s; `results-neogenera-reference.txt` is a run on a 4-core aarch64 Linux VM (2026-11-30, native code on). (The first version of this suite used smaller sizes for C,
+Pascal and FORTRAN, which NeoGenera then ran much more slowly than Lisp.)
 
 ## Running
 
@@ -34,8 +35,7 @@ echo 1650 | ./build/p-mandel                           # native Pascal reads its
 ```
 
 Times are the run only: parsing/compiling the source is excluded in NeoGenera (`ELAPSED` line) and the compile step
-is excluded natively. Native programs finish in well under a second at these sizes (that is the point of the
-comparison), so for steadier native numbers multiply the size (e.g. `mandel` N by 4, `fib` N by 5) and scale.
+is excluded natively. Native programs take from a fraction of a second to a few seconds at these sizes.
 
 ## Notes on fairness and known differences
 

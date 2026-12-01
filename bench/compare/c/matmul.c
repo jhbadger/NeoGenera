@@ -1,7 +1,7 @@
-/* matmul: dense N x N double matrix multiply, C = A*B, with 2-D arrays.  Usage: matmul N  (default 200) */
+/* matmul: dense N x N double matrix multiply, C = A*B, with 2-D arrays.  Usage: matmul N  (default 200; N <= 700) */
 #include <stdio.h>
 #include <stdlib.h>
-#define MAXN 600
+#define MAXN 700
 static double a[MAXN][MAXN], b[MAXN][MAXN], c[MAXN][MAXN];
 int main(int argc, char **argv)
 {

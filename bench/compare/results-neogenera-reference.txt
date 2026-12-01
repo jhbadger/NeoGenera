@@ -1,20 +1,20 @@
-lisp fib 42 | 24.54
-lisp sieve 1000000 180 | 31.32
-lisp nbody 4500000 | 28.78
-lisp mandel 2900 | 29.25
-lisp matmul 700 | 31.86
-c fib 39 | 29.23
-c sieve 1000000 30 | 29.20
-c nbody 700000 | 29.13
-c mandel 1600 | 31.11
-c matmul 380 | 30.05
-pascal fib 40 | 36.49
-pascal sieve 1000000 50 | 27.75
-pascal nbody 870000 | 27.42
-pascal mandel 1650 | 31.90
-pascal matmul 430 | 29.32
-fortran fib 37 | 28.90
-fortran sieve 1000000 54 | 30.31
-fortran nbody 800000 | 30.21
-fortran mandel 1400 | 32.94
-fortran matmul 420 | 31.92
+lisp fib 42 | 6.43
+lisp sieve 1000000 180 | 1.63
+lisp nbody 4500000 | 3.46
+lisp mandel 2900 | 4.36
+lisp matmul 700 | 2.70
+c fib 42 | 11.24
+c sieve 1000000 180 | 3.54
+c nbody 4500000 | 7.10
+c mandel 2900 | 5.98
+c matmul 700 | 5.56
+pascal fib 42 | 12.79
+pascal sieve 1000000 180 | 4.19
+pascal nbody 4500000 | 6.88
+pascal mandel 2900 | 9.49
+pascal matmul 700 | 5.95
+fortran fib 42 | 15.79
+fortran sieve 1000000 180 | 3.69
+fortran nbody 4500000 | 15.76
+fortran mandel 2900 | 11.80
+fortran matmul 700 | 11.12

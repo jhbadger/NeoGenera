@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **bench/compare: one problem size per kernel in every language.** The C, Pascal and FORTRAN programs used to run smaller inputs
+  than the Lisp ones (chosen when NeoGenera ran them much more slowly); now all four versions of each kernel run the same size
+  (the former Lisp sizes) and print identical results, so the languages can be compared with one another. The matmul programs'
+  fixed arrays grew from 600 to 700 square. `results-neogenera-reference.txt` was regenerated (1.6-16 s per program).
+
 * **Typed float arrays, and a memory-safety fix.** The compiler read every `(simple-array <element-type> ...)` declaration that was not
   a string as `simple-vector`; specialised arrays are a different kind of object, so under `(safety 1)` `aref` on a declared float vector
   signalled a bogus type error, and under `(safety 0)` it read the array's header (`(aref v 1)` returned the fill count) -- a

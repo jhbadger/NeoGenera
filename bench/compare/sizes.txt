@@ -1,23 +1,23 @@
-# language kernel arguments        -- problem sizes giving roughly 30 s per benchmark in NeoGenera (aarch64 Linux VM, 2026-11-30).
-# The sizes differ between languages because NeoGenera runs them at different speeds; compare each language with its own
-# native compiler at the SAME size (that is what run-native.sh does).
+# language kernel arguments  -- the same problem size in every language, so all twenty programs do the same work and the
+# languages can be compared with each other as well as with their native compilers.  (Until 2026-11-30 the sizes differed per
+# language, chosen for ~30 s each in a much slower NeoGenera.)  Native programs: well under a second to a few seconds.
 lisp    fib     42
 lisp    sieve   1000000 180
 lisp    nbody   4500000
 lisp    mandel  2900
 lisp    matmul  700
-c       fib     39
-c       sieve   1000000 30
-c       nbody   700000
-c       mandel  1600
-c       matmul  380
-pascal  fib     40
-pascal  sieve   1000000 50
-pascal  nbody   870000
-pascal  mandel  1650
-pascal  matmul  430
-fortran fib     37
-fortran sieve   1000000 54
-fortran nbody   800000
-fortran mandel  1400
-fortran matmul  420
+c       fib     42
+c       sieve   1000000 180
+c       nbody   4500000
+c       mandel  2900
+c       matmul  700
+pascal  fib     42
+pascal  sieve   1000000 180
+pascal  nbody   4500000
+pascal  mandel  2900
+pascal  matmul  700
+fortran fib     42
+fortran sieve   1000000 180
+fortran nbody   4500000
+fortran mandel  2900
+fortran matmul  700

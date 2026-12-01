@@ -1,6 +1,6 @@
-{ matmul: dense N x N real matrix multiply, C = A*B, with 2-D arrays.  Reads N from standard input (try 200). }
+{ matmul: dense N x N real matrix multiply, C = A*B, with 2-D arrays.  Reads N from standard input (try 200; N <= 700). }
 PROGRAM matmul;
-CONST maxn = 600;
+CONST maxn = 700;
 VAR a, b, c : ARRAY [0..maxn - 1, 0..maxn - 1] OF real;
     n, i, j, k : integer;
     s, sum : real;

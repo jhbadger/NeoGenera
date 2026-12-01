@@ -1,7 +1,7 @@
 C     matmul: dense N x N double-precision matrix multiply, C = A*B.
-C     Reads N from unit 5 (try 200).
+C     Reads N from unit 5 (try 200; N <= 700).
       PROGRAM MATMUL
-      PARAMETER (MAXN = 600)
+      PARAMETER (MAXN = 700)
       DOUBLE PRECISION A(MAXN,MAXN), B(MAXN,MAXN), C(MAXN,MAXN)
       DOUBLE PRECISION S, SUM
       INTEGER N, I, J, K
