@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Native code: results kept in a register (register allocation, stage 2).** An instruction's result that the next instruction will
+  consume stays in `x28` as a pending entry instead of going through the stack, so `(setq x (+ a b))`, a statement-level
+  `(setf (svref v i) x)` and chained arithmetic no longer store and reload. At most one result is ever pending (every instruction that
+  takes operands first flushes what is not its operand), so one callee-saved register suffices; a slow path that rejoins pops the
+  interpreter's result into `x28`. Same-machine, over stage 1: 4-22% (FORTRAN matmul and Lisp sieve 1.22x, FORTRAN nbody 1.18x).
+
 * **Native code: deferred operands (register allocation, stage 1).** Within straight-line code, `LREF` and `CONST` no longer push: they
   leave a pending entry (a frame slot or a constant), and the instruction that consumes it loads it from there directly. Pending entries
   are flushed to the stack at every jump target, before any instruction not written to use them, and in every slow path (each stub

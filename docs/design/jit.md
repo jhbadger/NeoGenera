@@ -72,6 +72,10 @@ real, using x15). Invariants:
 * **Slow paths see the exact stack.** Each stub records the entries pending when it was created and pushes them before `vm_step`.
   A fast path decides before it changes `x19`. `CHKUNDEF` on a pending value leaves it pending; its slow path (the error) pushes
   everything, runs the instruction and resumes the interpreter after it (`STUB_BAILSTEP`).
+* **One result can be pending, in x28.** When the next instruction (not a jump target) is a lazy one, `lazy_push_result` leaves the
+  result in `x28` as a `PK_REG` entry. Since every instruction that takes operands first flushes everything that is not its operand,
+  no other result is pending then, so one register is enough. The instruction's slow paths are marked (`regres`) and pop the result
+  `vm_step` pushed into `x28` before rejoining. `x28` is callee-saved and no template writes it before its last slow-path branch.
 * **A slot can be pending.** A `let` creates its variables by pushing their values, so `jit_depth` (a dataflow pass over the bytecode)
   gives the stack depth at each instruction, and an `lref` of a slot at or above the depth in memory flushes first. Where the depth is
   unknown or the paths disagree, nothing is deferred. `lset` flushes after popping its value, so nothing pending refers to the old value.
@@ -109,6 +113,6 @@ hardened runtime needs the `com.apple.security.cs.allow-jit` entitlement.
 ## Not done
 
 Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing is about
-1 ns per operation, in the interpreter and under the JIT); keeping results in registers (stage 2 of register allocation: results still go
-through the stack in memory; only operands that are frame slots and constants are deferred); a code cache that frees blobs of dead
+1 ns per operation, in the interpreter and under the JIT); more than one live value in registers (a real register allocator over a block; today one result and
+up to four slot/constant operands are kept out of memory); a code cache that frees blobs of dead
 functions; x86-64.

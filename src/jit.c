@@ -237,11 +237,11 @@ static int op_delta(int op, const int32_t *ip, int pc) {
    written to use them, at every jump target (so every label is reached with nothing pending), and in every slow path (each stub records
    the entries pending when it was created and pushes them before calling vm_step, so the interpreter's handler sees the exact stack). */
 typedef struct { uint8_t kind; int val; } Pend;
-enum { PK_LOCAL = 1, PK_CONST };
+enum { PK_LOCAL = 1, PK_CONST, PK_REG };       /* PK_REG: an instruction's result, held in x28 (see lazy_push_result) */
 #define MAXPEND 4
 static Pend pend[MAXPEND]; static int npend;
 
-typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; } Stub;
+typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres; } Stub;   /* REGRES: the join expects the result in x28 */
 enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP };
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
@@ -275,6 +275,7 @@ static int add_stub(int kind, int pc, int next, int cont, int op) {
   stubs[nstubs].label = new_label(); stubs[nstubs].cont = cont; stubs[nstubs].pc = pc; stubs[nstubs].next = next;
   stubs[nstubs].kind = kind; stubs[nstubs].op = op;
   memcpy(stubs[nstubs].mat, pend, sizeof pend); stubs[nstubs].nmat = npend;   /* what the slow path must push first */
+  stubs[nstubs].regres = 0;
   return stubs[nstubs++].label;
 }
 static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc, next, cont, 0); }
@@ -283,7 +284,7 @@ static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc
 static void add_test_stub(int label, int target, int next, int jnil) {
   if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
   stubs[nstubs].label = label; stubs[nstubs].cont = next; stubs[nstubs].pc = target; stubs[nstubs].next = 0;
-  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0;
+  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0; stubs[nstubs].regres = 0;
   nstubs++;
 }
 
@@ -302,7 +303,10 @@ static int fusible_jump(const int32_t *ip, int next) {
 
 static void push_x0(void) { str_post(X0, X19, 8); }
 
-static void load_pend(int reg, Pend p) { ldr_x(reg, p.kind == PK_LOCAL ? X20 : X21, p.val * 8); }
+static void load_pend(int reg, Pend p) {
+  if (p.kind == PK_REG) { if (reg != X28) mov_reg(reg, X28); }
+  else ldr_x(reg, p.kind == PK_LOCAL ? X20 : X21, p.val * 8);
+}
 static void flush_list(const Pend *ps, int k) { for (int i = 0; i < k; i++) { load_pend(X15, ps[i]); str_post(X15, X19, 8); } }   /* uses x15 */
 static void flush(void) { flush_list(pend, npend); npend = 0; }
 static void defer(int kind, int val) {
@@ -315,8 +319,21 @@ static void lazy_begin(int k) { if (npend > k) flush(); }
 static void opnd(int reg, int i) { if (i < npend) load_pend(reg, pend[npend - 1 - i]); else ldr_x(reg, X19, -8 * (i - npend + 1)); }
 /* replace M operands in memory by the value in REG (M = 0: push it) */
 static void push_m(int reg, int m) { if (m == 0) str_post(reg, X19, 8); else { if (m > 1) sub_imm(X19, X19, 8 * (m - 1)); str_x(reg, X19, -8); } }
-/* the instruction's K operands are consumed and REG is its result / nothing is left (flags are preserved: SUB, not SUBS) */
-static void lazy_push_result(int reg, int k) { int m = k - npend; npend = 0; push_m(reg, m); }
+/* The instruction's K operands are consumed and REG is its result.  When the next instruction will consume it (REG_RESULT_OK, decided by
+   the compile loop: it is a lazy instruction and not a jump target), the result stays in x28 as a pending entry; the slow paths created
+   for this instruction then pop vm_step's result into x28 when they rejoin.  Otherwise it is pushed.  Only one result can be pending:
+   every instruction that takes operands first flushes whatever is not its operand (lazy_begin), so x28 is free when a result is made.
+   x28 is callee-saved (it survives make_flonum and jit_wb) and no template writes it before its slow-path branches. */
+static int reg_result_ok, istub0;
+static void lazy_push_result(int reg, int k) {
+  int m = k - npend;
+  npend = 0;
+  if (!reg_result_ok) { push_m(reg, m); return; }
+  if (m > 0) sub_imm(X19, X19, 8 * m);
+  if (reg != X28) mov_reg(X28, reg);
+  pend[0].kind = PK_REG; pend[0].val = X28; npend = 1;
+  for (int i = istub0; i < nstubs; i++) if (stubs[i].kind == STUB_STEP || stubs[i].kind == STUB_FLOARITH) stubs[i].regres = 1;
+}
 static void lazy_drop(int k) { int m = k - npend; npend = 0; if (m > 0) sub_imm(X19, X19, 8 * m); }
 
 /* the write barrier after storing the value in x1 into the object in x0: nothing unless the value is a pointer into the nursery
@@ -524,6 +541,7 @@ static int arith_fixnum(const int32_t *ip, int op, int pc, int next) {   /* retu
 static void emit_floarith_stub(Stub *st) {
   memcpy(pend, st->mat, sizeof pend); npend = st->nmat;            /* its own slow path pushes what the instruction had pending */
   int op = st->op, slow = slow_stub(st->pc, st->next, st->cont), m = 2 - st->nmat;
+  stubs[nstubs - 1].regres = st->regres;
   npend = 0;
   flo_check(X0, slow); flo_check(X1, slow);
   ldur_d(0, X0, 6); ldur_d(1, X1, 6);
@@ -535,11 +553,12 @@ static void emit_floarith_stub(Stub *st) {
     int cond = op == OP_LT ? C_MI : op == OP_GT ? C_GT : op == OP_LE ? C_LS : op == OP_GE ? C_GE : C_EQ;
     fcmp(0, 1); bcond(C_VS, slow);                                  /* a NaN: the library's answer (it treats a NaN as equal to anything) */
     csel(X0, X24, X23, cond);
-    push_m(X0, m); b_to(st->cont);
+    if (st->regres) { if (m > 0) sub_imm(X19, X19, 8 * m); mov_reg(X28, X0); } else push_m(X0, m);
+    b_to(st->cont);
     return; }
   }
   flo_alloc(st->pc, st->next);
-  push_m(X0, m);
+  if (st->regres) { if (m > 0) sub_imm(X19, X19, 8 * m); mov_reg(X28, X0); } else push_m(X0, m);
   b_to(st->cont);
 }
 
@@ -993,15 +1012,22 @@ static JitCode *jit_compile(Obj code) {
     int op = ip[pc], len = 1 + vm_op_nargs(op);
     if (targets[pc]) flush();
     bind(pc);
+    { int q = pc + len;
+      reg_result_ok = q < n && !targets[q] && depths[q] >= 0 && lazy_op(ip[q]); }
+    istub0 = nstubs;
     pc += len + emit_instruction(ip, pc, op, pc + len);
   }
   flush();
-  npend = 0;
+  npend = 0; reg_result_ok = 0;                                  /* (slow paths never leave results pending) */
   /* out-of-line slow paths */
   for (int i = 0; i < nstubs; i++) {                             /* (the emitters may add stubs: nstubs grows) */
     Stub st = stubs[i];
     bind(st.label);
-    if (st.kind == STUB_STEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); b_to(st.cont); }
+    if (st.kind == STUB_STEP) {
+      flush_list(st.mat, st.nmat); step_call(st.pc, st.next);
+      if (st.regres) ldr_pre(X28, X19, -8);                       /* the fast path left its result in x28 */
+      b_to(st.cont);
+    }
     else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }
     else if (st.kind == STUB_ALLOC) { ldr_lit(X16, (uint64_t)(uintptr_t)make_flonum); blr(X16); b_to(st.cont); }
     else if (st.kind == STUB_TEST) { ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(st.op ? C_EQ : C_NE, st.pc); b_to(st.cont); }

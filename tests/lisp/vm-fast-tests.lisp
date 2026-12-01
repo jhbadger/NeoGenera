@@ -571,3 +571,20 @@ nothing where native code is not available."
                  ((lambda (a) (let ((f (let ((k a)) (lambda () k)))) (funcall f))) (4)))))
     (with-jit (0)
       (dolist (spec progs) (vf-run-program spec)))))
+
+(deftest jit-results-kept-in-a-register-through-slow-paths
+  ;; a result consumed by the next instruction stays in a register; when the instruction took its slow path (overflow to a bignum, a ratio,
+  ;; a float, CAR of NIL, a wrapped bignum ...) the slow path must leave the result where the fast path would have
+  (let ((progs '(((lambda (a b) (let ((x 0)) (setq x (+ a b)) x)) (1 2) (1152921504606846975 1) (1/2 1/3) (1.5d0 2.5d0) (1 1.5d0))
+                 ((lambda (a b) (let ((x 0)) (setq x (* a b)) (setq x (- x 1)) x)) (3 4) (1152921504606846975 4) (1/2 2/3) (1.5d0 2d0))
+                 ((lambda (a b) (if (+ a b) 'yes 'no)) (1 2) (1152921504606846975 1))
+                 ((lambda (a b) (+ a b)) (1152921504606846975 1) (2 3))
+                 ((lambda (a b) (progn (+ a b) (* a b) 'done)) (1152921504606846975 3) (1 2))
+                 ((lambda (l) (let ((x (car l)) (y (cdr l))) (list x y))) ((1 2)) (nil))
+                 ((lambda (l) (let ((x 0)) (setq x (car (cdr l))) x)) ((1 2 3)) (nil) ((1)))
+                 ((lambda (a) (let ((x 0)) (setq x (%cr-s32 (* a 3000000007))) x)) (1) (4294967296) (-7))
+                 ((lambda (a b) (let ((x 0)) (setq x (< a b)) x)) (1 2) (1.5d0 1d0) (1/2 1/3) (1152921504606846976 1))
+                 ((lambda (v i) (let ((x 0)) (setq x (svref v i)) x)) (#(a b c) 1) (#(a b c) 0))
+                 ((lambda (a) (let ((x 0)) (setq x (%index-check a 1 nil '%f7-bad-index 'arr)) x)) (5) (1152921504606846975))
+                 ((lambda (a b) (let ((s 0)) (dotimes (i 3) (setq s (+ s (* a b)))) s)) (1152921504606846975 2) (2 3) (0.5d0 2d0)))))
+    (with-jit (0) (dolist (spec progs) (vf-run-program spec)))))
