@@ -70,7 +70,7 @@
 
 (defparameter *asm-type-codes*
   '((fixnum . 0) (integer . 1) (double-float . 2) (flonum . 2) (float . 2) (real . 3) (number . 4) (cons . 5) (list . 6)
-    (symbol . 7) (null . 8) (string . 9) (simple-vector . 10) (character . 11))
+    (symbol . 7) (null . 8) (string . 9) (simple-vector . 10) (character . 11) (double-float-vector . 12) (double-float-matrix . 13))
   "The type names CHKTYPE accepts and their codes (the TC_ enum of src/neogenera.h).")
 
 (defparameter *asm-wrap-kinds*
@@ -326,6 +326,16 @@ being :NEXT, :BOTH (a conditional jump), :JUMP or :END."
             (nxt (cons :any (cddr types))))
            ((member k '(:svset :caset)) (%asm-need ins types 3) (nxt (cons (car types) (cdddr types))))
            ((eq k :aref2) (%asm-need ins types 3) (nxt (cons :any (cdddr types))))
+           ((eq k :dvref) (%asm-need ins types 2) (nxt (cons :flonum (cddr types))))        ; a float, or an error
+           ((eq k :aref2f) (%asm-need ins types 3) (nxt (cons :flonum (cdddr types))))
+           ((eq k :dvset) (%asm-need ins types 3) (nxt (cons (car types) (cdddr types))))
+           ((member k '(:dvrefx :dvsetx :aref2fx))
+            (unless unsafe (%asm-fail ins "~(~A~) trusts the array, the subscripts and the element type, and cannot be proved: declare the routine (:unsafe) or use ~(~A~)"
+                                      k (case k (:dvrefx 'dvref) (:dvsetx 'dvset) (t 'aref2f))))
+            (case k
+              (:dvrefx (%asm-need ins types 2) (nxt (cons :flonum (cddr types))))
+              (:aref2fx (%asm-need ins types 3) (nxt (cons :flonum (cdddr types))))
+              (t (%asm-need ins types 3) (nxt (cons (car types) (cdddr types))))))
            ((eq k :aset2) (%asm-need ins types 4) (nxt (cons (car types) (cddddr types))))
            ((eq k :svsetx)
             (%asm-need ins types 3)

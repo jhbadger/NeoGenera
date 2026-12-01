@@ -142,6 +142,18 @@ static inline SObj md2_index(Obj a, Obj i, Obj j) {
   SObj idx = si * UNFIX(d1) + sj;
   return (size_t)idx < OBJ_NWORDS(data) ? idx : -1;
 }
+/* a simple float vector: specialised to double- or single-float, no fill pointer, not adjustable, not displaced, plain-vector storage */
+static inline int simple_dvec_p(Obj v) {
+  return IS_TYPE(v, T_ADVEC) && SLOT(v, AV_DISP) == NIL && SLOT(v, AV_FLAGS) == FIX(AVF_NOFP | AVF_FIXED) &&
+         (SLOT(v, AV_ETYPE) == FIX(AE_DOUBLE) || SLOT(v, AV_ETYPE) == FIX(AE_SINGLE)) && VECTORP(SLOT(v, AV_DATA));
+}
+/* a simple two-dimensional float array */
+static inline int simple_dmat_p(Obj a) {
+  if (!IS_TYPE(a, T_MDARRAY) || SLOT(a, AR_OFFSET) != NIL || !VECTORP(SLOT(a, AR_DATA))) return 0;
+  if (SLOT(a, AR_ETYPE) != FIX(AE_DOUBLE) && SLOT(a, AR_ETYPE) != FIX(AE_SINGLE)) return 0;
+  Obj d = SLOT(a, AR_DIMS);
+  return CONSP(d) && CONSP(CDR(d)) && CDR(CDR(d)) == NIL;
+}
 long  arr_total(Obj a);                  /* the total size of any array (vector, string, adjustable vector, md array) */
 Obj   arr_rm_ref(Obj a, long i);         /* the element at row-major index I (bounds checked) */
 void  arr_rm_set(Obj a, long i, Obj v);  /* store it (bounds and element type checked) */
@@ -520,11 +532,18 @@ enum {
      and the function itself as the fallback: DIV ( a b -- a/b ), SQRT ( x -- r ), ZEROP ( x -- bool ), FLOAT1 ( x -- f ),
      FLOAT2 ( x proto -- f ) (the library ignores the prototype) */
   OP_DIV, OP_SQRT, OP_ZEROP, OP_FLOAT1, OP_FLOAT2,
+  /* specialised float arrays (the compiler emits them for arrays declared (SIMPLE-ARRAY DOUBLE-FLOAT (*)) / (* *)): DVREF ( v i -- x ),
+     DVSET ( v i x -- x ), AREF2F ( a i j -- x ).  The fast path is a simple float array and a subscript in range; everything else calls
+     AREF / %ASET.  A read always yields a float -- an element that is not one is a type error -- so the compiler may type the result. */
+  OP_DVREF, OP_DVSET, OP_AREF2F,
+  /* their trusted forms (SAFETY 0 with the array declared): the array is trusted to be a simple float array; the subscripts are still
+     checked (a fixnum in range) and so is a stored value (a float), and anything else takes the slow path of the checked form */
+  OP_DVREFX, OP_DVSETX, OP_AREF2FX,
   OP_COUNT
 };
 /* operand of CHKTYPE */
 enum { TC_FIXNUM, TC_INTEGER, TC_FLONUM, TC_REAL, TC_NUMBER, TC_CONS, TC_LIST, TC_SYMBOL, TC_NULL, TC_STRING, TC_SVEC,
-       TC_CHAR, TC_COUNT };
+       TC_CHAR, TC_DVEC, TC_DMAT, TC_COUNT };   /* TC_DVEC / TC_DMAT: (SIMPLE-ARRAY DOUBLE-FLOAT (*)) / (* *) */
 Obj   ng_aref2(Obj a, Obj i);                                /* (aref a i) and (%aset a i v) for the VM's open-coded forms */
 Obj   ng_aset3(Obj a, Obj i, Obj v);
 void  vm_quicken(Obj code);                                /* build C_QINSTRS of a new code object */

@@ -48,6 +48,10 @@ frame slot.
   this is what keeps `defun` bodies (which are wrapped in `block`) tail-callable.
 * `labels` variables are boxed when captured, so mutually recursive closures see each other.
 * Calls to `car cdr cons eq not null + - * < > <= >= =` with the right argument count are open-coded.
+* **Float arrays.** `(simple-array double-float (*))` / `(* *)` (any float element type) parse to `:dvec` / `:dmat`; `aref` on them
+  compiles to `DVREF` / `AREF2F` (checked) or, when declarations are trusted, `DVREFX` / `AREF2FX`, typed `:flonum`, and `(setf aref)`
+  to `DVSET` / `DVSETX`. Specialised arrays are `T_ADVEC` / `T_MDARRAY` objects, never simple vectors, so no other element type gets a
+  ty. `deftype` names are expanded by `parse-type` when the built-in types do not cover them.
 * **Code for effect.** `GEN-EFFECT` compiles a node whose value is not wanted and leaves nothing on the stack: the non-final forms
   of a `progn`, every item of a `tagbody` (so every statement of `do`, `dotimes`, `loop`), and, recursively, the arms of an `if`,
   the body of a `let` and the nested `progn`/`tagbody`. An assignment is then `value LSET` (or `GSET`) instead of

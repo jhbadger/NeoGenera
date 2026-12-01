@@ -641,3 +641,104 @@ nothing where native code is not available."
                 (incf compared)
                 (unless (vf-same interp native) (is-equal interp native)))))))
       (is (> compared 5000)))))
+
+;;; ---- typed float arrays: (simple-array double-float (*)) and (* *) --------------------------------------------------------
+
+(deftype vf-dvec () '(simple-array double-float (*)))
+(deftype vf-dmat () '(simple-array double-float (* *)))
+(deftype vf-loop () 'vf-loop)
+
+(deftest typed-float-array-types
+  (is-equal :dvec (parse-type '(simple-array double-float (*))))
+  (is-equal :dvec (parse-type '(simple-array single-float (10))))
+  (is-equal :dmat (parse-type '(simple-array double-float (* *))))
+  (is-equal :dmat (parse-type '(simple-array double-float (3 4))))
+  (is-equal nil (parse-type '(simple-array double-float (* * *))))
+  (is-equal nil (parse-type '(simple-array double-float)))           ; the rank is unknown: no particular object
+  (is-equal :svec (parse-type '(simple-array t (*))))
+  (is-equal nil (parse-type '(simple-array t)))                      ; (it used to be read as a simple vector)
+  (is-equal :string (parse-type '(simple-array character (*))))
+  (is-equal nil (parse-type '(simple-array (unsigned-byte 8) (*))))  ; (it used to be read as a simple vector)
+  ;; DEFTYPE names are expanded; a circular one gives up instead of looping
+  (is-equal :dvec (parse-type 'vf-dvec))
+  (is-equal :dmat (parse-type 'vf-dmat))
+  (is-equal nil (parse-type 'vf-loop)))
+
+(defun vf-float-arrays ()
+  "Fresh arrays of every kind a declared float vector access might meet."
+  (list (let ((v (make-array 4 :element-type 'double-float :initial-element 0d0))) (dotimes (i 4) (setf (aref v i) (+ i 0.5d0))) v)
+        (make-array 3 :element-type 'single-float :initial-element 1.5)
+        (let ((v (make-array 2 :element-type 'double-float :adjustable t :fill-pointer 0)))
+          (vector-push-extend 1d0 v) (vector-push-extend 2d0 v) (vector-push-extend 3d0 v) v)   ; storage has a NIL past the end
+        (make-array 3 :element-type 'double-float :displaced-to (make-array 5 :element-type 'double-float :initial-element 7d0) :displaced-index-offset 1)
+        (make-array 3 :initial-element 2d0)                                   ; a simple vector of floats
+        (make-array 3 :element-type 'fixnum :initial-element 1)
+        (make-array 0 :element-type 'double-float)
+        "abc" nil 5))
+
+(deftest typed-float-vector-access-at-safety-1-matches-aref
+  ;; the declaration is checked, so every array that is not a simple float vector is a type error; the rest must agree with AREF
+  (let ((get (vf-comp '(lambda (v i) (declare (type (simple-array double-float (*)) v) (optimize (safety 1))) (aref v i))))
+        (put (vf-comp '(lambda (v i x) (declare (type vf-dvec v) (optimize (safety 1))) (setf (aref v i) x)))))
+    (is (member :dvref (vf-ops get)))
+    (is (member :dvset (vf-ops put)))
+    (vf-both-modes
+     (lambda ()
+       (loop for n from 0 below 10
+             do (dolist (i '(-1 0 1 2 3 4 1.5 nil))
+                  (let ((a1 (nth n (vf-float-arrays))) (a2 (nth n (vf-float-arrays))))
+                    ;; only the first two (simple double- and single-float vectors) pass the check; the rest are type errors
+                    (is-equal (if (< n 2) (vf-try (lambda () (vf-fn 'aref a1 i))) :error)
+                              (vf-try (lambda () (funcall get a2 i)))))))
+       (loop for n from 0 below 2
+             do (dolist (x (list 9.5d0 7 nil 1.5))
+                  (dolist (i '(-1 0 2 3 4))
+                    (let ((a1 (nth n (vf-float-arrays))) (a2 (nth n (vf-float-arrays))))
+                      (is-equal (vf-try (lambda () (vf-fn '%aset a1 i x))) (vf-try (lambda () (funcall put a2 i x))))
+                      (is-equal (coerce a1 'list) (coerce a2 'list))))))))))
+
+(deftest typed-float-vector-access-at-safety-0
+  ;; trusted: the array is assumed to be a simple float vector (passing anything else is the caller's error), but the subscript and a
+  ;; stored value are still checked -- and the long-standing bug that read the array's header is gone
+  (let ((get (vf-comp '(lambda (v i) (declare (type vf-dvec v) (optimize (safety 0))) (aref v i))))
+        (put (vf-comp '(lambda (v i x) (declare (type vf-dvec v) (optimize (safety 0))) (setf (aref v i) x))))
+        (sum (vf-comp '(lambda (v) (declare (type vf-dvec v) (optimize (speed 3) (safety 0)))
+                         (let ((s 0d0)) (declare (double-float s)) (dotimes (i (length v)) (setq s (+ s (* (aref v i) (aref v i))))) s)))))
+    (is (member :dvrefx (vf-ops get)))
+    (is (member :dvsetx (vf-ops put)))
+    (vf-both-modes
+     (lambda ()
+       (dolist (n '(0 1))
+         (let ((a (nth n (vf-float-arrays))))
+           (dotimes (i (length a)) (is-equal (vf-fn 'aref a i) (funcall get a i)))
+           (dolist (i '(-1 1000 1.5 nil)) (is-equal :error (vf-try (lambda () (funcall get a i)))))))
+       (let ((a (nth 0 (vf-float-arrays))))
+         (is-equal 9.5d0 (funcall put a 1 9.5d0))
+         (is-equal 9.5d0 (aref a 1))
+         (is-equal :error (vf-try (lambda () (funcall put a 1 7))))           ; not a float
+         (is-equal :error (vf-try (lambda () (funcall put a 9 1d0))))         ; out of range
+         (is-equal 9.5d0 (aref a 1)))
+       (let ((a (nth 0 (vf-float-arrays))))
+         (is-equal (+ (* 0.5d0 0.5d0) (* 1.5d0 1.5d0) (* 2.5d0 2.5d0) (* 3.5d0 3.5d0)) (funcall sum a)))))))
+
+(deftest typed-float-matrix-access
+  (let ((get1 (vf-comp '(lambda (m i j) (declare (type vf-dmat m) (optimize (safety 1))) (aref m i j))))
+        (get0 (vf-comp '(lambda (m i j) (declare (type vf-dmat m) (optimize (safety 0))) (aref m i j))))
+        (mm (vf-comp '(lambda (a b n) (declare (type vf-dmat a b) (fixnum n) (optimize (speed 3) (safety 0)))
+                        (let ((s 0d0)) (declare (double-float s))
+                          (dotimes (i n) (dotimes (j n) (dotimes (k n) (setq s (+ s (* (aref a i k) (aref b k j)))))))
+                          s)))))
+    (is (member :aref2f (vf-ops get1)))
+    (is (member :aref2fx (vf-ops get0)))
+    (vf-both-modes
+     (lambda ()
+       (let ((m (make-array '(2 3) :element-type 'double-float :initial-element 0d0)))
+         (dotimes (i 2) (dotimes (j 3) (setf (aref m i j) (+ (* 10 i) j 0.5d0))))
+         (dolist (ij '((0 0) (1 2) (0 2) (1 0) (2 0) (0 3) (-1 0) (0 -1) (1.5 0)))
+           (is-equal (vf-try (lambda () (vf-fn 'aref m (first ij) (second ij)))) (vf-try (lambda () (funcall get1 m (first ij) (second ij)))))
+           (is-equal (vf-try (lambda () (vf-fn 'aref m (first ij) (second ij)))) (vf-try (lambda () (funcall get0 m (first ij) (second ij))))))
+         (is-equal :error (vf-try (lambda () (funcall get1 (make-array '(2 2) :initial-element 1) 0 0))))     ; not a float matrix: checked
+         (is-equal :error (vf-try (lambda () (funcall get1 (make-array 4 :element-type 'double-float) 0 0)))))
+       (let ((a (make-array '(3 3) :element-type 'double-float :initial-element 0d0)) (b (make-array '(3 3) :element-type 'double-float :initial-element 0d0)))
+         (dotimes (i 3) (dotimes (j 3) (setf (aref a i j) (float (+ i j) 1d0) (aref b i j) (float (* i j) 1d0))))
+         (is-equal (let ((s 0d0)) (dotimes (i 3) (dotimes (j 3) (dotimes (k 3) (incf s (* (aref a i k) (aref b k j)))))) s) (funcall mm a b 3)))))))

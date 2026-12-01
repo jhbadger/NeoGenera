@@ -224,7 +224,7 @@
                ((and (ty-fixnum-p ty)) (emit :chkrange (const-index (cons (ty-lo ty) (ty-hi ty)))))
                (t (emit :chktype 1))))
         (t (emit :chktype (case ty (:flonum 2) (:real 3) (:number 4) (:cons 5) (:list 6) (:symbol 7) (:null 8)
-                            (:string 9) (:svec 10) (:char 11)
+                            (:string 9) (:svec 10) (:char 11) (:dvec 12) (:dmat 13)
                             (t (error "gen: no check for the type ~S" ty)))))))
 
 (defparameter *wrap-ops*

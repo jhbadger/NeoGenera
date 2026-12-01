@@ -5,11 +5,12 @@
 ;;;;
 ;;;;     NIL                 no information (the type T)
 ;;;;     (:int LO HI)        an integer from LO to HI; a NIL bound is unbounded
-;;;;     :flonum :cons :null :list :symbol :string :svec :char :real :number
+;;;;     :flonum :cons :null :list :symbol :string :svec :char :real :number :dvec :dmat
 ;;;;
 ;;;; :flonum is every float (there is only one float format), :string a SIMPLE string, :svec a SIMPLE-VECTOR,
-;;;; :list is a cons or NIL, :real any real, :number any number.  Declarations that name a type outside this
-;;;; lattice (STRING, VECTOR, user DEFTYPEs, MEMBER ...) are accepted and ignored: a ty is only made for a
+;;;; :list is a cons or NIL, :real any real, :number any number.  DEFTYPE names are expanded.  :dvec and :dmat are simple one- and two-dimensional arrays specialised to
+;;;; floats -- (SIMPLE-ARRAY DOUBLE-FLOAT (*)) and (* *) -- whose elements are always floats.  Declarations that name a type outside this
+;;;; lattice (STRING, VECTOR, MEMBER ...) are accepted and ignored (a DEFTYPE name is expanded first): a ty is only made for a
 ;;;; type whose test the VM can perform exactly (or, for a range, a superset of the declared type).
 ;;;;
 ;;;; The compilation policy is an alist of (QUALITY . VALUE) plus (:NOTINLINE . names).  SAFETY 0 makes the compiler
@@ -93,8 +94,21 @@
 (defun %int-bound (x)
   (cond ((eq x '*) nil) ((integerp x) x) (t :bad)))
 
+(defvar *parse-type-depth* 0)
+
+(defun %expand-user-type (spec)
+  "The expansion of SPEC, a DEFTYPE name or a list headed by one, or NIL (also when the expander fails or the expansion goes too deep)."
+  (let* ((head (if (consp spec) (car spec) spec)) (fn (and (symbolp head) head (get head '%deftype))))
+    (and fn (< *parse-type-depth* 20)
+         (handler-case (values (apply fn (if (consp spec) (cdr spec) nil))) (error () nil)))))
+
 (defun parse-type (spec)
-  "The ty for the type specifier SPEC, or NIL when it is outside the lattice."
+  "The ty for the type specifier SPEC, or NIL when it is outside the lattice.  A DEFTYPE name the built-in types do not cover is expanded."
+  (or (%parse-type-builtin spec)
+      (let ((exp (%expand-user-type spec)))
+        (and exp (let ((*parse-type-depth* (+ *parse-type-depth* 1))) (parse-type exp))))))
+
+(defun %parse-type-builtin (spec)
   (cond ((symbolp spec)
          (case spec
            (fixnum *ty-fixnum*)
@@ -131,18 +145,23 @@
                (simple-array (parse-simple-array args))
                (or (let ((tys (mapcar #'parse-type args)) (r :none))
                      (dolist (ty tys)
-                       (when (null ty) (return-from parse-type nil))
+                       (when (null ty) (return-from %parse-type-builtin nil))
                        (setq r (if (eq r :none) ty (ty-join r ty))))
                      (if (eq r :none) nil r)))
                (t nil))))))
 
 (defun parse-simple-array (args)
-  ;; (simple-array element-type dimensions): a vector type only when one-dimensional.  Arrays are not specialised
-  ;; by element type, so only the container is described (never the elements).
-  (let ((elt (if args (car args) '*)) (dims (if (cdr args) (cadr args) '*)))
-    (cond ((not (or (eq dims '*) (and (consp dims) (null (cdr dims))) (eql dims 1))) nil)
-          ((member elt '(character base-char standard-char)) :string)
-          (t :svec))))
+  ;; (simple-array element-type dimensions).  The element type decides the kind of object: T makes simple vectors, the characters
+  ;; strings, the floats specialised float arrays (one- and two-dimensional ones have a ty); any other element type is a specialised
+  ;; array the compiler knows nothing about.  (An unspecified element type, *, could be any of them.)
+  ;; An unknown rank (dimensions *) describes no particular object: a one-dimensional array and a two-dimensional one differ.
+  (let* ((elt (if args (car args) '*)) (dims (if (cdr args) (cadr args) '*))
+         (rank (cond ((integerp dims) dims) ((consp dims) (length dims)) ((null dims) 0) (t nil))))
+    (cond ((member elt '(character base-char standard-char)) (and (eql rank 1) :string))
+          ((member elt '(double-float single-float float short-float long-float))
+           (case rank (1 :dvec) (2 :dmat) (t nil)))
+          ((eq elt t) (and (eql rank 1) :svec))
+          (t nil))))
 
 ;;; ---- declarations -------------------------------------------------------------------------------
 

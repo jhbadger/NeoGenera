@@ -445,6 +445,12 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(zerop)` | `( x -- bool )` | T if X is zero: fixnums and flonums inline, everything else calls ZEROP. |
 | `(float1)` | `( x -- f )` | X as a flonum: a flonum is left alone, a fixnum converted inline, everything else calls FLOAT. |
 | `(float2)` | `( x proto -- f )` | FLOAT with a prototype, which the library ignores: as FLOAT1, dropping PROTO. |
+| `(dvref)` | `( v i -- x )` | Element I of a float vector (an array specialised to double-float): a simple one and a subscript in range inline, else AREF.  The result is always a float (an element that is not one is a type error). |
+| `(dvset)` | `( v i x -- x )` | Store the float X at subscript I of a float vector and leave X: inline for a simple one, else %ASET. |
+| `(dvrefx)` | `( v i -- x )` | DVREF with the array trusted to be a simple float vector (the subscript is still checked).  Only in a routine declared (:unsafe). |
+| `(dvsetx)` | `( v i x -- x )` | DVSET with the array trusted (the subscript and the value are still checked).  Only in a routine declared (:unsafe). |
+| `(aref2fx)` | `( a i j -- x )` | AREF2F with the array trusted to be a simple two-dimensional float array (the subscripts are still checked).  Only in a routine declared (:unsafe). |
+| `(aref2f)` | `( a i j -- x )` | AREF2 on a two-dimensional float array: the result is always a float (an element that is not one is a type error). |
 | `(aref2)` | `( a i j -- x )` | Element (I, J) of the two-dimensional array A: a non-displaced array with plain-vector storage and fixnum subscripts in range is read inline, everything else calls AREF. |
 | `(aset2)` | `( a i j v -- v )` | Store V at (I, J) of the two-dimensional array A and leave V (inline when the array, the subscripts and the element type allow it, else %ASET). |
 | `(caref)` | `( array index -- element )` | The C toolkit's checked array read (%CR-AREF): an in-range element that is not a symbol is read inline, everything else calls %CR-AREF. |
@@ -458,7 +464,7 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | Instruction | Stack | What it does |
 |---|---|---|
 | `(chkfix)` | `( x -- x )` | Signal a type error unless X is a fixnum.  Afterwards the assembler knows X is a fixnum. |
-| `(chktype type)` | `( x -- x )` | Signal a type error unless X has TYPE: fixnum integer double-float real number cons list symbol null string simple-vector character. |
+| `(chktype type)` | `( x -- x )` | Signal a type error unless X has TYPE: fixnum integer double-float real number cons list symbol null string simple-vector character double-float-vector double-float-matrix. |
 | `(chkrange lo hi)` | `( x -- x )` | Signal a type error unless X is a fixnum between LO and HI.  Afterwards X is a known fixnum. |
 | `(chkundef marker function name)` | `( x -- x )` | If X is MARKER (a toolkit's "no value yet" symbol), call FUNCTION with NAME, which signals the error; otherwise leave X.  Used by the C, Pascal and Fortran toolkits. |
 

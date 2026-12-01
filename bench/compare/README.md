@@ -40,8 +40,9 @@ comparison), so for steadier native numbers multiply the size (e.g. `mandel` N b
 ## Notes on fairness and known differences
 
 - **Lisp** is portable Common Lisp with `(optimize (speed 3) (safety 0))` and fixnum/double-float declarations, so it
-  runs unchanged in SBCL. `lisp/common.lisp` picks the array types: SBCL gets specialised arrays; NeoGenera gets
-  `simple-vector` (see the compiler note below). The matrices are real 2-D arrays used through `aref` in both.
+  runs unchanged in SBCL. The float vectors and matrices are specialised `double-float` arrays in both
+  (`lisp/common.lisp`); only the sieve's byte vector differs (a `simple-vector` on NeoGenera, whose compiler does not type
+  `(unsigned-byte 8)` arrays, so open-coded `svref` is faster there).
 - **Pascal** targets `fpc -Mobjfpc` (32-bit `integer`, `real` = double). Parameters come from standard input.
 - **FORTRAN** is fixed-form F77 (`I0`/`F0.n` edit descriptors need gfortran, which has them). F77 has no recursion
   and NeoGenera's FORTRAN does not implement it, so `fib.f` replaces the recursion with an explicit stack: same
@@ -67,10 +68,10 @@ neogenera-fixnum` runs the C benchmarks with it (`LANGS_FIXNUM` changes the lang
 runs one) and `./compare.py` then prints a generic-vs-fixnum table. Results are bit-identical in both modes (tests/lisp/vm-fast-tests.lisp
 checks it); `long` arithmetic wraps at 2^61 in `:fixnum` mode instead of 2^64.
 
-## Compiler finding (NeoGenera)
+## Compiler finding (NeoGenera), fixed
 
-`(declare (type (simple-array (unsigned-byte 8) (*)) v))` followed by `(aref v i)` fails in compiled code with
-"The value #(...) is not of type SIMPLE-VECTOR": `parse-simple-array` in `lisp/compiler/05-types.lisp` still maps
-every non-character `simple-array` to `:svec`, but `make-array :element-type` now returns specialised arrays.
-The benchmarks avoid the declaration on NeoGenera; once the compiler learns specialised arrays, the Lisp kernels can
-use the `#+sbcl` types everywhere.
+The first version of this suite found that `(declare (type (simple-array (unsigned-byte 8) (*)) v))` followed by `(aref v i)` failed
+("not of type SIMPLE-VECTOR"): the compiler read every non-character `simple-array` declaration as `simple-vector`. Under `(safety 0)`
+it was worse -- `aref` read the array's header. The compiler now reads float arrays as float arrays (and types `aref` on them as a float),
+makes no assumption about other element types or an unknown rank, and expands `deftype` names, so the float kernels use the same
+declarations as SBCL.

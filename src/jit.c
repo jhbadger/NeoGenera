@@ -222,8 +222,8 @@ static int op_delta(int op, const int32_t *ip, int pc) {
   case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX: case OP_REMFX: case OP_MODFX: case OP_ADDFL:
   case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
   case OP_SVREF: case OP_SVREFX: case OP_SCHAR: case OP_CAREF: case OP_CAREFAGG: case OP_CDIV: case OP_CREM: return -1;
-  case OP_DIV: case OP_FLOAT2: return -1;
-  case OP_SVSET: case OP_SVSETX: case OP_CASET: case OP_AREF2: return -2;
+  case OP_DIV: case OP_FLOAT2: case OP_DVREF: case OP_DVREFX: return -1;
+  case OP_SVSET: case OP_SVSETX: case OP_CASET: case OP_AREF2: case OP_DVSET: case OP_AREF2F: case OP_DVSETX: case OP_AREF2FX: return -2;
   case OP_ASET2: return -3;
   case OP_CALL: case OP_TAILCALL: return -ip[pc + 1];
   case OP_CLOSURE: return 1 - ip[pc + 2];
@@ -701,15 +701,54 @@ static void md2_prepare(int slow) {
   asr_imm(X13, X1, 3); asr_imm(X14, X9, 3); mul_reg(X13, X13, X14); asr_imm(X14, X8, 3); add_reg(X13, X13, X14);
   lsr_imm(X5, X3, 16); cmp_reg(X13, X5); bcond(C_HS, slow);                               /* inside the storage */
 }
-static void emit_aref2(int pc, int next) {                                                /* ( a i j -- x ) */
+static void emit_aref2(int pc, int next, int flo) {                                       /* ( a i j -- x ); FLO: AREF2F */
   lazy_begin(3);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
   md2_prepare(slow);
   add_lsl(X14, X12, X13, 3); ldur(X7, X14, 6);
+  if (flo) flo_check(X7, slow);                                                           /* the result must be a float */
   lazy_push_result(X7, 3);
   bind(cont);
 }
+/* the storage of a float vector in x0 into x12 (header in x3), and the subscript in x1 checked against it, or a branch to SLOW: a T_ADVEC
+   that is not displaced, whose storage is a plain vector.  Clobbers x2-x6. */
+static void dvec_prepare(int slow) {
+  and_imm7(X2, X0); cmp_imm(X2, TAG_OBJ); bcond(C_NE, slow);
+  ldur(X3, X0, -2); ubfx(X4, X3, 8, 8); cmp_imm(X4, T_ADVEC); bcond(C_NE, slow);
+  ldur(X5, X0, -2 + 8 * (1 + AV_DISP)); cmp_reg(X5, X23); bcond(C_NE, slow);
+  ldur(X12, X0, -2 + 8 * (1 + AV_DATA));
+  and_imm7(X2, X12); cmp_imm(X2, TAG_OBJ); bcond(C_NE, slow);
+  ldur(X3, X12, -2); ubfx(X4, X3, 8, 8); cmp_imm(X4, T_VECTOR); bcond(C_NE, slow);
+  tst7(X1); bcond(C_NE, slow);
+  lsr_imm(X5, X3, 16); asr_imm(X6, X1, 3); cmp_reg(X6, X5); bcond(C_CS, slow);    /* (unsigned: a negative subscript is huge) */
+}
+static void emit_dvref(int pc, int next) {                                                /* ( v i -- x ): a float, or the slow path */
+  lazy_begin(2);
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  opnd(X1, 0); opnd(X0, 1);
+  dvec_prepare(slow);
+  add_reg(X2, X12, X1); ldur(X7, X2, 6);
+  flo_check(X7, slow);
+  lazy_push_result(X7, 2);
+  bind(cont);
+}
+static void emit_dvset(int pc, int next) {                                                /* ( v i x -- x ) */
+  lazy_begin(3);
+  int cont = new_label(), slow = slow_stub(pc, next, cont), etok = new_label();
+  opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
+  dvec_prepare(slow);
+  ldur(X5, X0, -2 + 8 * (1 + AV_ETYPE));                                                  /* a float array: the store needs no other check */
+  cmp_imm(X5, AE_DOUBLE * 8); bcond(C_EQ, etok);
+  cmp_imm(X5, AE_SINGLE * 8); bcond(C_NE, slow);
+  bind(etok);
+  flo_check(X8, slow);
+  add_reg(X9, X12, X1); stur(X8, X9, 6);
+  mov_reg(X28, X8); mov_reg(X0, X12); mov_reg(X1, X8); wb_check();
+  lazy_push_result(X28, 3);
+  bind(cont);
+}
+
 static void emit_aset2(int pc, int next) {                                                /* ( a i j v -- v ) */
   lazy_begin(4);
   int cont = new_label(), slow = slow_stub(pc, next, cont), store = new_label(), chkflo = new_label();
@@ -849,7 +888,8 @@ static int lazy_op(int op) {
   case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX:
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
   case OP_FIXTOFL: case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: case OP_SVSET: case OP_SVSETX: case OP_CASET:
-  case OP_AREF2: case OP_ASET2: case OP_WRAP: case OP_IXCHK: case OP_CHKUNDEF:
+  case OP_AREF2: case OP_ASET2: case OP_WRAP: case OP_IXCHK: case OP_CHKUNDEF: case OP_DVREF: case OP_DVSET: case OP_AREF2F:
+  case OP_DVREFX: case OP_DVSETX: case OP_AREF2FX:
     return 1;
   default: return 0;
   }
@@ -966,7 +1006,43 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_FIXTOFL: lazy_begin(1); opnd(X0, 0); asr_imm(X0, X0, 3); scvtf(0, X0); flo_result(1, pc, next); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
-  case OP_AREF2: emit_aref2(pc, next); break;
+  case OP_AREF2: emit_aref2(pc, next, 0); break;
+  case OP_AREF2F: emit_aref2(pc, next, 1); break;
+  case OP_DVREF: emit_dvref(pc, next); break;
+  case OP_DVREFX: {                                                 /* the array trusted: its storage, the subscript checked, the element */
+    lazy_begin(2);
+    int cont = new_label(), slow = slow_stub(pc, next, cont);
+    opnd(X1, 0); opnd(X0, 1);
+    ldur(X12, X0, -2 + 8 * (1 + AV_DATA)); ldur(X3, X12, -2);
+    tst7(X1); bcond(C_NE, slow);
+    lsr_imm(X5, X3, 16); asr_imm(X6, X1, 3); cmp_reg(X6, X5); bcond(C_CS, slow);
+    add_reg(X2, X12, X1); ldur(X7, X2, 6);
+    lazy_push_result(X7, 2);
+    bind(cont); break; }
+  case OP_DVSETX: {
+    lazy_begin(3);
+    int cont = new_label(), slow = slow_stub(pc, next, cont);
+    opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
+    ldur(X12, X0, -2 + 8 * (1 + AV_DATA)); ldur(X3, X12, -2);
+    tst7(X1); bcond(C_NE, slow);
+    lsr_imm(X5, X3, 16); asr_imm(X6, X1, 3); cmp_reg(X6, X5); bcond(C_CS, slow);
+    flo_check(X8, slow);
+    add_reg(X9, X12, X1); stur(X8, X9, 6);
+    mov_reg(X28, X8); mov_reg(X0, X12); mov_reg(X1, X8); wb_check();
+    lazy_push_result(X28, 3);
+    bind(cont); break; }
+  case OP_AREF2FX: {                                                /* the array trusted: data[i * d1 + j], the subscripts checked */
+    lazy_begin(3);
+    int cont = new_label(), slow = slow_stub(pc, next, cont);
+    opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
+    orr_reg(X2, X1, X8); tst7(X2); bcond(C_NE, slow);
+    ldur(X5, X0, -2 + 8 * (1 + AR_DIMS)); ldur(X6, X5, -1); ldur(X5, X5, 7); ldur(X5, X5, -1);   /* d0, d1 */
+    cmp_reg(X1, X6); bcond(C_CS, slow); cmp_reg(X8, X5); bcond(C_CS, slow);                       /* (tagged, unsigned) */
+    asr_imm(X13, X1, 3); asr_imm(X14, X5, 3); mul_reg(X13, X13, X14); asr_imm(X14, X8, 3); add_reg(X13, X13, X14);
+    ldur(X12, X0, -2 + 8 * (1 + AR_DATA)); add_lsl(X14, X12, X13, 3); ldur(X7, X14, 6);
+    lazy_push_result(X7, 3);
+    bind(cont); break; }
+  case OP_DVSET: emit_dvset(pc, next); break;
   case OP_ASET2: emit_aset2(pc, next); break;
   case OP_WRAP: emit_wrap(ip[pc + 1], pc, next); break;
   case OP_CHKUNDEF: emit_chkundef(ip, pc, next); break;

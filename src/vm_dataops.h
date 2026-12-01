@@ -195,11 +195,14 @@
       case TC_STRING: ok = STRINGP(v); break;
       case TC_SVEC: ok = VECTORP(v); break;
       case TC_CHAR: ok = CHARP(v); break;
+      case TC_DVEC: ok = simple_dvec_p(v); break;
+      case TC_DMAT: ok = simple_dmat_p(v); break;
       default: ok = 0;
       }
       if (!ok) {
         static const char *const names[] = { "FIXNUM", "INTEGER", "DOUBLE-FLOAT", "REAL", "NUMBER", "CONS", "LIST", "SYMBOL",
-                                             "NULL", "STRING", "SIMPLE-VECTOR", "CHARACTER" };
+                                             "NULL", "STRING", "SIMPLE-VECTOR", "CHARACTER",
+                                             "(SIMPLE-ARRAY DOUBLE-FLOAT (*))", "(SIMPLE-ARRAY DOUBLE-FLOAT (* *))" };
         OUT(); type_error(tc >= 0 && tc < TC_COUNT ? names[tc] : "?", v);
       }
       break;
@@ -300,6 +303,86 @@
       r = slow_call("FLOAT", 1 + two);
       RELOAD();
       vsp -= two; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_DVREF: {                                    /* ( v i -- x ): a float, or a type error */
+      Obj i = vstack[vsp - 1], v = vstack[vsp - 2];
+      if (IS_TYPE(v, T_ADVEC) && SLOT(v, AV_DISP) == NIL && VECTORP(SLOT(v, AV_DATA)) && FIXP(i) &&
+          (uint64_t)UNFIX(i) < OBJ_NWORDS(SLOT(v, AV_DATA))) {
+        Obj e = SLOT(SLOT(v, AV_DATA), UNFIX(i));
+        if (FLONUMP(e)) { vsp--; vstack[vsp - 1] = e; break; }
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("AREF", 2);
+      RELOAD();
+      if (!FLONUMP(r)) { OUT(); type_error("DOUBLE-FLOAT", r); }
+      vsp--; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_DVSET: {                                    /* ( v i x -- x ) */
+      Obj x = vstack[vsp - 1], i = vstack[vsp - 2], v = vstack[vsp - 3];
+      if (IS_TYPE(v, T_ADVEC) && SLOT(v, AV_DISP) == NIL && VECTORP(SLOT(v, AV_DATA)) && FIXP(i) && FLONUMP(x) &&
+          (SLOT(v, AV_ETYPE) == FIX(AE_DOUBLE) || SLOT(v, AV_ETYPE) == FIX(AE_SINGLE)) && (uint64_t)UNFIX(i) < OBJ_NWORDS(SLOT(v, AV_DATA))) {
+        Obj d = SLOT(v, AV_DATA);
+        SLOT(d, UNFIX(i)) = x; WB(d, x);
+        vsp -= 2; vstack[vsp - 1] = x;
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("%ASET", 3);
+      RELOAD();
+      vsp -= 2; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_AREF2F: {                                   /* ( a i j -- x ): AREF2 whose result is a float, or a type error */
+      Obj j = vstack[vsp - 1], i = vstack[vsp - 2], a = vstack[vsp - 3];
+      SObj idx = md2_index(a, i, j);
+      if (idx >= 0) {
+        Obj e = SLOT(SLOT(a, AR_DATA), idx);
+        if (FLONUMP(e)) { vsp -= 2; vstack[vsp - 1] = e; break; }
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("AREF", 3);
+      RELOAD();
+      if (!FLONUMP(r)) { OUT(); type_error("DOUBLE-FLOAT", r); }
+      vsp -= 2; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_DVREFX: {                                   /* the array trusted; the subscript checked */
+      Obj i = vstack[vsp - 1], d = SLOT(vstack[vsp - 2], AV_DATA);
+      if (FIXP(i) && (uint64_t)UNFIX(i) < OBJ_NWORDS(d)) { vsp--; vstack[vsp - 1] = SLOT(d, UNFIX(i)); break; }
+      fr->pc = pc; OUT();
+      r = slow_call("AREF", 2);
+      RELOAD();
+      if (!FLONUMP(r)) { OUT(); type_error("DOUBLE-FLOAT", r); }
+      vsp--; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_DVSETX: {                                   /* the array trusted; the subscript and the value checked */
+      Obj x = vstack[vsp - 1], i = vstack[vsp - 2], d = SLOT(vstack[vsp - 3], AV_DATA);
+      if (FIXP(i) && FLONUMP(x) && (uint64_t)UNFIX(i) < OBJ_NWORDS(d)) {
+        SLOT(d, UNFIX(i)) = x; WB(d, x);
+        vsp -= 2; vstack[vsp - 1] = x;
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("%ASET", 3);
+      RELOAD();
+      vsp -= 2; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_AREF2FX: {                                  /* the array trusted; the subscripts checked */
+      Obj j = vstack[vsp - 1], i = vstack[vsp - 2], a = vstack[vsp - 3];
+      Obj dims = SLOT(a, AR_DIMS), d0 = CAR(dims), d1 = CAR(CDR(dims));
+      if (FIXP(i) && FIXP(j) && (uint64_t)UNFIX(i) < (uint64_t)UNFIX(d0) && (uint64_t)UNFIX(j) < (uint64_t)UNFIX(d1)) {
+        vsp -= 2; vstack[vsp - 1] = SLOT(SLOT(a, AR_DATA), UNFIX(i) * UNFIX(d1) + UNFIX(j));
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("AREF", 3);
+      RELOAD();
+      if (!FLONUMP(r)) { OUT(); type_error("DOUBLE-FLOAT", r); }
+      vsp -= 2; vstack[vsp - 1] = r;
       break;
     }
     case OP_AREF2: {                                    /* ( a i j -- x ) */

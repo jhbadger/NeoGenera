@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **Typed float arrays, and a memory-safety fix.** The compiler read every `(simple-array <element-type> ...)` declaration that was not
+  a string as `simple-vector`; specialised arrays are a different kind of object, so under `(safety 1)` `aref` on a declared float vector
+  signalled a bogus type error, and under `(safety 0)` it read the array's header (`(aref v 1)` returned the fill count) -- a
+  memory-safety bug. Now `(simple-array double-float (*))` and `(* *)` (and single-float) are float arrays (`:dvec`, `:dmat`) whose `aref`
+  is typed as a float, so the arithmetic on it uses the typed float instructions; other element types and an unknown rank make no
+  assumption. New instructions `DVREF DVSET AREF2F`, and under `(safety 0)` `DVREFX DVSETX AREF2FX` (the array is trusted, the subscripts
+  and a stored value are still checked); a read always yields a float or a type error. The compiler also expands `deftype` names when
+  it reads a declaration (built-in types first). `bench/compare` now runs the same float-array declarations on NeoGenera as on SBCL:
+  Lisp nbody 1.32x and matmul 1.33x (same machine, against the previous untyped-vector version).
+
 * **Native code: unboxed floats within a block.** A typed float instruction (from `double-float` declarations) whose result is consumed by
   another typed float instruction leaves it as a raw double in `d8` instead of allocating a box; anything else boxes it first (every
   flush, slow path, block boundary and boxed-operand instruction). Measured first: boxing a float result cost ~1.1 ns, more than half of
