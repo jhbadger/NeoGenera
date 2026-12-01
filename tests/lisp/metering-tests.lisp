@@ -89,23 +89,25 @@
   (signals-error (meter-thunk (lambda () 1) :type :nonsense)))
 
 (deftest metering-statistical
-  (let ((run (meter-thunk (lambda () (mt-busy-outer 60)) :type :statistical-function-call :interval 500)))
-    (is (> (mr-samples run) 20))
+  (let ((run (meter-thunk (lambda () (mt-busy-outer 100)) :type :statistical-function-call :interval 500)))
+    (is (> (mr-samples run) 3))              ; how many depends on the platform's profiling timer (macOS delivers far fewer than Linux)
     (let ((busy (mt-entry run 'mt-busy)) (outer (mt-entry run 'mt-busy-outer)))
       (is busy) (is outer)
       (is (null (%mnode-calls busy)))                              ; sampling cannot count calls
-      (is (> (%mnode-excl busy) (%mnode-excl outer)))              ; the time is in mt-busy itself
+      (is (> (%mnode-excl busy) 0))
+      (is (>= (%mnode-excl busy) (%mnode-excl outer)))             ; the time is in mt-busy itself
       (is (>= (%mnode-incl outer) (%mnode-incl busy)))
       (is (<= (%mnode-incl outer) (+ (mr-total run) 1000)))))
-  (let ((run (meter-thunk (lambda () (mt-busy-outer 40)) :type :statistical-call-tree :interval 500)))
+  (let ((run (meter-thunk (lambda () (mt-busy-outer 100)) :type :statistical-call-tree :interval 500)))
     (let* ((outer (mt-root-child run 'mt-busy-outer)) (busy (and outer (mt-child outer 'mt-busy))))
       (is outer) (is busy)
       (is (> (%mnode-incl busy) 0))))
   ;; only-when-enabled with sampling: only samples taken inside the enabled region
-  (let ((run (meter-thunk (lambda () (mt-busy 20) (with-metering-enabled (mt-busy 30)))
+  (let ((run (meter-thunk (lambda () (mt-busy 100) (with-metering-enabled (mt-busy 100)))
                           :type :statistical-function-call :interval 500 :only-when-enabled t)))
-    (is (> (mr-samples run) 10))
-    (is (< (%mnode-incl (mt-entry run 'mt-busy)) (* 45 1000)))))
+    (is (> (mr-samples run) 2))
+    ;; about 100 ms was inside the enabled region and 100 ms outside it: counting the outside would give about 200 ms
+    (is (< (%mnode-incl (mt-entry run 'mt-busy)) (* 150 1000)))))
 
 (deftest metering-undersampling-warning
   (let ((r (%make-metering-run :type :statistical-function-call :total 100000 :interval 500 :samples 2)))
