@@ -34,6 +34,9 @@
 (import-markdown :metering-manual "docs/manual/metering-manual.md" :category :manual
                  :keywords (metering meter profile profiler performance time call-tree function-call statistical inclusive exclusive
                             hoist output-fields history with-metering-enabled genera symbolics))
+(import-markdown :demonstrations-manual "docs/manual/demonstrations-manual.md" :category :manual
+                 :keywords (demonstration demonstrations demo run-demonstration define-demonstration show-demonstration-names examples
+                            definition-file initializer instructions legal-notice genera symbolics))
 (import-markdown :math-manual "docs/manual/math-manual.md" :category :manual
                  :keywords (math statistics matrix linear-algebra random distribution regression plot data-frame symbolic))
 (import-markdown :bio-manual "docs/manual/bio-manual.md" :category :manual

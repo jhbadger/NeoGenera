@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-genome-annotation
+(define-demonstration example-genome-annotation ()
+    (:instructions "Nothing to type: it runs the file examples/06-genome-annotation.lisp and its output appears in the Listener."
+     :background-information "Annotate a synthetic bacterial-style genome, search a protein against its proteome, and build a tree.  The source is examples/06-genome-annotation.lisp; read it for how it works.")
+    "Annotate a synthetic bacterial-style genome, search a protein against its proteome, and build a tree."
+  (load-example "06-genome-annotation.lisp"))

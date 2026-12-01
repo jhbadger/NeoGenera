@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-c
+(define-demonstration example-c ()
+    (:instructions "Nothing to type: it runs the file examples/17-c.lisp and its output appears in the Listener."
+     :background-information "The C Tool Kit: ANSI C compiled into Lisp, with checked pointers, arrays and memory.  The source is examples/17-c.lisp; read it for how it works.")
+    "The C Tool Kit: ANSI C compiled into Lisp, with checked pointers, arrays and memory."
+  (load-example "17-c.lisp"))

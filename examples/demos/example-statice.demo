@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-statice
+(define-demonstration example-statice ()
+    (:instructions "Nothing to type: it runs the file examples/19-statice.lisp and its output appears in the Listener."
+     :background-information "Statice: a persistent object database with transactions, indexes and an associative query form.  The source is examples/19-statice.lisp; read it for how it works.")
+    "Statice: a persistent object database with transactions, indexes and an associative query form."
+  (load-example "19-statice.lisp"))

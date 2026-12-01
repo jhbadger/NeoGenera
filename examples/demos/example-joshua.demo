@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-joshua
+(define-demonstration example-joshua ()
+    (:instructions "Nothing to type: it runs the file examples/18-joshua.lisp and its output appears in the Listener."
+     :background-information "The Joshua expert system shell: predications in a database, forward and backward rules, questions and truth maintenance.  The source is examples/18-joshua.lisp; read it for how it works.")
+    "The Joshua expert system shell: predications in a database, forward and backward rules, questions and truth maintenance."
+  (load-example "18-joshua.lisp"))

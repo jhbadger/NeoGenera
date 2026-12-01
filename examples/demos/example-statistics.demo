@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-statistics
+(define-demonstration example-statistics ()
+    (:instructions "Nothing to type: it runs the file examples/04-statistics.lisp and its output appears in the Listener."
+     :background-information "Simulate an experiment, test it and fit a model; print a text plot and write an SVG.  The source is examples/04-statistics.lisp; read it for how it works.")
+    "Simulate an experiment, test it and fit a model; print a text plot and write an SVG."
+  (load-example "04-statistics.lisp"))

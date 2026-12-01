@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-hello
+(define-demonstration example-hello ()
+    (:instructions "Nothing to type: it runs the file examples/01-hello.lisp and its output appears in the Listener."
+     :background-information "Numbers that never overflow, exact fractions, and formatted output.  The source is examples/01-hello.lisp; read it for how it works.")
+    "Numbers that never overflow, exact fractions, and formatted output."
+  (load-example "01-hello.lisp"))

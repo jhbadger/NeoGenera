@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-symbolic
+(define-demonstration example-symbolic ()
+    (:instructions "Nothing to type: it runs the file examples/08-symbolic.lisp and its output appears in the Listener."
+     :background-information "Differentiation, integration and polynomial arithmetic.  The source is examples/08-symbolic.lisp; read it for how it works.")
+    "Differentiation, integration and polynomial arithmetic."
+  (load-example "08-symbolic.lisp"))

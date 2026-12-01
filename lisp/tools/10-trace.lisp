@@ -15,12 +15,15 @@
         (format *standard-output* "~&~A~D: ~S returned~{ ~S~}~%" (make-string (* 2 (min depth 20)) #\Space) depth name vals)
         (values-list vals)))))
 
-(defun trace-function (name)
+(defun trace-function (name &key step)
+  "Trace NAME: print its calls and values.  With STEP, single step each call of it instead (see STEP-FUNCTION-CALL)."
   (unless (member name *traced*)
     (unless (fboundp name) (error "Cannot trace ~S: it has no function definition" name))
     (let ((orig (symbol-function name)))
       (%put name '%traced orig)
-      (%set-symbol-function name (%trace-wrapper name orig))
+      (%set-symbol-function name (if step
+                                     (lambda (&rest args) (step-function-call name args))
+                                     (%trace-wrapper name orig)))
       (setq *traced* (cons name *traced*))))
   name)
 
@@ -31,7 +34,13 @@
   name)
 
 (defmacro trace (&rest names)
-  (if names `(list ,@(mapcar (lambda (n) `(trace-function ',n)) names)) '*traced*))
+  "Trace the named functions; with no names, list the traced ones.  A name written (NAME :STEP) is single stepped at each call."
+  (if names
+      `(list ,@(mapcar (lambda (n) (if (consp n)
+                                       `(trace-function ',(car n) :step ,(and (member :step (cdr n)) t))
+                                       `(trace-function ',n)))
+                       names))
+      '*traced*))
 (defmacro untrace (&rest names)
   (if names `(list ,@(mapcar (lambda (n) `(untrace-function ',n)) names))
       `(mapcar #'untrace-function (copy-list *traced*))))
@@ -41,8 +50,10 @@
 ;;; transparently.  Functions defined while *RECORD-LAMBDA-EXPRESSIONS* is true (the Listener sets
 ;;; it) keep their source and can be stepped INTO; all other functions are called as a unit.
 
-(defvar *step-handler* nil)     ; (lambda (kind form values)) -> :step :next :continue :quit
+(defvar *step-handler* nil)     ; (lambda (kind form values)) -> :step :next :up :continue :quit
 (defvar *stepping* t)
+(defvar *step-exit* nil)        ; true once the handler said :CONTINUE (finish without stepping): stepping must not resume
+(defvar *step-level* 0)         ; how many stepped function bodies enclose the form being evaluated
 
 (defun %ll-all-vars (ll)
   (let ((acc nil))
@@ -77,23 +88,26 @@
           (if (%special-p (car vs))
               (progn (setq specials (cons (car vs) specials)) (setq spvals (cons (car xs) spvals)))
               (setq new (cons (cons (car vs) (car xs)) new))))
-        (if specials
-            (%step-bind specials spvals (lambda () (%step-body body new)))
-            (%step-body body new))))))
+        ;; each stepped body gets its own *STEPPING*, so :UP (stop stepping) ends when this function returns
+        (let ((*stepping* *stepping*) (*step-level* (+ 1 *step-level*)))
+          (if specials
+              (%step-bind specials spvals (lambda () (%step-body body new)))
+              (%step-body body new)))))))
 
 (defun %step-call (name fn args form)
   (let ((handler *step-handler*) (decision :next))
-    (when (and *stepping* handler)
+    (when (and *stepping* (not *step-exit*) handler)
       (setq decision (funcall handler :call form args)))
     (when (eq decision :quit) (throw '%step-quit nil))
-    (when (eq decision :continue) (setq *stepping* nil) (setq decision :next))
+    (when (eq decision :continue) (setq *stepping* nil *step-exit* t) (setq decision :next))
+    (when (eq decision :up) (setq *stepping* nil) (setq decision :next))      ; until the enclosing function returns
     (let ((vals (multiple-value-list
                  (let ((lexpr (and (symbolp name) name (get name '%lambda-expr))))
                    (cond ((and (eq decision :step) lexpr (eq fn (symbol-function name)))
                           (apply (%step-lambda-function (cadr lexpr) (cddr lexpr) nil) args))
                          ((eq decision :next) (let ((*stepping* nil)) (apply fn args)))
                          (t (apply fn args)))))))
-      (when (and *stepping* handler) (funcall handler :value form vals))
+      (when (and *stepping* (not *step-exit*) handler) (funcall handler :value form vals))
       (values-list vals))))
 
 (defun %step-form (form env)
@@ -180,13 +194,21 @@
 
 (defun step-form (form handler)
   "Evaluate FORM under the stepper; HANDLER decides at each call.  Returns the values of FORM."
-  (let ((*step-handler* handler) (*stepping* t) (result nil) (completed nil))
+  (let ((*step-handler* handler) (*stepping* t) (*step-exit* nil) (*step-level* 0) (result nil) (completed nil))
     (catch '%step-quit
       (setq result (multiple-value-list (%step-form form nil)))
       (setq completed t))
     (if completed (values-list result) (values))))
 
+(defvar *window-step-handler* nil
+  "When non-NIL, a function (kind form data) that steps interactively in a window (see ui/66-stepper-ui.lisp); it returns
+:UNAVAILABLE when the caller is not in a window Listener, and then the line-oriented prompt is used.")
+
 (defun %interactive-step-handler (kind form data)
+  (let ((r (if *window-step-handler* (funcall *window-step-handler* kind form data) :unavailable)))
+    (if (eq r :unavailable) (%line-step-handler kind form data) r)))
+
+(defun %line-step-handler (kind form data)
   (if (eq kind :call)
       (progn
         (format *standard-output* "~&Step: ~S~%" (cons (car form) data))
@@ -204,6 +226,20 @@
 
 (defmacro step (form) `(step-form ',form #'%interactive-step-handler))
 (defun step-trace (form) (step-form form #'%trace-step-handler))
+
+(defun step-function-call (name args &optional (handler #'%interactive-step-handler))
+  "Call the function NAME with ARGS, stepping through its body with HANDLER from the first form, if its source was recorded (it was
+defined at the Listener); otherwise call it as a unit.  The function behind any trace or breakpoint wrapper is the one called."
+  (let ((orig (or (get name '%traced) (get name '%breakpoint-original) (symbol-function name)))
+        (lexpr (and (symbolp name) (get name '%lambda-expr))))
+    (cond ((null lexpr)
+           (format *standard-output* "~&; ~S has no recorded source, so it is called as a unit (define it at the Listener to step into it)~%" name)
+           (apply orig args))
+          (t (let ((*step-handler* handler) (*stepping* t) (*step-exit* nil) (*step-level* 0) (result nil) (completed nil))
+               (catch '%step-quit
+                 (setq result (multiple-value-list (apply (%step-lambda-function (cadr lexpr) (cddr lexpr) nil) args)))
+                 (setq completed t))
+               (if completed (values-list result) (values)))))))
 
 ;;; ---- profiler ---------------------------------------------------------------------------------------
 

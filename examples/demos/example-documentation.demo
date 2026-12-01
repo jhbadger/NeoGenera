@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-documentation
+(define-demonstration example-documentation ()
+    (:instructions "Nothing to type: it runs the file examples/10-documentation.lisp and its output appears in the Listener."
+     :background-information "Write documentation: docstrings, a document in the Lisp markup, search, and HTML export.  The source is examples/10-documentation.lisp; read it for how it works.")
+    "Write documentation: docstrings, a document in the Lisp markup, search, and HTML export."
+  (load-example "10-documentation.lisp"))

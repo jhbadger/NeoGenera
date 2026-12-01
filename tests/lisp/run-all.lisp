@@ -23,6 +23,8 @@
 (load "tests/lisp/idiom-tests.lisp")
 (load "tests/lisp/format-tables-tests.lisp")
 (load "tests/lisp/metering-tests.lisp")
+(load "tests/lisp/demonstration-tests.lisp")
+(load "tests/lisp/stepper-tests.lisp")
 (load "tests/lisp/graphics-tests.lisp")
 (load "tests/lisp/games-tests.lisp")
 (load "tests/lisp/tutorial-tests.lisp")

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+* **Demonstrations Facility (new manual `:doc demonstrations-manual`).** `define-demonstration` (parameters, `:required-systems`, `:initializer`, `:instructions`,
+  `:background-information`, `:legal-notice`, `:restrictions`), definition files `NAME.demo` found by pattern (`*demonstration-pathnames*`, `~/.neogenera/demos/`,
+  `examples/demos/`) and loaded only when first named, `run-demonstration` (initializes first; `:show-instructions`, `:specify-options`, `:options`),
+  `initialize-demonstration`, the summary/instructions/background/legal-notice functions, and the commands `:show demonstration names`, `:run demonstration`,
+  `:initialize demonstration`, `:show demonstration summary|instructions|background information|legal notice`, with clickable names. The graphics demos and games are
+  registered as demonstrations, and `examples/demos/` has one definition file per example (`example-hello`, `example-mandelbrot`, ...) using `load-example`.
+  Files `lisp/tools/42-demonstrations.lisp`, `lisp/ui/66-demonstrations-ui.lisp`, `lisp/ui/88-window-demonstrations.lisp`; tests `tests/lisp/demonstration-tests.lisp`.
+
+* **The stepper in the window Listener, breakpoints and single stepping.** `(step form)` / `:step FORM` in a window Listener now really pauses: it prints each call after an
+  arrow (indented by depth, values after a left arrow) and takes Space/S into, N next, U up, X exit, Q quit, T type, G grind, E edit, B breakpoint (the Debugger, with
+  `step-form`/`step-values`/`step-value` bound), ? help. `U` and `X` are new stepper decisions (the stepper binds `*stepping*` per stepped body). `(trace (name :step))`
+  and `step-function-call` step a function from its first form. Breakpoints at function entry (`set-breakpoint`, `show-breakpoints`, `clear-breakpoint`,
+  `clear-all-breakpoints`, `:single step` and the *Single step* restart, commands for all of them, a presentation command on function names, and editor commands
+  `Set Function Breakpoint` etc.). Files `lisp/tools/45-breakpoints.lisp`, `lisp/ui/67-stepper-ui.lisp`, changes to `10-trace.lisp` and the Listener's key handler; tests
+  `tests/lisp/stepper-tests.lisp`. Not provided: PC-level breakpoints and instruction single stepping.
+
 * **The Metering Interface (new manual `:doc metering-manual`).** From the Genera *Program Development Utilities*: `meter-form` / `meter-thunk` run a
   form under one of four metering types -- `:function-call` and `:call-tree` (every call and return of the functions metered, with calls, inclusive
   and exclusive time) and `:statistical-function-call` / `:statistical-call-tree` (the profiler's samples) -- and keep a history of runs. By default the

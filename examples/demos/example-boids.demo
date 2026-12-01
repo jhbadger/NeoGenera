@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-boids
+(define-demonstration example-boids ()
+    (:instructions "Nothing to type: it runs the file examples/14-boids.lisp and its output appears in the Listener."
+     :background-information "Boids: Craig Reynolds' flocking model.  Each bird follows three local rules and a flock emerges. Positions and velocities are complex numbers (x + yi) on a wrap-around (toroidal) world.  The source is examples/14-boids.lisp; read it for how it works.")
+    "Boids: Craig Reynolds' flocking model.  Each bird follows three local rules and a flock emerges."
+  (load-example "14-boids.lisp"))

@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-fortran
+(define-demonstration example-fortran ()
+    (:instructions "Nothing to type: it runs the file examples/12-fortran.lisp and its output appears in the Listener."
+     :background-information "The FORTRAN Tool Kit: ANSI FORTRAN 77 compiled into Lisp, sharing its integers and its functions.  The source is examples/12-fortran.lisp; read it for how it works.")
+    "The FORTRAN Tool Kit: ANSI FORTRAN 77 compiled into Lisp, sharing its integers and its functions."
+  (load-example "12-fortran.lisp"))

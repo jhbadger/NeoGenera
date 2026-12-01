@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-alignment
+(define-demonstration example-alignment ()
+    (:instructions "Nothing to type: it runs the file examples/07-alignment.lisp and its output appears in the Listener."
+     :background-information "Pairwise protein and DNA alignment.  The source is examples/07-alignment.lisp; read it for how it works.")
+    "Pairwise protein and DNA alignment."
+  (load-example "07-alignment.lisp"))

@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-pascal
+(define-demonstration example-pascal ()
+    (:instructions "Nothing to type: it runs the file examples/11-pascal.lisp and its output appears in the Listener."
+     :background-information "The Pascal Tool Kit: Pascal compiled into Lisp, sharing its integers and its functions.  The source is examples/11-pascal.lisp; read it for how it works.")
+    "The Pascal Tool Kit: Pascal compiled into Lisp, sharing its integers and its functions."
+  (load-example "11-pascal.lisp"))

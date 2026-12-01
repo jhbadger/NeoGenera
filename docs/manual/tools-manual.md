@@ -51,10 +51,47 @@ In the window Listener it records that Listener's window.
 
 ## The stepper
 
-[step](fn:step) evaluates a form and pauses at every function call. At the prompt, `s` steps into a function
-whose source is known, `n` runs it as a unit, `c` continues, `q` quits. Functions defined interactively keep
-their source; built-in functions are always called as a unit. `:step-trace expr` prints every call and result
-without stopping.
+[step](fn:step) evaluates a form one function call at a time. Functions defined at the Listener keep their source, so the stepper can go
+*into* them; built-in functions are always called as a unit. `:step-trace expr` prints every call and result without stopping.
+
+**In the window Listener** (`--ui`), `(step form)` or `:step FORM` prints each call after an arrow, with its argument values and indented by
+depth, and waits for a key. When the call returns, its values are printed after another arrow (with an and-sign between several).
+
+| Key | Does |
+|---|---|
+| Space or `S` | step into the function (called as a unit if its source is not known) |
+| `N` | next: do this call without stepping inside it |
+| `U` | up: do the rest of the function you are in without stepping, then stop again in its caller |
+| `X` | exit: finish evaluating without any more stepping |
+| `Q` | quit: abandon the evaluation |
+| `T` / `G` | type the call in full / grind (pretty-print) it |
+| `E` | edit the function being called (the stepper keeps waiting) |
+| `B` | breakpoint: enter the Debugger, where `step-form`, `step-values` and `step-value` hold the call and its argument values; the *Return from BREAK* restart goes back to the stepper |
+| `?` or `H` | list these keys |
+
+If a script or session has no more input, the evaluation finishes without stepping. **In the line Listener** the prompt takes `s`, `n`, `c` and `q` on a line.
+
+`(trace (name :step))` single steps every call of a function from its first form ([step-function-call](fn:step-function-call) does the same for one call,
+with arguments you supply). The stepper steps function calls and the special forms in between; it does not stop at each variable or constant as Genera's does.
+
+## Breakpoints and single stepping
+
+Genera's Debugger sets breakpoints at a PC of compiled code; NeoGenera has no such access, so a breakpoint is at a function's **entry**. When the function is
+called and the breakpoint's condition holds, it shows what you asked for and enters the Debugger (the Debugger says *Break*).
+
+| Command | Lisp function | |
+|---|---|---|
+| `:set breakpoint FUNCTION [:action ...] [:conditional ...]` | [set-breakpoint](fn:set-breakpoint) | `:action` is `show-all` (arguments and variables, the default), `show-args`, `show-locals` or `none`; `:conditional` is `always`, `once` or `never` (in Lisp, `:action` and `:conditional` can also be functions of the arguments) |
+| `:show breakpoints` | [show-breakpoints](fn:show-breakpoints) | each breakpoint, its action and condition, and how often it was taken |
+| `:clear breakpoint FUNCTION` | [clear-breakpoint](fn:clear-breakpoint) | |
+| `:clear all breakpoints [FUNCTION]` | [clear-all-breakpoints](fn:clear-all-breakpoints) | |
+| `:single step` | [single-step](fn:single-step) | in the Debugger at a breakpoint: run the function under the stepper |
+
+At a breakpoint, *Return from BREAK* (restart 0) runs the call at full speed, and the **Single step** restart (or `:single step`) runs it under the stepper, from
+its first form, if its source was recorded. As in Genera, do not set breakpoints in system functions: other code calls them, and `:set breakpoint` refuses them unless
+you give `:force yes`. The right button on a function name in the Listener offers *Set breakpoint at entry* and *Clear breakpoint*. In the editor, `M-x Set Function Breakpoint`,
+`Clear Function Breakpoint` and `List Function Breakpoints` do the same.
+Not provided: breakpoints at a PC or in a code fragment, and single stepping through compiled code instruction by instruction.
 
 ## The profiler
 

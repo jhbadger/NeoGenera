@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-mandelbrot
+(define-demonstration example-mandelbrot ()
+    (:instructions "Nothing to type: it runs the file examples/13-mandelbrot.lisp and its output appears in the Listener.  It also writes a file under build/examples/, so run it from the source directory with that folder present."
+     :background-information "The Mandelbrot set, iterating z -> z^2 + c with built-in complex numbers; ASCII art plus a colour image (PPM). The image is written to build/examples/mandelbrot.ppm (a plain-text PPM; macOS Preview, GIMP and ImageMagick open it).  The source is examples/13-mandelbrot.lisp; read it for how it works.")
+    "The Mandelbrot set, iterating z -> z^2 + c with built-in complex numbers; ASCII art plus a colour image (PPM)."
+  (load-example "13-mandelbrot.lisp"))

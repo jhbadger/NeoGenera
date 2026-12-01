@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-linear-algebra
+(define-demonstration example-linear-algebra ()
+    (:instructions "Nothing to type: it runs the file examples/05-linear-algebra.lisp and its output appears in the Listener."
+     :background-information "Solving, decomposing and checking.  The source is examples/05-linear-algebra.lisp; read it for how it works.")
+    "Solving, decomposing and checking."
+  (load-example "05-linear-algebra.lisp"))

@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-prolog
+(define-demonstration example-prolog ()
+    (:instructions "Nothing to type: it runs the file examples/16-prolog.lisp and its output appears in the Listener."
+     :background-information "The Prolog Tool Kit: Prolog compiled into the running world, sharing Lisp's terms, integers and functions.  The source is examples/16-prolog.lisp; read it for how it works.")
+    "The Prolog Tool Kit: Prolog compiled into the running world, sharing Lisp's terms, integers and functions."
+  (load-example "16-prolog.lisp"))

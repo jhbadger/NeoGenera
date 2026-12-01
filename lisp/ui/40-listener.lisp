@@ -33,6 +33,7 @@
    (debug :initform nil :accessor lw-debug)          ; debugger levels in this window, innermost first
    (accepts :initform nil :accessor lw-accepts)      ; ACCEPTs waiting for input in this window, innermost first
    (read-only :initform nil :initarg :read-only :accessor lw-read-only)
+   (step-cell :initform nil :accessor lw-step-cell)   ; while the stepper waits here: (decision form data), keys fill in the decision
    (lesson :initform nil :accessor lw-lesson)))
 
 (defmethod initialize-instance :after ((w listener-window) &rest args)
@@ -334,6 +335,7 @@
   (let* ((c (key-code key)) (m (key-mods key)) (ctrl (/= 0 (logand m +ctrl+))) (meta (/= 0 (logand m +meta+)))
          (in (lw-input w)) (pos (lw-cursor-pos w)))
     (cond
+      ((lw-step-cell w) (%step-key w key) t)                  ; the stepper is waiting for a command here (ui/67-stepper-ui.lisp)
       ((and (integerp c) (not ctrl) (not meta) (>= c 32))
        (setf (lw-hist-pos w) nil)
        (%insert-text w (if (< c 128) (string (code-char c)) (%utf8-encode c))) t)

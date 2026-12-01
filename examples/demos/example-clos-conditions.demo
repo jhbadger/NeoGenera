@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-clos-conditions
+(define-demonstration example-clos-conditions ()
+    (:instructions "Nothing to type: it runs the file examples/02-clos-conditions.lisp and its output appears in the Listener."
+     :background-information "Classes, generic functions with call-next-method, conditions and restarts.  The source is examples/02-clos-conditions.lisp; read it for how it works.")
+    "Classes, generic functions with call-next-method, conditions and restarts."
+  (load-example "02-clos-conditions.lisp"))

@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-dataframes
+(define-demonstration example-dataframes ()
+    (:instructions "Nothing to type: it runs the file examples/09-dataframes.lisp and its output appears in the Listener."
+     :background-information "Data frames: build, write CSV, read it back, filter, group and join.  The source is examples/09-dataframes.lisp; read it for how it works.")
+    "Data frames: build, write CSV, read it back, filter, group and join."
+  (load-example "09-dataframes.lisp"))

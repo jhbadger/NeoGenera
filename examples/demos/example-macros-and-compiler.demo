@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-macros-and-compiler
+(define-demonstration example-macros-and-compiler ()
+    (:instructions "Nothing to type: it runs the file examples/03-macros-and-compiler.lisp and its output appears in the Listener."
+     :background-information "Macros, the compiler and the disassembler.  The source is examples/03-macros-and-compiler.lisp; read it for how it works.")
+    "Macros, the compiler and the disassembler."
+  (load-example "03-macros-and-compiler.lisp"))
