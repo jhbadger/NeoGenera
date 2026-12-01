@@ -553,3 +553,21 @@ nothing where native code is not available."
                     (lambda (a b) (if (< a b) 1 2)) (lambda (a b) (unless (> a b) 1))))
       (let ((interp (%eval form)) (compiled (vf-comp form)))
         (vf-both-modes (lambda () (dolist (a vals) (dolist (b vals) (is-equal (funcall interp a b) (funcall compiled a b))))))))))
+
+;;; ---- deferred operands in native code (a LET's variables are the values it pushed) --------------------------------------
+
+(deftest jit-deferred-operands-and-let-variables
+  (let ((progs '(((lambda () (let ((x 3)) x)))
+                 ((lambda (a) (let ((x a) (y 2)) (list x y a))) (7) (2.5d0))
+                 ((lambda (a b) (let ((x 3)) (psetq x 7 a b) (list x a b))) (1 2))
+                 ((lambda (a b) (rotatef a b) (list a b)) (1 2) (x y))
+                 ((lambda (a) (let ((x a)) (let ((y (+ x 1))) (let ((z (* y 2))) (list x y z))))) (1) (2.5d0))
+                 ((lambda (a) (let ((p 1) (q 2) (r 3) (s 4) (u 5) (v 6)) (list a p q r s u v (+ p q r s u v)))) (0))   ; more than MAXPEND
+                 ((lambda (a) (let ((x a)) (setq x (+ x 1)) (let ((y x)) (setq x 0) (list x y)))) (5))
+                 ((lambda (a) (let ((x a) (y a)) (setq x 1 y x) (list x y))) (9))
+                 ((lambda (a b) (let ((x (if (< a b) a b))) (+ x (let ((y x)) y)))) (1 2) (5 3))
+                 ((lambda (i) (let* ((v (vector 1 2 3)) (x (svref v i))) (setf (svref v i) (+ x 1)) (list x (svref v i)))) (1))
+                 ((lambda (a) (let ((x 1)) (dotimes (i a) (let ((y i)) (setq x (+ x y)))) x)) (0) (10))
+                 ((lambda (a) (let ((f (let ((k a)) (lambda () k)))) (funcall f))) (4)))))
+    (with-jit (0)
+      (dolist (spec progs) (vf-run-program spec)))))

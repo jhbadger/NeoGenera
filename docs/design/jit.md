@@ -60,6 +60,22 @@ overflow enters the blob at its target (on-stack replacement for free, since the
   jumps, and there native code first tests `gc_pending`, `ng_attention` and `prof_pending`; if any is set it returns to the interpreter
   (`JIT_EXIT_BAIL` for a call, `JIT_EXIT_SAFEPOINT` for a jump), which polls exactly as `OP_CALL`/`OP_JMP` do and resumes.
 
+### Deferred operands
+
+Within straight-line code `LREF` and `CONST` do not push: they record a *pending entry* (`pend[]`: a frame slot or a constant index), at
+most `MAXPEND` of them, always the top of the stack above what is in memory. An instruction listed in `lazy_op` takes its operands
+from there (`opnd`) and writes its result to memory (`lazy_push_result`); every other instruction first `flush`es them (pushes them for
+real, using x15). Invariants:
+
+* **Nothing is pending at a jump target.** The code that falls into a target flushes; branches are emitted after the operands are popped.
+  So native code may be entered only at jump targets (the table sends every other instruction start to the interpreter).
+* **Slow paths see the exact stack.** Each stub records the entries pending when it was created and pushes them before `vm_step`.
+  A fast path decides before it changes `x19`. `CHKUNDEF` on a pending value leaves it pending; its slow path (the error) pushes
+  everything, runs the instruction and resumes the interpreter after it (`STUB_BAILSTEP`).
+* **A slot can be pending.** A `let` creates its variables by pushing their values, so `jit_depth` (a dataflow pass over the bytecode)
+  gives the stack depth at each instruction, and an `lref` of a slot at or above the depth in memory flushes first. Where the depth is
+  unknown or the paths disagree, nothing is deferred. `lset` flushes after popping its value, so nothing pending refers to the old value.
+
 ## Rules (read before changing it)
 
 * **Anything that can run Lisp code can collect garbage and move the code object.** After every helper call native code reloads the
@@ -93,6 +109,6 @@ hardened runtime needs the `com.apple.security.cs.allow-jit` entitlement.
 ## Not done
 
 Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing is about
-1 ns per operation, in the interpreter and under the JIT); register allocation across instructions (the remaining cost: about 3-4 cycles per
-bytecode); a code cache that frees blobs of dead
+1 ns per operation, in the interpreter and under the JIT); keeping results in registers (stage 2 of register allocation: results still go
+through the stack in memory; only operands that are frame slots and constants are deferred); a code cache that frees blobs of dead
 functions; x86-64.

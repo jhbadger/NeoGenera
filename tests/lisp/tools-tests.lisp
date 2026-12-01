@@ -573,7 +573,8 @@ world" (buffer-string b))
 (defun prof-work () (let ((tot 0)) (dotimes (k 40) (setq tot (+ tot (prof-leaf 20000)))) tot))
 
 (deftest profiler
-  (with-profiling (:interval 500) (prof-work) (prof-work))
+  ;; enough work for a handful of 500 us samples however fast the code runs (it takes ~4 ms twice with native code, ~30 ms interpreted)
+  (with-profiling (:interval 500) (dotimes (r 25) (prof-work)))
   (is (> (length *profile-samples*) 3))
   (let ((data (profile-data)))
     (is (assoc 'prof-leaf data))

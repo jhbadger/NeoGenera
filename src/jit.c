@@ -230,8 +230,19 @@ static int op_delta(int op, const int32_t *ip, int pc) {
   }
 }
 
-typedef struct { int label, cont, pc, next, kind, op; } Stub;
-enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST };
+/* ---- deferred operands ----
+   Within straight-line code, LREF and CONST do not push anything: they add a pending entry, a note of where the value is (a frame slot or
+   a constant), and an instruction that consumes it loads it from there directly.  At most MAXPEND entries are pending, always the top of
+   the stack, above everything that is in memory (x19).  They are flushed -- pushed for real -- before any instruction that is not
+   written to use them, at every jump target (so every label is reached with nothing pending), and in every slow path (each stub records
+   the entries pending when it was created and pushes them before calling vm_step, so the interpreter's handler sees the exact stack). */
+typedef struct { uint8_t kind; int val; } Pend;
+enum { PK_LOCAL = 1, PK_CONST };
+#define MAXPEND 4
+static Pend pend[MAXPEND]; static int npend;
+
+typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; } Stub;
+enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP };
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
 
@@ -263,6 +274,7 @@ static int add_stub(int kind, int pc, int next, int cont, int op) {
   if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
   stubs[nstubs].label = new_label(); stubs[nstubs].cont = cont; stubs[nstubs].pc = pc; stubs[nstubs].next = next;
   stubs[nstubs].kind = kind; stubs[nstubs].op = op;
+  memcpy(stubs[nstubs].mat, pend, sizeof pend); stubs[nstubs].nmat = npend;   /* what the slow path must push first */
   return stubs[nstubs++].label;
 }
 static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc, next, cont, 0); }
@@ -271,13 +283,17 @@ static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc
 static void add_test_stub(int label, int target, int next, int jnil) {
   if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
   stubs[nstubs].label = label; stubs[nstubs].cont = next; stubs[nstubs].pc = target; stubs[nstubs].next = 0;
-  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil;
+  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0;
   nstubs++;
 }
 
 /* Which bytecode words are jump targets (or points where native code is entered)?  A comparison is fused with the JNIL / JNNIL after it only
    when nothing jumps to that jump: the code that does, `or` and `cond` expansions, arrives with the comparison's value on the stack. */
 static uint8_t *jit_targets; static int jit_nwords;
+/* The stack depth (entries above the frame base) at each instruction start, from a dataflow pass over the bytecode; -1 unreachable, -2 the
+   paths into it disagree.  A LET creates its variables by pushing their values, so a slot can be one of the pending entries: an LREF of
+   a slot at or above the depth in memory must flush first.  Where the depth is not known nothing is deferred. */
+static int *jit_depth;
 static int fusible_jump(const int32_t *ip, int next) {
   if (next >= jit_nwords) return -1;
   int op = ip[next];
@@ -285,6 +301,23 @@ static int fusible_jump(const int32_t *ip, int next) {
 }
 
 static void push_x0(void) { str_post(X0, X19, 8); }
+
+static void load_pend(int reg, Pend p) { ldr_x(reg, p.kind == PK_LOCAL ? X20 : X21, p.val * 8); }
+static void flush_list(const Pend *ps, int k) { for (int i = 0; i < k; i++) { load_pend(X15, ps[i]); str_post(X15, X19, 8); } }   /* uses x15 */
+static void flush(void) { flush_list(pend, npend); npend = 0; }
+static void defer(int kind, int val) {
+  if (npend == MAXPEND) { load_pend(X15, pend[0]); str_post(X15, X19, 8); memmove(pend, pend + 1, sizeof(Pend) * (MAXPEND - 1)); npend--; }
+  pend[npend].kind = (uint8_t)kind; pend[npend].val = val; npend++;
+}
+/* an instruction that takes K operands: afterwards everything pending is one of its operands */
+static void lazy_begin(int k) { if (npend > k) flush(); }
+/* operand I (0: the top) into REG, from the frame, the constants or the stack in memory */
+static void opnd(int reg, int i) { if (i < npend) load_pend(reg, pend[npend - 1 - i]); else ldr_x(reg, X19, -8 * (i - npend + 1)); }
+/* replace M operands in memory by the value in REG (M = 0: push it) */
+static void push_m(int reg, int m) { if (m == 0) str_post(reg, X19, 8); else { if (m > 1) sub_imm(X19, X19, 8 * (m - 1)); str_x(reg, X19, -8); } }
+/* the instruction's K operands are consumed and REG is its result / nothing is left (flags are preserved: SUB, not SUBS) */
+static void lazy_push_result(int reg, int k) { int m = k - npend; npend = 0; push_m(reg, m); }
+static void lazy_drop(int k) { int m = k - npend; npend = 0; if (m > 0) sub_imm(X19, X19, 8 * m); }
 
 /* the write barrier after storing the value in x1 into the object in x0: nothing unless the value is a pointer into the nursery
    (a cheap range test first; the real barrier is jit_wb).  Clobbers the caller-saved registers when it calls. */
@@ -379,7 +412,8 @@ static void emit_call(int n, int pc, int next) {
    leave a caller that is not compiled to the interpreter (the shared resume stub decides). */
 static void emit_ret(int pc) {
   int outer = new_label();
-  ldr_pre(X0, X19, -8);
+  if (npend > 0) { load_pend(X0, pend[npend - 1]); npend = 0; }    /* the stack is reset below: nothing else needs pushing */
+  else ldr_pre(X0, X19, -8);
   ldr_lit(X16, (uint64_t)(uintptr_t)&mv_count); mov_imm32(X1, 1); str_w(X1, X16, 0);
   sub_imm(X19, X20, 8);                                               /* vsp = base - 1 */
   ldr_lit(X16, (uint64_t)(uintptr_t)&vfp); ldr_w(X10, X16, 0); sub_imm(X10, X10, 1); str_w(X10, X16, 0);
@@ -432,7 +466,6 @@ static void build_resume_stub(void) {
 }
 
 /* the two operands of a binary operation: b -> x1 (popped), a -> x0 (still on the stack) */
-static void load_ab(void) { ldr_pre(X1, X19, -8); ldr_x(X0, X19, -8); }
 
 /* ---- flonums: a header test and an inline nursery allocation ---- */
 
@@ -461,11 +494,12 @@ static void flo_alloc(int pc, int next) {
    (generic arithmetic on two flonums) and vm_step.  The stack is left untouched until a fast path succeeds. */
 static int arith_fixnum(const int32_t *ip, int op, int pc, int next) {   /* returns the number of extra bytecode words consumed */
   int jpc = (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE || op == OP_NUMEQ) ? fusible_jump(ip, next) : -1;
+  lazy_begin(2);
   int cont = new_label();
   int jnil = jpc >= 0 && ip[jpc] == OP_JNIL;
   if (jpc >= 0) { add_test_stub(cont, ip[jpc + 1], jpc + 2, jnil); add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil); }   /* where the slow paths rejoin; the jump itself */
   int slow = slow_stub(pc, next, cont), flo = add_stub(STUB_FLOARITH, pc, next, cont, op);
-  ldr_x(X1, X19, -8); ldr_x(X0, X19, -16);
+  opnd(X1, 0); opnd(X0, 1);
   orr_reg(X2, X0, X1); tst7(X2); bcond(C_NE, flo);
   switch (op) {
   case OP_ADD: adds_reg(X3, X0, X1); bcond(C_VS, slow); break;
@@ -475,20 +509,22 @@ static int arith_fixnum(const int32_t *ip, int op, int pc, int next) {   /* retu
     int cond = op == OP_LT ? C_LT : op == OP_GT ? C_GT : op == OP_LE ? C_LE : op == OP_GE ? C_GE : C_EQ;
     cmp_reg(X0, X1);
     if (jpc >= 0) {                                                    /* compare and branch: no boolean is made */
-      sub_imm(X19, X19, 16);
+      lazy_drop(2);
       bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);                   /* (an ARM condition inverts by flipping its low bit) */
       return 2;
     }
     csel(X3, X24, X23, cond); break; }
   }
-  sub_imm(X19, X19, 8); str_x(X3, X19, -8);
+  lazy_push_result(X3, 2);
   bind(cont);
   return 0;
 }
 
 /* the out-of-line flonum case of generic arithmetic: x0 = a, x1 = b, both still on the stack */
 static void emit_floarith_stub(Stub *st) {
-  int op = st->op, slow = slow_stub(st->pc, st->next, st->cont);
+  memcpy(pend, st->mat, sizeof pend); npend = st->nmat;            /* its own slow path pushes what the instruction had pending */
+  int op = st->op, slow = slow_stub(st->pc, st->next, st->cont), m = 2 - st->nmat;
+  npend = 0;
   flo_check(X0, slow); flo_check(X1, slow);
   ldur_d(0, X0, 6); ldur_d(1, X1, 6);
   switch (op) {
@@ -499,27 +535,28 @@ static void emit_floarith_stub(Stub *st) {
     int cond = op == OP_LT ? C_MI : op == OP_GT ? C_GT : op == OP_LE ? C_LS : op == OP_GE ? C_GE : C_EQ;
     fcmp(0, 1); bcond(C_VS, slow);                                  /* a NaN: the library's answer (it treats a NaN as equal to anything) */
     csel(X0, X24, X23, cond);
-    sub_imm(X19, X19, 8); str_x(X0, X19, -8); b_to(st->cont);
+    push_m(X0, m); b_to(st->cont);
     return; }
   }
   flo_alloc(st->pc, st->next);
-  sub_imm(X19, X19, 8); str_x(X0, X19, -8);
+  push_m(X0, m);
   b_to(st->cont);
 }
 
 /* typed flonum instructions: the operands are trusted flonums */
 static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
+  lazy_begin(2);
   if (op == OP_DIVFL) {
     int slow = slow_stub(pc, next, new_label());                    /* the join label is bound below */
     int cont = stubs[nstubs - 1].cont;
-    ldr_x(X1, X19, -8); ldr_x(X0, X19, -16);
+    opnd(X1, 0); opnd(X0, 1);
     ldur_d(0, X0, 6); ldur_d(1, X1, 6); fcmp0(1); bcond(C_EQ, slow);
     fop(FDIV, 0, 0, 1);
-    sub_imm(X19, X19, 8); flo_alloc(pc, next); str_x(X0, X19, -8);
+    flo_alloc(pc, next); lazy_push_result(X0, 2);
     bind(cont);
     return 0;
   }
-  load_ab(); ldur_d(0, X0, 6); ldur_d(1, X1, 6);
+  opnd(X1, 0); opnd(X0, 1); ldur_d(0, X0, 6); ldur_d(1, X1, 6);
   switch (op) {
   case OP_ADDFL: fop(FADD, 0, 0, 1); break;
   case OP_SUBFL: fop(FSUB, 0, 0, 1); break;
@@ -531,14 +568,14 @@ static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
     if (jpc >= 0) {                                                    /* compare and branch (an unordered result is "false" for every condition here) */
       int jnil = ip[jpc] == OP_JNIL;
       add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil);
-      sub_imm(X19, X19, 8);
+      lazy_drop(2);
       bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);
       return 2;
     }
-    csel(X0, X24, X23, cond); str_x(X0, X19, -8);
+    csel(X0, X24, X23, cond); lazy_push_result(X0, 2);
     return 0; }
   }
-  flo_alloc(pc, next); str_x(X0, X19, -8);
+  flo_alloc(pc, next); lazy_push_result(X0, 2);
   return 0;
 }
 
@@ -563,25 +600,27 @@ static void not_symbol(int slow) {
 }
 
 static void emit_svref(int op, int pc, int next) {              /* ( v i -- x ) */
+  lazy_begin(2);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   int trusted = op == OP_SVREFX;
-  ldr_x(X1, X19, -8); ldr_x(X0, X19, -16);
+  opnd(X1, 0); opnd(X0, 1);
   if (!trusted) { vec_check(slow); index_check(slow, op == OP_CAREF || op == OP_CAREFAGG); }
   add_reg(X2, X0, X1); ldur(X7, X2, 6);
   if (op == OP_CAREF) not_symbol(slow);
-  sub_imm(X19, X19, 8); str_x(X7, X19, -8);
+  lazy_push_result(X7, 2);
   bind(cont);
 }
 static void emit_svset(int op, int pc, int next) {              /* ( v i x -- x ) */
+  lazy_begin(3);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   int trusted = op == OP_SVSETX;
-  ldr_x(X8, X19, -8); ldr_x(X1, X19, -16); ldr_x(X0, X19, -24);
+  opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
   if (!trusted) { vec_check(slow); index_check(slow, op == OP_CASET); }
   add_reg(X9, X0, X1);                                            /* the element's address (x2 and x3 are scratch below) */
   if (op == OP_CASET) { ldur(X7, X9, 6); not_symbol(slow); }
   stur(X8, X9, 6);
-  mov_reg(X1, X8); wb_check();                                    /* x0 still holds the vector */
-  ldr_x(X8, X19, -8); sub_imm(X19, X19, 16); str_x(X8, X19, -8);
+  mov_reg(X28, X8); mov_reg(X1, X8); wb_check();                  /* x0 still holds the vector; x28 survives the call */
+  lazy_push_result(X28, 3);
   bind(cont);
 }
 
@@ -606,16 +645,18 @@ static void md2_prepare(int slow) {
   lsr_imm(X5, X3, 16); cmp_reg(X13, X5); bcond(C_HS, slow);                               /* inside the storage */
 }
 static void emit_aref2(int pc, int next) {                                                /* ( a i j -- x ) */
+  lazy_begin(3);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
-  ldr_x(X8, X19, -8); ldr_x(X1, X19, -16); ldr_x(X0, X19, -24);
+  opnd(X8, 0); opnd(X1, 1); opnd(X0, 2);
   md2_prepare(slow);
   add_lsl(X14, X12, X13, 3); ldur(X7, X14, 6);
-  sub_imm(X19, X19, 16); str_x(X7, X19, -8);
+  lazy_push_result(X7, 3);
   bind(cont);
 }
 static void emit_aset2(int pc, int next) {                                                /* ( a i j v -- v ) */
+  lazy_begin(4);
   int cont = new_label(), slow = slow_stub(pc, next, cont), store = new_label(), chkflo = new_label();
-  ldr_x(X15, X19, -8); ldr_x(X8, X19, -16); ldr_x(X1, X19, -24); ldr_x(X0, X19, -32);
+  opnd(X15, 0); opnd(X8, 1); opnd(X1, 2); opnd(X0, 3);
   md2_prepare(slow);
   ldur(X5, X0, -2 + 8 * (1 + AR_ETYPE));                                                  /* the element type: T, or a flonum type, inline */
   cmp_reg(X5, X23); bcond(C_EQ, store);
@@ -624,23 +665,33 @@ static void emit_aset2(int pc, int next) {                                      
   bind(chkflo); flo_check(X15, slow);
   bind(store);
   add_lsl(X14, X12, X13, 3); stur(X15, X14, 6);
-  mov_reg(X0, X12); mov_reg(X1, X15); wb_check();
-  ldr_x(X15, X19, -8); sub_imm(X19, X19, 24); str_x(X15, X19, -8);
+  mov_reg(X28, X15); mov_reg(X0, X12); mov_reg(X1, X15); wb_check();
+  lazy_push_result(X28, 4);
   bind(cont);
 }
 
 static void emit_wrap(int k, int pc, int next) {
-  if (k == 7) { step_call(pc, next); return; }                     /* u64: a negative fixnum becomes a bignum */
+  if (k == 7) { flush(); step_call(pc, next); return; }            /* u64: a negative fixnum becomes a bignum */
+  lazy_begin(1);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
-  ldr_x(X0, X19, -8); tst7(X0); bcond(C_NE, slow);
+  opnd(X0, 0); tst7(X0); bcond(C_NE, slow);
   if (k != 6) {                                                    /* WRAP kinds: 0 s8, 1 u8, 2 s16, 3 u16, 4 s32, 5 u32 */
     static const int ext[] = { 0, 3, 1, 4, 2, 5 };
-    asr_imm(X1, X0, 3); sxt(ext[k], X1, X1); lsl_imm(X0, X1, 3); str_x(X0, X19, -8);
+    asr_imm(X1, X0, 3); sxt(ext[k], X1, X1); lsl_imm(X0, X1, 3);
   }
+  lazy_push_result(X0, 1);
   bind(cont);
 }
 
 static void emit_chkundef(const int32_t *ip, int pc, int next) {
+  if (npend > 0) {
+    /* the value is a pending entry: compare it where it is and leave it pending.  The slow path (the error) pushes everything, runs the
+       instruction and lets the interpreter continue after it, since the value can no longer be described as a slot or a constant. */
+    int bail = add_stub(STUB_BAILSTEP, pc, next, 0, 0);
+    ldr_x(X0, X21, ip[pc + 1] * 8); ldur(X1, X0, -1);
+    opnd(X2, 0); cmp_reg(X2, X1); bcond(C_EQ, bail);
+    return;
+  }
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   ldr_x(X0, X21, ip[pc + 1] * 8); ldur(X1, X0, -1);                /* the marker: CAR of the constant */
   ldr_x(X2, X19, -8); cmp_reg(X2, X1); bcond(C_EQ, slow);
@@ -648,15 +699,16 @@ static void emit_chkundef(const int32_t *ip, int pc, int next) {
 }
 
 static void emit_ixchk(const int32_t *ip, int pc, int next) {
+  lazy_begin(1);
   int cont = new_label(), slow = slow_stub(pc, next, cont);
-  ldr_x(X0, X19, -8); tst7(X0); bcond(C_NE, slow);
+  opnd(X0, 0); tst7(X0); bcond(C_NE, slow);
   ldr_x(X1, X21, ip[pc + 1] * 8);
   ldur(X2, X1, -1);                                                /* lo */
   ldur(X3, X1, 7); ldur(X4, X3, -1);                               /* hi (NIL: no upper bound) */
   cmp_reg(X0, X2); bcond(C_LT, slow);
   cmp_reg(X4, X23); { int nohi = new_label(); bcond(C_EQ, nohi); cmp_reg(X0, X4); bcond(C_GT, slow); bind(nohi); }
   subs_reg(X5, X0, X2); bcond(C_VS, slow);
-  str_x(X5, X19, -8);
+  lazy_push_result(X5, 1);
   bind(cont);
 }
 
@@ -730,17 +782,49 @@ static void emit_gset(const int32_t *ip, int pc, int next) {        /* ( v -- ):
   bind(cont);
 }
 
+/* the instructions written to take their operands from pending entries; every other one flushes them first */
+static int lazy_op(int op) {
+  switch (op) {
+  case OP_CONST: case OP_LREF: case OP_POP: case OP_DUP: case OP_LSET: case OP_JNIL: case OP_JNNIL: case OP_RET:
+  case OP_EQ: case OP_NOT: case OP_CAR: case OP_CDR: case OP_CARX: case OP_CDRX:
+  case OP_ADD: case OP_SUB: case OP_MUL: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ:
+  case OP_ADDFX: case OP_SUBFX: case OP_MULFX: case OP_INCFX: case OP_DECFX: case OP_LTFX: case OP_GTFX: case OP_LEFX: case OP_GEFX:
+  case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX:
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
+  case OP_FIXTOFL: case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: case OP_SVSET: case OP_SVSETX: case OP_CASET:
+  case OP_AREF2: case OP_ASET2: case OP_WRAP: case OP_IXCHK: case OP_CHKUNDEF:
+    return 1;
+  default: return 0;
+  }
+}
+
+/* a binary instruction on two fixnums (trusted), result in x0: REG_OP emits it from x0 = a, x1 = b */
+#define FX_BINARY(code) do { lazy_begin(2); opnd(X1, 0); opnd(X0, 1); code; lazy_push_result(X0, 2); } while (0)
+#define UNARY(code) do { lazy_begin(1); opnd(X0, 0); code; lazy_push_result(X0, 1); } while (0)
+
 static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
+  int depth = jit_depth[pc];
+  if (!lazy_op(op) || depth < 0) flush();
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
   case OP_UNBIND: emit_unbind(ip[pc + 1]); break;
   case OP_GSET: emit_gset(ip, pc, next); break;
-  case OP_CONST: ldr_x(X0, X21, ip[pc + 1] * 8); push_x0(); break;
-  case OP_LREF: ldr_x(X0, X20, ip[pc + 1] * 8); push_x0(); break;
-  case OP_LSET: ldr_pre(X0, X19, -8); str_x(X0, X20, ip[pc + 1] * 8); break;
+  case OP_CONST:
+    if (depth < 0) { ldr_x(X0, X21, ip[pc + 1] * 8); push_x0(); } else defer(PK_CONST, ip[pc + 1]);
+    break;
+  case OP_LREF:
+    if (depth < 0) { ldr_x(X0, X20, ip[pc + 1] * 8); push_x0(); break; }
+    if (ip[pc + 1] >= depth - npend) flush();                       /* the slot itself is pending (a LET variable just made) */
+    defer(PK_LOCAL, ip[pc + 1]);
+    break;
+  case OP_LSET:
+    if (npend > 0) load_pend(X0, pend[--npend]); else ldr_pre(X0, X19, -8);
+    flush();                                                        /* nothing pending may still refer to the slot's old value (x0 survives: flush uses x15) */
+    str_x(X0, X20, ip[pc + 1] * 8);
+    break;
   case OP_FREF: ldr_x(X0, X25, (2 + ip[pc + 1]) * 8); push_x0(); break;
-  case OP_POP: sub_imm(X19, X19, 8); break;
-  case OP_DUP: ldr_x(X0, X19, -8); push_x0(); break;
+  case OP_POP: if (npend > 0) npend--; else sub_imm(X19, X19, 8); break;
+  case OP_DUP: if (npend > 0) defer(pend[npend - 1].kind, pend[npend - 1].val); else { ldr_x(X0, X19, -8); push_x0(); } break;
   case OP_SLIDE: ldr_x(X0, X19, -8); sub_imm(X19, X19, ip[pc + 1] * 8); str_x(X0, X19, -8); break;
   case OP_GREF: {
     int cont = new_label(), slow = slow_stub(pc, next, cont);
@@ -752,8 +836,10 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
     cmp_reg(X1, X23); bcond(C_EQ, slow);
     and_imm7(X2, X1); cmp_imm(X2, TAG_CONS); bcond(C_EQ, slow);                              /* a macro */
     str_post(X1, X19, 8); bind(cont); break; }
-  case OP_JNIL: ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(C_EQ, ip[pc + 1]); break;
-  case OP_JNNIL: ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(C_NE, ip[pc + 1]); break;
+  case OP_JNIL: case OP_JNNIL:
+    lazy_begin(1); opnd(X0, 0); lazy_drop(1);
+    cmp_reg(X0, X23); bcond(op == OP_JNIL ? C_EQ : C_NE, ip[pc + 1]);
+    break;
   case OP_JMP: {
     int t = ip[pc + 1];
     if (t <= pc) {                                              /* a backward jump is a safe point */
@@ -766,38 +852,41 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_CALL: emit_call(ip[pc + 1], pc, next); break;
   case OP_RET: emit_ret(pc); break;
   case OP_TAILCALL: case OP_RETV: exit_seq(JIT_EXIT_BAIL, pc, 0); break;
-  case OP_EQ: load_ab(); cmp_reg(X0, X1); csel(X0, X24, X23, C_EQ); str_x(X0, X19, -8); break;
-  case OP_NOT: ldr_x(X0, X19, -8); cmp_reg(X0, X23); csel(X0, X24, X23, C_EQ); str_x(X0, X19, -8); break;
+  case OP_EQ: FX_BINARY((cmp_reg(X0, X1), csel(X0, X24, X23, C_EQ))); break;
+  case OP_NOT: UNARY((cmp_reg(X0, X23), csel(X0, X24, X23, C_EQ))); break;
   case OP_CAR: case OP_CDR: case OP_CARX: case OP_CDRX: {
+    lazy_begin(1);
     int cont = new_label(), slow = 0;
-    ldr_x(X0, X19, -8);
-    if (op == OP_CAR || op == OP_CDR) { slow = slow_stub(pc, next, cont); and_imm7(X2, X0); cmp_imm(X2, TAG_CONS); bcond(C_NE, slow); }
-    ldur(X0, X0, (op == OP_CAR || op == OP_CARX) ? -1 : 7); str_x(X0, X19, -8);
+    if (op == OP_CAR || op == OP_CDR) slow = slow_stub(pc, next, cont);
+    opnd(X0, 0);
+    if (op == OP_CAR || op == OP_CDR) { and_imm7(X2, X0); cmp_imm(X2, TAG_CONS); bcond(C_NE, slow); }
+    ldur(X0, X0, (op == OP_CAR || op == OP_CARX) ? -1 : 7);
+    lazy_push_result(X0, 1);
     bind(cont); break; }
   case OP_ADD: case OP_SUB: case OP_MUL: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ: return arith_fixnum(ip, op, pc, next);
-  case OP_ADDFX: load_ab(); add_reg(X0, X0, X1); str_x(X0, X19, -8); break;
-  case OP_SUBFX: load_ab(); E(0xCB000000u | (uint32_t)X1 << 16 | X0 << 5 | X0); str_x(X0, X19, -8); break;
-  case OP_MULFX: load_ab(); asr_imm(X1, X1, 3); mul_reg(X0, X0, X1); str_x(X0, X19, -8); break;
-  case OP_INCFX: ldr_x(X0, X19, -8); add_imm(X0, X0, 8); str_x(X0, X19, -8); break;
-  case OP_DECFX: ldr_x(X0, X19, -8); sub_imm(X0, X0, 8); str_x(X0, X19, -8); break;
+  case OP_ADDFX: FX_BINARY(add_reg(X0, X0, X1)); break;
+  case OP_SUBFX: FX_BINARY(E(0xCB000000u | (uint32_t)X1 << 16 | X0 << 5 | X0)); break;
+  case OP_MULFX: FX_BINARY((asr_imm(X1, X1, 3), mul_reg(X0, X0, X1))); break;
+  case OP_INCFX: UNARY(add_imm(X0, X0, 8)); break;
+  case OP_DECFX: UNARY(sub_imm(X0, X0, 8)); break;
   case OP_LTFX: case OP_GTFX: case OP_LEFX: case OP_GEFX: case OP_NUMEQFX: {
     int cond = op == OP_LTFX ? C_LT : op == OP_GTFX ? C_GT : op == OP_LEFX ? C_LE : op == OP_GEFX ? C_GE : C_EQ;
     int jpc = fusible_jump(ip, next);
-    load_ab(); cmp_reg(X0, X1);
+    lazy_begin(2); opnd(X1, 0); opnd(X0, 1); cmp_reg(X0, X1);
     if (jpc >= 0) {
       int jnil = ip[jpc] == OP_JNIL;
       add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil);
-      sub_imm(X19, X19, 8);
+      lazy_drop(2);
       bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);
       return 2;
     }
-    csel(X0, X24, X23, cond); str_x(X0, X19, -8); break; }
-  case OP_LOGANDFX: load_ab(); and_reg(X0, X0, X1); str_x(X0, X19, -8); break;
-  case OP_LOGIORFX: load_ab(); orr_reg(X0, X0, X1); str_x(X0, X19, -8); break;
-  case OP_LOGXORFX: load_ab(); eor_reg(X0, X0, X1); str_x(X0, X19, -8); break;
+    csel(X0, X24, X23, cond); lazy_push_result(X0, 2); break; }
+  case OP_LOGANDFX: FX_BINARY(and_reg(X0, X0, X1)); break;
+  case OP_LOGIORFX: FX_BINARY(orr_reg(X0, X0, X1)); break;
+  case OP_LOGXORFX: FX_BINARY(eor_reg(X0, X0, X1)); break;
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
     return flonum_binary(ip, op, pc, next);
-  case OP_FIXTOFL: ldr_x(X0, X19, -8); asr_imm(X0, X0, 3); scvtf(0, X0); flo_alloc(pc, next); str_x(X0, X19, -8); break;
+  case OP_FIXTOFL: UNARY((asr_imm(X0, X0, 3), scvtf(0, X0), flo_alloc(pc, next))); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
   case OP_AREF2: emit_aref2(pc, next); break;
@@ -839,6 +928,32 @@ static JitCode *jit_compile(Obj code) {
     pc += len;
   }
   jit_targets = targets; jit_nwords = n;
+  /* the stack depth at each instruction (see jit_depth) */
+  static int *depths; static int depths_cap;
+  if (n + 1 > depths_cap) { depths_cap = n + 64; depths = realloc(depths, (size_t)depths_cap * sizeof(int)); if (!depths) abort(); }
+  for (int i = 0; i <= n; i++) depths[i] = -1;
+  depths[0] = (int)UNFIX(SLOT(code, C_NREQ)) + (int)UNFIX(SLOT(code, C_NOPT)) + (SLOT(code, C_REST) != NIL);
+  for (int changed = 1; changed; ) {
+    changed = 0;
+    for (int pc = 0; pc < n; ) {
+      int op = ip[pc], len = 1 + vm_op_nargs(op), d = depths[pc];
+      if (d != -1) {
+        int nd = d < 0 ? -2 : d + op_delta(op, ip, pc);
+        int succ[2], ns = 0;
+        if (op == OP_JMP || op == OP_JNIL || op == OP_JNNIL) succ[ns++] = ip[pc + 1];
+        if (op != OP_JMP && op != OP_RET && op != OP_RETV && op != OP_TAILCALL) succ[ns++] = pc + len;
+        for (int k = 0; k < ns; k++) {
+          int t = succ[k];
+          if (t < 0 || t >= n) continue;
+          int v = nd < 0 ? -2 : nd;
+          if (depths[t] == -1) { depths[t] = v; changed = 1; }
+          else if (depths[t] != v && depths[t] != -2) { depths[t] = -2; changed = 1; }
+        }
+      }
+      pc += len;
+    }
+  }
+  jit_depth = depths;
   /* the largest the stack can grow while this function runs: the sum of the pushes (a safe overestimate) */
   int bound = 8;
   for (int pc = 0; pc < n; ) {
@@ -872,20 +987,26 @@ static JitCode *jit_compile(Obj code) {
   mov_imm64(X1, (uint64_t)bound * 8); add_reg(X1, X19, X1); cmp_reg(X1, X26); bcond(C_HI, L_CALLBAIL);
   b_to(0);
   bind(L_CALLBAIL); exit_seq(JIT_EXIT_BAIL, 0, 0);
-  /* the instructions */
+  /* the instructions.  Every jump target is reached with nothing pending: the code falling into it flushes first. */
+  npend = 0;
   for (int pc = 0; pc < n; ) {
     int op = ip[pc], len = 1 + vm_op_nargs(op);
+    if (targets[pc]) flush();
     bind(pc);
     pc += len + emit_instruction(ip, pc, op, pc + len);
   }
+  flush();
+  npend = 0;
   /* out-of-line slow paths */
   for (int i = 0; i < nstubs; i++) {                             /* (the emitters may add stubs: nstubs grows) */
     Stub st = stubs[i];
     bind(st.label);
-    if (st.kind == STUB_STEP) { step_call(st.pc, st.next); b_to(st.cont); }
+    if (st.kind == STUB_STEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); b_to(st.cont); }
+    else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }
     else if (st.kind == STUB_ALLOC) { ldr_lit(X16, (uint64_t)(uintptr_t)make_flonum); blr(X16); b_to(st.cont); }
     else if (st.kind == STUB_TEST) { ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(st.op ? C_EQ : C_NE, st.pc); b_to(st.cont); }
     else emit_floarith_stub(&st);
+    npend = 0;
   }
   /* the table of entry points, then the literal pool */
   bind(L_TABLE);
@@ -906,14 +1027,12 @@ static JitCode *jit_compile(Obj code) {
     case FX_ADR: { uint32_t off = (uint32_t)(rel * 4); cb[f->at] |= (off & 3) << 29 | ((off >> 2) & 0x7FFFF) << 5; break; }
     }
   }
+  /* Native code is entered only at jump targets (function entry, loop heads, the points a call returns to): only there is nothing
+     pending.  Any other instruction start goes to the interpreter, which runs from there (L_BAILSTACK); other words are a trap. */
+  for (int pc = 0; pc < n; pc++) cb[table_at + pc] = (uint32_t)(lpos[L_TRAP] * 4);
   for (int pc = 0, k; pc < n; pc += k) {
     k = 1 + vm_op_nargs(ip[pc]);
-    cb[table_at + pc] = (uint32_t)(lpos[pc] * 4);
-  }
-  for (int pc = 0; pc < n; pc++) {                               /* words that are not instruction starts: the trap */
-    int start = 0;
-    for (int q = 0, k; q <= pc; q += k) { k = 1 + vm_op_nargs(ip[q]); if (q == pc) start = 1; }
-    if (!start) cb[table_at + pc] = (uint32_t)(lpos[L_TRAP] * 4);
+    cb[table_at + pc] = (uint32_t)((targets[pc] ? lpos[pc] : lpos[L_BAILSTACK]) * 4);
   }
   /* copy it into executable memory */
   size_t bytes = (size_t)cn * 4;

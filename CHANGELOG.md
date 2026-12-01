@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Native code: deferred operands (register allocation, stage 1).** Within straight-line code, `LREF` and `CONST` no longer push: they
+  leave a pending entry (a frame slot or a constant), and the instruction that consumes it loads it from there directly. Pending entries
+  are flushed to the stack at every jump target, before any instruction not written to use them, and in every slow path (each stub
+  records them and pushes them before calling the interpreter's handler). A dataflow pass computes the stack depth at every instruction,
+  because a `let` creates its variables by pushing their values: an `lref` of a slot that is itself still pending flushes first. Native
+  code is entered only at jump targets; any other instruction start is handed to the interpreter. Same-machine before/after: Lisp sieve
+  1.95x, FORTRAN sieve 1.6x, C mandel 1.3x, most others 1.1-1.2x. The profiler test's workload was made long enough not to depend on speed.
+
 * **More native-code speed: numeric instructions, compare-and-branch, trip counts.** Profiling the benchmarks' hot loops (a `-pg` build:
   C-level time and call counts) showed the generic functions `/` and `sqrt` called through `apply_stack` once per pair in Lisp nbody,
   and `zerop`/`float`/`/` in the C, Pascal and Fortran division helpers. They are now instructions (`DIV SQRT ZEROP FLOAT1 FLOAT2`) with an
