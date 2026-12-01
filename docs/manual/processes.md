@@ -87,6 +87,55 @@ there is more than one.
 
 Listener commands: `:peek [mode]`, `:show-processes`, `:kill-process name-or-number`.
 
+## Stack groups (coroutines)
+
+A *stack group* (an instance of the class `stack-group`, which is funcallable) is a computation with its own control stack and its own special bindings that runs only when it is
+resumed, as in Genera. Exactly one stack group is current; resuming another suspends the current one where it
+stands and carries one Lisp object across. Unlike a process, a stack group is never scheduled: it does nothing
+until somebody resumes it, and nothing else runs while it does.
+
+```lisp
+(let ((sg (make-stack-group "squares")))
+  (stack-group-preset sg (lambda (n) (dotimes (i n) (stack-group-return (* i i))) :done) 4)
+  (list (funcall sg nil) (funcall sg nil) (funcall sg nil) (funcall sg nil) (funcall sg nil)))
+;; => (0 1 4 9 :done)
+```
+
+| Operation | Effect |
+|---|---|
+| `(make-stack-group name)` | a new stack group, with nothing to run until it is preset |
+| `(stack-group-preset sg fn arg...)` | the next resume applies `fn` to the arguments inside `sg`; abandons what `sg` was doing |
+| `(funcall sg value)` | resume `sg` and make the caller its *resumer*; the call returns the value the next resumption of the caller delivers |
+| `(stack-group-return value)` | resume the current stack group's resumer |
+| `(stack-group-resume sg value)` | the basic operation: resume `sg`, changing no resumer |
+| `(current-stack-group)` | the running stack group (each ordinary process has one standing for it) |
+| `(stack-group-resumer sg)`, `(stack-group-state sg)`, `(stack-group-name sg)`, `(stack-group-p x)` | inspection; the state is `:fresh`, `:running`, `:resumable` or `:exhausted` |
+| `(symbol-value-in-stack-group sym sg)` | the value `sym` has in `sg`'s binding environment (also `symeval-in-stack-group`) |
+| `(stack-group-kill sg)` | destroy a suspended stack group, running its `unwind-protect` cleanups |
+| `(with-stack-group (var name) body...)` | a stack group for the extent of `body`, killed afterwards |
+
+When the function of a stack group returns, the stack group is *exhausted*: its resumer (or, if it has none,
+whoever resumed it last) receives the returned value, and any further resume signals an error until it is preset
+again. An error the stack group does not handle exhausts it and is signalled again in the stack group that
+resumed it, so errors cross coroutine boundaries the way they do across a function call.
+
+Special bindings are private to a stack group, global values are shared, and `symbol-value-in-stack-group` reads
+another group's binding. A new stack group inherits its creator's `*standard-output*`, `*standard-input*`,
+`*error-output*`, `*trace-output*` and `*package*` when it is preset (Genera's start with streams that expect
+not to be used).
+
+The classic example, from the Genera manual, compares the fringes of two trees with a generator per tree: each
+generator recurses on its own stack and calls `stack-group-return` for every atom it meets (see
+`tests/lisp/stack-group-tests.lisp`). Stack groups also make lazy generators, producer/consumer pipelines and
+cooperative schedulers short to write. A resume is a single thread switch: about ten thousand resume/return round trips a second were measured
+(Linux sandbox), and making, running and finishing a stack group takes well under a millisecond.
+
+Differences from Genera: options to `make-stack-group` are accepted and ignored; presetting or killing a
+suspended stack group runs its cleanups (Genera abandons them); and a stack group that is neither finished nor
+killed keeps an operating-system thread, so create them for a purpose and finish or kill them (at most 256
+processes and stack groups exist at once). Internally each stack group is a process that the scheduler never
+chooses (`process-stack-group` links a process to its group); see `docs/design/processes.md`.
+
 ## Limits
 
 * Only one process runs Lisp at a time (there is one interpreter lock), so processes give concurrency, not

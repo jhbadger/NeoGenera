@@ -28,7 +28,8 @@
   (initial nil)
   (arrested nil)
   (created (get-universal-time))
-  (finished nil))
+  (finished nil)
+  (stack-group nil))           ; the STACK-GROUP of this process (see 62-stack-group.lisp)
 
 (defmethod print-object ((p process) stream)
   (format stream "#<PROCESS ~A ~(~A~)>" (process-name p) (process-state-summary p)))

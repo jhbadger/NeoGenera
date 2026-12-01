@@ -171,7 +171,7 @@ both are."
             (%aset new idx (cons e (aref new idx)))))))
     (setf (%ht-buckets h) new (%ht-count h) count)))
 
-(defun %sethash (key h value)
+(defun %sethash-1 (key h value)
   (let ((e (%ht-find h key)) (weak (%ht-weakness h)))
     (cond ((null e)
            (when (> (%ht-count h) (* 2 (length (%ht-buckets h)))) (%grow-ht h))
@@ -182,6 +182,9 @@ both are."
           (weak (%weak-set-value e value))
           (t (rplacd e value)))
     value))
+(defun %sethash (key h value &optional (new nil new-p))
+  "The store of (SETF (GETHASH KEY H [DEFAULT]) VALUE): the optional default is evaluated and ignored, as the standard says."
+  (if new-p (%sethash-1 key h new) (%sethash-1 key h value)))
 (%def-setf 'gethash '%sethash)
 
 (defun remhash (key h)

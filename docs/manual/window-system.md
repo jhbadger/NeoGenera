@@ -102,6 +102,49 @@ It draws the tree sideways, with lines like a directory tree; `:orientation :ver
 reached a second time is drawn with `...` and without its children, so graphs with shared nodes or cycles are drawn
 once. `:depth-limit` stops the drawing at that depth. Each node is a presentation, so it can be clicked.
 
+## Tables, columns and borders
+
+The Showcase formatting macros of Genera lay output out in rows and columns. Each *cell* writes to a stream that
+collects it, so whatever a cell prints is measured and aligned when the table ends: styles, presentations (the
+objects stay clickable) and even nested tables. `formatting-cell` names the stream to rebind (`nil` or `t` mean
+`*standard-output*`; `*standard-output*` is always rebound too, so plain `princ` works inside a cell).
+
+```lisp
+(formatting-table ()
+  (formatting-column-headings ()
+    (with-character-face (:bold)
+      (formatting-cell () (princ "Number")) (formatting-cell () (princ "Square"))))
+  (dotimes (i 5)
+    (formatting-row ()
+      (formatting-cell (nil :align :center) (princ (1+ i)))
+      (formatting-cell (nil :align :right) (princ (* (1+ i) (1+ i)))))))
+```
+
+| Macro or function | What it does |
+|---|---|
+| `formatting-table` with `formatting-row`, `formatting-column`, `formatting-column-headings`, `formatting-cell`, `format-cell` | a table of cells, row by row or column by column |
+| `format-sequence-as-table-rows` | one row per element of a sequence |
+| `formatting-item-list`, `format-item-list` | a list of items in as many columns as fit (or `:n-rows` / `:n-columns`) |
+| `formatting-multiple-columns` | the lines BODY prints, flowed into several columns |
+| `formatting-textual-list` with `formatting-textual-list-element` | `1, 2, and 3`; the macro form of `format-textual-list` |
+| `surrounding-output-with-border` | a box (`:shape :rectangle`, `:oval`, `:drop-shadow` or `:underline`; `:thickness 2` for double lines) |
+| `indenting-output`, `filling-output`, `abbreviating-output` | indent each line, fill between words, cut to `:width` and `:height` |
+| `with-underlining`, `with-character-face`, `with-character-style` | underline or embolden what BODY prints |
+
+`formatting-table` takes `:equalize-column-widths`, `:inter-column-spacing` (default one character), `:inter-row-spacing`,
+`:extend-width` (spread the table over the pane, or over a width), `:max-width`, and `:multiple-columns` (spread the rows over
+side-by-side groups of columns, as many as fit). A cell takes `:align` or `:align-x` (`:left`, `:center`, `:right`),
+`:align-y` (`:top`, `:center`, `:bottom`) and `:min-width`. An item list takes `:n-rows`, `:n-columns`, `:row-wise`
+(`nil` fills by columns), `:inter-column-spacing` (default two characters) and `:equalize-column-widths`.
+
+The layout is in character cells, as Genera's is for a stream whose device unit is a pixel: a spacing or width that is an
+integer under 10 is a number of characters, a larger one is pixels at ten to a character, a string is its own width, and
+`(3 :character)` / `(40 :pixel)` say which. A table may be as wide as `*print-right-margin*` (80 unless you change it) or
+`:max-width`. The same macros work on any stream: on a plain one the cells are text. `with-character-face` shows `:bold` as
+bold and `:italic` as underlined (a character-cell window has no italics); `with-character-family` and `with-character-size`
+are accepted and do nothing. Not provided: the graph formatters beyond `format-graph-from-root`, `formatting-graphics-cell`,
+and replay or redisplay of output.
+
 ## The file browser
 
 `:files`, or F9 then `F`, opens a window on a directory. It lists directories first, with sizes and dates, and shows a

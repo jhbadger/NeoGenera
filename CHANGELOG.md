@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+* **The Metering Interface (new manual `:doc metering-manual`).** From the Genera *Program Development Utilities*: `meter-form` / `meter-thunk` run a
+  form under one of four metering types -- `:function-call` and `:call-tree` (every call and return of the functions metered, with calls, inclusive
+  and exclusive time) and `:statistical-function-call` / `:statistical-call-tree` (the profiler's samples) -- and keep a history of runs. By default the
+  functions metered are the ones you defined (a snapshot of the system's functions is taken when the image is built, `NG-FINALIZE-IMAGE`);
+  `:functions`, `:only-when-enabled` with `with-metering-enabled`, and `:runs` narrow it. Results are `formatting-table` tables of output fields
+  (calls, inclusive/exclusive time; subfields total, %run, /run bar, avg, %root) that can be added, deleted, locked and set as defaults per type; call
+  trees open and close by clicking markers (down/right/left-right arrow, dot) with Hide node, Hide all but path, Hoist/Dehoist, Show all descendants, Set
+  indentation depth. Listener commands (`:meter form`, `:show/describe/delete/repeat metering run`, output-field commands, `:metering`) and a Metering window
+  on F9 %. New files `lisp/tools/40-metering.lisp`, `lisp/ui/64-metering-ui.lisp`; tests `tests/lisp/metering-tests.lisp`. Not provided: page-fault and
+  program-counter metering, process time, consing, expand-field/histograms.
+
+* **`(setf (gethash key table default) value)` now works**, so `incf`, `push` and friends on `(gethash k h 0)` -- the standard idiom -- no longer fail
+  with "Wrong number of arguments to %SETHASH". (Found while writing the metering code; the whole code base had spelled the long form out.)
+
 * **An x86-64 native-code compiler (`src/jit_x64.inc`).** The JIT that has been aarch64-only now has an x86-64 back end for the System V
   ABI, so Linux servers (and Intel Macs) get native code too: it is selected at compile time by `NG_JIT_X64` (`neogenera.h`), on by default
   there, with the same switches (`NG_JIT=0`, `NG_JIT_THRESHOLD`, `NG_JIT_STATS`, `%jit-configure`) and the same `[JIT on]` banner. Same design as
@@ -13,6 +27,35 @@
   and the callee-saved registers: every Lisp test file passes under it (all 700-odd tests, with the threshold at 200 and at 0), and
   deliberately broken generators (a wrong condition, ADD for SUB, a flag-clobbering stack adjustment, a missing overflow check) are caught.
   New test `jit-fixnum-arithmetic-at-the-edges`. The aarch64 generator is unchanged. See `docs/design/jit.md`, "x86-64".
+
+* **Dynamic Windows formatted output: `formatting-table` and friends (new file `lisp/ui/26-format-tables.lisp`).** From the Genera
+  *Programming the User Interface* and *User Interface Dictionary*: `formatting-table` with `formatting-row`, `formatting-column`,
+  `formatting-column-headings`, `formatting-cell`, `format-cell`; `format-sequence-as-table-rows`; `formatting-item-list` and
+  `format-item-list`; `formatting-multiple-columns`; `formatting-textual-list` (+ `-element`); `surrounding-output-with-border`;
+  `indenting-output`, `filling-output`, `abbreviating-output`; `with-underlining`, `with-character-face/style/family/size`. A cell's body writes
+  to a capture stream that keeps styles and presentations (so cell contents stay clickable, and nested tables work); the table is laid out in
+  character cells when it ends, with Genera's options (`:equalize-column-widths`, `:inter-column-spacing`, `:inter-row-spacing`,
+  `:extend-width`, `:multiple-columns`, `:n-rows`, `:n-columns`, `:row-wise`, cell `:align`/`:align-y`/`:min-width`). Same macros on plain
+  streams give text. Section "Tables, columns and borders" in `docs/manual/window-system.md`; tests `tests/lisp/format-tables-tests.lisp`.
+  Not done: presentation translators/actions, graph formatters beyond `format-graph-from-root`, replay/redisplay.
+
+* **Genera idioms (new manual `:doc genera-idioms`).** From the Symbolics documentation: resources (`defresource` with
+  `:constructor :initial-copies :finder :matcher :checker :initializer :deinitializer`, `using-resource`, `allocate-resource`,
+  `deallocate-resource`, `deallocate-whole-resource`, `clear-resource`, `map-resource`, `describe-resource`); `letf` / `letf*`;
+  locatives (`locf`, `location-contents`, `car-location`, `value-cell-location`, `function-cell-location`, `aloc`, ...);
+  `defsubst`, `named-lambda`, `defun-in-flavor`, `defsubst-in-flavor`, `defselect`, `selectq`, `select`; `with-stack-list(*)`, `stack-let(*)`
+  (heap-allocated); `catch-error`, `error-restart`, `error-restart-loop`, `catch-error-restart(-if)`, `condition-bind(-if)`,
+  `condition-bind-default(-if)` (a new default-handler list that `signal` consults after every bound handler declined), `condition-case(-if)`,
+  `condition-call(-if)`; `named-structure-p/-symbol/-invoke`. New file `lisp/core/67-genera-idioms.lisp`, tests `tests/lisp/idiom-tests.lisp`.
+  Not done: `defstruct-define-type`, `defmacro-in-flavor`. (The "mailbox and queue" idea from the gap review was dropped: the Genera
+  mailboxes in the manuals are Zmail mailboxes, not a Lisp facility.)
+
+* **Stack groups (coroutines), from the Genera Internals manual.** `make-stack-group`, `stack-group-preset`, calling a stack group
+  to resume it, `stack-group-return`, `stack-group-resume`, `current-stack-group`, `stack-group-resumer`,
+  `symbol-value-in-stack-group` / `symeval-in-stack-group`, plus `stack-group-kill`, `stack-group-state` and `with-stack-group`. A stack group
+  is a parked kernel process that only an explicit `%sg-switch` wakes: the lock is handed straight to the target, so a resume is one thread
+  switch. Errors in a stack group are re-signalled in its resumer; kill/preset run `unwind-protect` cleanups. The samefringe example of the
+  manual is a test. New file `lisp/core/62-stack-group.lisp`, section in `docs/manual/processes.md`.
 
 * **Typed float arithmetic in the C, Pascal and FORTRAN toolkits.** The three front ends know which expressions are `double`/`real`/
   `DOUBLE PRECISION`; arithmetic and comparisons on two floating operands now mark them `(the double-float ...)`, so the Lisp compiler uses

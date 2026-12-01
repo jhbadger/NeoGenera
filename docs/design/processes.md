@@ -52,6 +52,22 @@ takes the lock if nobody holds it, else queues.
 otherwise it sleeps 5 ms without the lock. Waiting processes therefore cost a few hundred cheap
 wake-ups a second, not a busy loop.
 
+## Stack groups
+
+`lisp/core/62-stack-group.lisp` builds Genera's stack groups on this machinery. A stack group is a *parked* process:
+`Proc.parked` makes `pick_ready`, `wait_turn` and the busy-process check in `%process-wait-yield` skip it, so only
+an explicit `%SG-SWITCH target` wakes it. `%SG-SWITCH` saves the caller's state, marks it parked, hands the
+interpreter lock directly to the target (clearing the target's `parked`) and waits for the lock to come back, then
+restores its state; there is no queueing and no polling. A thread is created lazily on the first resume
+(`%process-create` with its third argument true: it waits in `wait_turn` until the first switch). When a stack
+group's function ends, `%SG-SET-EXIT-TO` has named the process that receives the lock as the thread finishes
+(`Proc.exit_to`), which is how the final value goes to the resumer. Errors are caught in the stack group's thread
+and re-signalled in the receiving group; kill and preset deliver a `:kill` message that throws to `%sg-unwind`, so
+cleanups run. Special bindings need nothing new: they are already private per process, and
+`%PROCESS-SYMBOL-VALUE` reads a parked process's saved bindings for `symbol-value-in-stack-group`. The GC treats a
+parked process like any blocked one. A stack group that is dropped without finishing keeps its thread, because the
+process table holds its Lisp object.
+
 ## GC roots
 
 `gc()` calls `gc_forward_roots`, which forwards, for every process that is not running, its saved

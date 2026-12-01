@@ -23,6 +23,7 @@
   ;; COMMON-LISP is deliberately NOT locked here: the system sources, the tests and the runners all live in
   ;; COMMON-LISP.  Opt in with (lock-package :cl) -- see docs/COMPATIBILITY.md, "Package locks".
   (setq *source-root* nil)   ; not baked in: the image must not depend on where it was built (see NG_SOURCE_ROOT)
+  (%snapshot-system-functions)   ; what the metering tools call "the system": every function defined by now
   (setq *record-lambda-expressions* t)
   (setq *package* (find-package "COMMON-LISP-USER"))
   t)

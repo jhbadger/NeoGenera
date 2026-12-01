@@ -46,6 +46,8 @@ typedef struct Proc {
   int ready;                      /* waiting for the interpreter lock */
   int arrested, waiting, interrupt, no_preempt;
   int initial;
+  int parked;                     /* a stack group that is not running: only %SG-SWITCH wakes it */
+  struct Proc *exit_to;           /* where the lock goes when this thread finishes (stack groups), else NULL */
   pthread_cond_t cv; int cv_init;
   /* saved interpreter state (valid while the process is not current) */
   Obj *vstack; int vsp, vstack_size;
@@ -111,7 +113,7 @@ static void restore_state(Proc *p) {
 static Proc *pick_ready(Proc *skip) {
   for (int k = 1; k <= MAX_PROCS; k++) {
     Proc *q = &procs[(rr + k) % MAX_PROCS];
-    if (q->used && !q->dead && q->ready && !q->arrested && q != skip) { rr = (int)(q - procs); return q; }
+    if (q->used && !q->dead && q->ready && !q->parked && !q->arrested && q != skip) { rr = (int)(q - procs); return q; }
   }
   return NULL;
 }
@@ -122,10 +124,10 @@ static void hand_off(Proc *next) {
 }
 
 static void wait_turn(Proc *p) {        /* with MX held: wait until P holds the lock */
-  if (current == NULL && !p->arrested) current = p;
+  if (current == NULL && !p->arrested && !p->parked) current = p;
   p->ready = 1;
   while (current != p) {
-    if (current == NULL && !p->arrested) { current = p; break; }
+    if (current == NULL && !p->arrested && !p->parked) { current = p; break; }
     pthread_cond_wait(&p->cv, &mx);
   }
   p->ready = 0;
@@ -256,7 +258,7 @@ static void *proc_main(void *arg) {
   free_stacks(p);
   p->obj = NIL; p->fn = NIL;
   p->used = 0;
-  hand_off(pick_ready(p));
+  { Proc *nx = p->exit_to; p->exit_to = NULL; hand_off(nx ? nx : pick_ready(p)); }
   pthread_mutex_unlock(&mx);
   return NULL;
 }
@@ -299,6 +301,7 @@ PRIM(p_process_create) {
   p->mv_count = 1;
   p->fn = argv[0]; p->obj = argv[1];
   p->ready = 1; p->started = 1;
+  if (argc > 2 && argv[2] != NIL) p->parked = 1;       /* a stack group: starts on its first %SG-SWITCH */
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, P_CSTACK);
@@ -318,6 +321,52 @@ PRIM(p_process_create) {
     pthread_attr_destroy(&ta);
   }
   return TT;
+}
+
+/* Stack groups.  A stack group is a parked process.  (%SG-SWITCH target) hands the interpreter lock straight
+   to TARGET and parks the caller until somebody hands it back, so a resume costs one context switch and
+   the scheduler never runs a parked process by itself. */
+PRIM(p_sg_switch) {
+  UNUSED_ARGS;
+  Proc *p = me, *t = find_proc(argv[0]);
+  if (!p) lisp_error("No process to switch from");
+  if (!t) lisp_error("Cannot switch to a finished stack group");
+  if (t == p) return NIL;
+  if (gc_inhibit) lisp_error("Cannot switch stack groups here");
+  pthread_mutex_lock(&mx);
+  save_state(p);
+  p->parked = 1; p->ready = 0;
+  t->parked = 0;
+  hand_off(t);
+  while (current != p) pthread_cond_wait(&p->cv, &mx);
+  p->parked = 0;
+  pthread_mutex_unlock(&mx);
+  restore_state(p);
+  return NIL;
+}
+
+PRIM(p_sg_set_exit_to) {
+  /* (%sg-set-exit-to process): when the running thread finishes, give the lock to PROCESS */
+  UNUSED_ARGS;
+  if (me) me->exit_to = argv[0] == NIL ? NULL : find_proc(argv[0]);
+  return NIL;
+}
+
+PRIM(p_process_symbol_value) {
+  /* (%process-symbol-value process symbol): for a process that is not running, (T . value) if it has a
+     special binding of SYMBOL (the innermost one), else NIL; the caller then uses the global value */
+  UNUSED_ARGS;
+  Proc *p = find_proc(argv[0]);
+  if (!p || p == me) return NIL;
+  for (int i = p->spsp - 1; i >= 0; i--)
+    if (p->specpdl[i].sym == argv[1]) {
+      Obj v = p->specpdl[i].old, r;
+      PROTECT(v);
+      r = cons(TT, v);
+      UNPROTECT(1);
+      return r;
+    }
+  return NIL;
 }
 
 PRIM(p_process_current) { UNUSED_ARGS; return me ? me->obj : NIL; }
@@ -366,7 +415,7 @@ PRIM(p_process_wait_yield) {
   pthread_mutex_lock(&mx);
   for (int i = 0; i < MAX_PROCS; i++) {
     Proc *q = &procs[i];
-    if (q != p && q->used && !q->dead && q->ready && !q->arrested && !q->waiting) { other_busy = 1; break; }
+    if (q != p && q->used && !q->dead && q->ready && !q->parked && !q->arrested && !q->waiting) { other_busy = 1; break; }
   }
   pthread_mutex_unlock(&mx);
   if (other_busy) yield(p);
@@ -447,7 +496,10 @@ PRIM(p_stdin_wait) {
 }
 
 void init_prims_proc(void) {
-  defprim("%PROCESS-CREATE", p_process_create, 2, 2);
+  defprim("%PROCESS-CREATE", p_process_create, 2, 3);
+  defprim("%SG-SWITCH", p_sg_switch, 1, 1);
+  defprim("%SG-SET-EXIT-TO", p_sg_set_exit_to, 1, 1);
+  defprim("%PROCESS-SYMBOL-VALUE", p_process_symbol_value, 2, 2);
   defprim("%PROCESS-CURRENT", p_process_current, 0, 0);
   defprim("%PROCESS-SET-CURRENT", p_process_set_current, 1, 1);
   defprim("%PROCESS-LIST", p_process_list, 0, 0);

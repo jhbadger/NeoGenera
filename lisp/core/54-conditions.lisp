@@ -9,6 +9,8 @@
 (in-package :cl)
 
 (defvar *handler-clusters* nil)
+(defvar *default-handler-clusters* nil
+  "The handler clusters made by CONDITION-BIND-DEFAULT; SIGNAL tries them only after every bound handler has declined.")
 (defvar *restart-clusters* nil)
 (defvar *debugger-hook* nil)
 (defvar *signal-depth* 0)
@@ -125,6 +127,13 @@
              (when (typep c (car h)) (funcall (cdr h) c))))
          (setq clusters (cdr clusters))
          (go top)))
+    (when *default-handler-clusters*
+      (let ((defaults *default-handler-clusters*) (*handler-clusters* nil))
+        (loop (when (null defaults) (return))
+              (let ((cluster (car defaults)) (*default-handler-clusters* (cdr defaults)))
+                (dolist (h cluster)
+                  (when (typep c (car h)) (funcall (cdr h) c))))
+              (setq defaults (cdr defaults)))))
     nil))
 
 (defun invoke-debugger (c)

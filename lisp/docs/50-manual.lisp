@@ -15,17 +15,25 @@
 (import-markdown :program-development-tutorial "docs/manual/program-development-tutorial.md" :category :guide
                  :keywords (tutorial program-development life editor compile debug zmacs genera logical-pathnames defsystem cpg))
 (import-markdown :processes "docs/manual/processes.md" :category :manual
-                 :keywords (process processes peek lock thread scheduling multiprocessing))
+                 :keywords (process processes peek lock thread scheduling multiprocessing stack-group stack-groups coroutine coroutines generator))
 (import-markdown :documentation-system "docs/manual/documentation-system.md" :category :manual
                  :keywords (documentation docstring markdown export html pdf search tutorial))
 
 (import-markdown :flavors-manual "docs/manual/flavors-manual.md" :category :manual
                  :keywords (flavors flavor defflavor send message-passing vanilla daemon whopper wrapper symbolics genera oop))
 
+(import-markdown :genera-idioms "docs/manual/genera-idioms.md" :category :manual
+                 :keywords (genera symbolics zetalisp defresource resources using-resource letf locf locative locatives defselect select-method
+                            defsubst named-lambda condition-bind condition-case condition-call catch-error error-restart restart
+                            named-structure with-stack-list defun-in-flavor idioms))
+
 (import-markdown :class-examiner-manual "docs/manual/class-examiner-manual.md" :category :manual
                  :keywords (flavor-examiner class-examiner examiner show-flavor show-class components superclasses dependents subclasses
                             initializations initargs handler combined-methods edit-methods edit-combined-methods slots instance-variables
                             methods operations generic-functions differences symbolics genera flavors clos))
+(import-markdown :metering-manual "docs/manual/metering-manual.md" :category :manual
+                 :keywords (metering meter profile profiler performance time call-tree function-call statistical inclusive exclusive
+                            hoist output-fields history with-metering-enabled genera symbolics))
 (import-markdown :math-manual "docs/manual/math-manual.md" :category :manual
                  :keywords (math statistics matrix linear-algebra random distribution regression plot data-frame symbolic))
 (import-markdown :bio-manual "docs/manual/bio-manual.md" :category :manual
