@@ -214,8 +214,8 @@
     (emit :closure (const-index code) (length (clam-free lam)))))
 
 (defun inline-spec (name nargs)
-  (let ((e (assq name *inline-ops*)))
-    (and e (= (caddr e) nargs) e)))
+  (dolist (e *inline-ops*)
+    (when (and (eq (car e) name) (= (caddr e) nargs)) (return e))))
 
 (defun gen-check-ops (ty)
   "Emit the instruction that checks the value on top of the stack against the ty TY (it stays on the stack)."

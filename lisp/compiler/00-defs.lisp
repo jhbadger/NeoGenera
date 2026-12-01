@@ -48,7 +48,7 @@
               (:fixtofl 0) (:carx 0) (:cdrx 0) (:svref 0) (:svrefx 0) (:svset 0) (:svsetx 0) (:schar 0)
               (:chkfix 0) (:chktype 1) (:chkrange 1)
               ;; for the C/Pascal/Fortran toolkits: wrap an integer to a C type; check for the uninitialised marker
-              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1) (:aref2 0) (:aset2 0)))))
+              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1) (:aref2 0) (:aset2 0) (:div 0) (:sqrt 0) (:zerop 0) (:float1 0) (:float2 0)))))
 
 (defun op-code (op) (cadr (assq op *opcodes*)))
 (defun op-nargs (op) (caddr (assq op *opcodes*)))
@@ -60,6 +60,7 @@
       :mul :addfx :subfx :mulfx :ltfx :gtfx :lefx :gefx :numeqfx :logandfx :logiorfx :logxorfx :remfx :modfx
       :addfl :subfl :mulfl :divfl :ltfl :gtfl :lefl :gefl :numeqfl :svref :svrefx :schar :caref :carefagg :cdiv :crem) -1)
     ((:svset :svsetx :caset :aref2) -2)
+    ((:div :float2) -1)
     ((:aset2) -3)
     ((:call :tailcall) (- (car args)))
     (:closure (- 1 (cadr args)))
@@ -70,4 +71,6 @@
   '((car :car 1) (cdr :cdr 1) (cons :cons 2) (eq :eq 2) (not :not 1) (null :not 1)
     (+ :add 2) (* :mul 2) (- :sub 2) (< :lt 2) (> :gt 2) (<= :le 2) (>= :ge 2) (= :numeq 2)
     ;; the C toolkit's array access and integer division (the instructions fall back to the functions of these names)
+    ;; the generic numeric functions, open-coded with a flonum fast path (the instruction calls the function for everything else)
+    (/ :div 2) (sqrt :sqrt 1) (zerop :zerop 1) (float :float1 1) (float :float2 2)
     (%cr-aref :caref 2) (%cr-aref-agg :carefagg 2) (%cr-aset :caset 3) (%cr-div :cdiv 2) (%cr-rem :crem 2)))

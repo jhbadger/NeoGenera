@@ -453,3 +453,103 @@ nothing where native code is not available."
                                          (setq sum (+ sum s)))))
                       sum)))
       (vf-both-modes (lambda () (is-equal expected (funcall mm 12)))))))
+
+;;; ---- the numeric instructions (DIV SQRT ZEROP FLOAT1 FLOAT2) and compare-and-branch fusion ---------------------------------
+
+(defparameter *vf-numbers*
+  (list 0 1 -1 2 7 -7 100 1152921504606846975 -1152921504606846976 1152921504606846976 -1152921504606846977
+        1/2 -3/7 0d0 -0d0 1d0 -1d0 0.5d0 -2.5d0 4d0 2d0 1d300 -1d300 1d-300 3.141592653589793d0 100d0))
+
+(deftest vm-numeric-instructions-match-the-functions
+  (let ((div (vf-comp '(lambda (a b) (/ a b)))) (sqr (vf-comp '(lambda (x) (sqrt x)))) (zp (vf-comp '(lambda (x) (zerop x))))
+        (fl1 (vf-comp '(lambda (x) (float x)))) (fl2 (vf-comp '(lambda (x) (float x 1d0)))))
+    (is (member :div (vf-ops div))) (is (member :sqrt (vf-ops sqr))) (is (member :zerop (vf-ops zp)))
+    (is (member :float1 (vf-ops fl1))) (is (member :float2 (vf-ops fl2)))
+    (vf-both-modes
+     (lambda ()
+       (dolist (a *vf-numbers*)
+         (is-equal (vf-try (lambda () (vf-fn 'sqrt a))) (vf-try (lambda () (funcall sqr a))))
+         (is-equal (vf-try (lambda () (vf-fn 'zerop a))) (vf-try (lambda () (funcall zp a))))
+         (is-equal (vf-try (lambda () (vf-fn 'float a))) (vf-try (lambda () (funcall fl1 a))))
+         (is-equal (vf-try (lambda () (vf-fn 'float a 1d0))) (vf-try (lambda () (funcall fl2 a))))
+         (dolist (b *vf-numbers*)
+           (is-equal (vf-try (lambda () (vf-fn '/ a b))) (vf-try (lambda () (funcall div a b))))))
+       ;; things that are not numbers: the same error either way
+       (dolist (x '(nil x "s" #\a))
+         (is-equal :error (vf-try (lambda () (funcall sqr x))))
+         (is-equal :error (vf-try (lambda () (funcall zp x))))
+         (is-equal :error (vf-try (lambda () (funcall div 1 x)))))))))
+
+(deftest vm-compare-and-branch-matches-the-evaluator
+  ;; every comparison, in every operand mix, used as an IF test, an AND/OR/COND test and a loop test
+  (let ((progs '((lambda (a b) (if (< a b) 'lt 'ge))
+                 (lambda (a b) (if (> a b) 'gt 'le))
+                 (lambda (a b) (if (<= a b) 'le 'gt))
+                 (lambda (a b) (if (>= a b) 'ge 'lt))
+                 (lambda (a b) (if (= a b) 'eq 'ne))
+                 (lambda (a b) (unless (< a b) 'not-lt))
+                 (lambda (a b) (if (not (< a b)) 'a 'b))
+                 (lambda (a b) (cond ((< a b) 1) ((= a b) 2) ((> a b) 3) (t 4)))
+                 (lambda (a b) (if (or (< a b) (> a (+ b 10))) 'out 'in))
+                 (lambda (a b) (if (and (<= a b) (>= a 0)) 'ok 'no))
+                 (lambda (a b) (list (< a b) (if (or (= a b) (< a 0)) 1 2)))
+                 (lambda (a b) (let ((n 0)) (loop (when (>= n 3) (return n)) (setq n (+ n 1)) (when (< a b) (setq n (+ n 1))))))
+                 (lambda (a b) (declare (fixnum a b)) (if (< a b) 1 2))
+                 (lambda (a b) (declare (double-float a b)) (if (< a b) 1 2))
+                 (lambda (a b) (declare (double-float a b)) (if (>= a b) 1 2))
+                 (lambda (a b) (declare (double-float a b)) (if (= a b) 1 2))
+                 (lambda (a b) (declare (double-float a b)) (cond ((<= a b) 1) ((> a b) 2) (t 3)))
+                 (lambda (a b) (declare (double-float a b)) (if (or (< a b) (> a 10d0)) 1 2))))
+        (nan (let ((z 0d0)) (handler-case (/ z z) (error () nil))))
+        (vals '(0 1 -1 5 -5 1152921504606846975 -1152921504606846976 1.5d0 -2.5d0 0d0 3d0 7d0)))
+    (dolist (form progs)
+      (let ((interp (%eval form)) (compiled (vf-comp form)))
+        (vf-both-modes
+         (lambda ()
+           (dolist (a vals)
+             (dolist (b vals)
+               (when (or (not (eq (car (cdr (cdr form))) nil)) t)
+                 (let ((decl-double (and (consp (caddr form)) (eq (car (caddr form)) 'declare) (search "DOUBLE" (princ-to-string (caddr form)))))
+                       (decl-fix (and (consp (caddr form)) (eq (car (caddr form)) 'declare) (search "FIXNUM" (princ-to-string (caddr form))))))
+                   (when (and (or (not decl-double) (and (floatp a) (floatp b))) (or (not decl-fix) (and (typep a 'fixnum) (typep b 'fixnum))))
+                     (is-equal (vf-try (lambda () (funcall interp a b))) (vf-try (lambda () (funcall compiled a b))))))))))))
+      (when nan nil))))
+
+(defmacro without-jit (&body body)
+  "Run BODY with native code switched off (where there is any), then restore the previous setting."
+  `(let ((prev (%jit-configure nil 200)))
+     (if prev (unwind-protect (progn ,@body) (%jit-configure (eq prev t) 200)) (progn ,@body))))
+
+(deftest vm-float-comparisons-with-nan-and-infinity
+  ;; the typed double-float comparisons follow IEEE: an unordered comparison is false, so an IF takes its else branch whatever the test
+  ;; is.  Native code (and its fused compare-and-branch) must agree with the interpreter running the same compiled code.
+  (let* ((inf (* 1d300 1d300)) (nan (handler-case (- inf inf) (error () 0d0)))
+         (vals (list 0d0 1d0 -1d0 1d300 inf (- inf) nan)))
+    (dolist (form '((lambda (a b) (declare (double-float a b)) (if (< a b) 1 2))
+                    (lambda (a b) (declare (double-float a b)) (if (<= a b) 1 2))
+                    (lambda (a b) (declare (double-float a b)) (if (> a b) 1 2))
+                    (lambda (a b) (declare (double-float a b)) (if (>= a b) 1 2))
+                    (lambda (a b) (declare (double-float a b)) (if (= a b) 1 2))
+                    (lambda (a b) (declare (double-float a b)) (unless (< a b) 1))))
+      (let ((compiled (vf-comp form)) (expected nil))
+        (without-jit (dolist (a vals) (dolist (b vals) (push (funcall compiled a b) expected))))
+        (setq expected (nreverse expected))
+        (with-jit (0)
+          (dolist (a vals)
+            (dolist (b vals)
+              (is-equal (pop expected) (funcall compiled a b)))))))
+    ;; and the IEEE answer itself, pinned
+    (let ((lt (vf-comp '(lambda (a b) (declare (double-float a b)) (if (< a b) 1 2))))
+          (ge (vf-comp '(lambda (a b) (declare (double-float a b)) (if (>= a b) 1 2)))))
+      (vf-both-modes (lambda () (is-equal 2 (funcall lt nan 1d0)) (is-equal 2 (funcall lt 1d0 nan)) (is-equal 2 (funcall ge nan 1d0))
+                       (is-equal 1 (funcall lt 0d0 1d0)) (is-equal 1 (funcall ge 1d0 1d0)))))))
+
+(deftest vm-generic-comparisons-of-nans-follow-the-library
+  ;; untyped comparisons: a NaN is handled by the library functions in every mode (and the fused compare-and-branch agrees)
+  (let* ((inf (* 1d300 1d300)) (nan (handler-case (- inf inf) (error () 0d0)))
+         (vals (list 0d0 1d0 -1d0 5 inf nan)))
+    (dolist (form '((lambda (a b) (< a b)) (lambda (a b) (<= a b)) (lambda (a b) (> a b)) (lambda (a b) (>= a b)) (lambda (a b) (= a b))
+                    (lambda (a b) (if (<= a b) 1 2)) (lambda (a b) (if (>= a b) 1 2)) (lambda (a b) (if (= a b) 1 2))
+                    (lambda (a b) (if (< a b) 1 2)) (lambda (a b) (unless (> a b) 1))))
+      (let ((interp (%eval form)) (compiled (vf-comp form)))
+        (vf-both-modes (lambda () (dolist (a vals) (dolist (b vals) (is-equal (funcall interp a b) (funcall compiled a b))))))))))

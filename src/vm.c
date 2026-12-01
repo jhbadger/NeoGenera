@@ -9,6 +9,7 @@
  * Instruction encoding: an int32 array (stored in a raw string object).
  * See docs/design/vm.md for the instruction set.
  */
+#include <math.h>
 #include "neogenera.h"
 
 static void vm_enter(int n) {
@@ -95,7 +96,8 @@ enum {
 #define SLOW_GE(a, b) (num_cmp(a, b) >= 0)
 #define SLOW_NUMEQ(a, b) num_equal(a, b)
 #define CT_0(name, op, a, b) ((FIXP(a) && FIXP(b)) ? ((SObj)(a) op (SObj)(b)) : \
-    (FLONUMP(a) && FLONUMP(b)) ? (flonum_value_i(a) op flonum_value_i(b)) : (OUT(), SLOW_##name(a, b)))
+    (FLONUMP(a) && FLONUMP(b) && flonum_value_i(a) == flonum_value_i(a) && flonum_value_i(b) == flonum_value_i(b)) ? \
+      (flonum_value_i(a) op flonum_value_i(b)) : (OUT(), SLOW_##name(a, b)))
 #define CT_1(name, op, a, b) ((SObj)(a) op (SObj)(b))
 #define CT_2(name, op, a, b) (flonum_value_i(a) op flonum_value_i(b))
 #define CT(kind, name, op, a, b) CT_##kind(name, op, a, b)

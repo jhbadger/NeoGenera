@@ -516,6 +516,10 @@ enum {
      fixnum subscripts in range is read or written inline (a store checks the element type); everything else calls AREF / %ASET,
      so the errors are theirs. */
   OP_AREF2, OP_ASET2,
+  /* the generic numeric functions / sqrt zerop float, open-coded with an inline fast path for flonums (and fixnums for ZEROP and FLOAT)
+     and the function itself as the fallback: DIV ( a b -- a/b ), SQRT ( x -- r ), ZEROP ( x -- bool ), FLOAT1 ( x -- f ),
+     FLOAT2 ( x proto -- f ) (the library ignores the prototype) */
+  OP_DIV, OP_SQRT, OP_ZEROP, OP_FLOAT1, OP_FLOAT2,
   OP_COUNT
 };
 /* operand of CHKTYPE */

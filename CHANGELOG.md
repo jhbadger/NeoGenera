@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **More native-code speed: numeric instructions, compare-and-branch, trip counts.** Profiling the benchmarks' hot loops (a `-pg` build:
+  C-level time and call counts) showed the generic functions `/` and `sqrt` called through `apply_stack` once per pair in Lisp nbody,
+  and `zerop`/`float`/`/` in the C, Pascal and Fortran division helpers. They are now instructions (`DIV SQRT ZEROP FLOAT1 FLOAT2`) with an
+  inline fast path for flonums (and fixnums where it applies) in the interpreter and in native code, and the function itself as the
+  fallback. Native code also fuses a comparison with the `JNIL`/`JNNIL` after it into a single compare-and-branch (only when nothing else
+  jumps to that jump, which is what an `or` or `cond` produces); the slow paths rejoin through a small test stub. FORTRAN's DO-loop trip
+  count no longer builds a ratio and calls four functions each time a loop is entered. The generic comparison fast paths for flonums now
+  leave a NaN to the library function (which treats a NaN as equal to anything), so generic comparisons agree in every mode; the typed
+  `double-float` comparisons keep their IEEE semantics. Native-code write barriers test the container's "remembered" bit inline. Measured
+  float boxing under the JIT: about 1 ns per float operation, so unboxed floats are not worth building. Tests: `tests/lisp/vm-fast-tests.lisp`.
+
 * **Two-dimensional `aref` is an instruction.** `(aref a i j)` and `(setf (aref a i j) v)` compile to `AREF2` / `ASET2` instead of a call
   of the general `aref`, which paid a full call, argument checking and a rank dispatch for every element. A non-displaced array with
   plain-vector storage and fixnum subscripts in range is read or written inline (a store checks the element type), in the interpreter

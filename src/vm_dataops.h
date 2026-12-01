@@ -80,7 +80,8 @@
 #define CMPOP(OPC, OP) \
     case OPC: { Obj b = vstack[--vsp], a = vstack[vsp - 1]; \
       if (FIXP(a) && FIXP(b)) { vstack[vsp - 1] = BOOL((SObj)a OP (SObj)b); } \
-      else if (FLONUMP(a) && FLONUMP(b)) { vstack[vsp - 1] = BOOL(flonum_value_i(a) OP flonum_value_i(b)); } \
+      else if (FLONUMP(a) && FLONUMP(b) && flonum_value_i(a) == flonum_value_i(a) && flonum_value_i(b) == flonum_value_i(b)) \
+        { vstack[vsp - 1] = BOOL(flonum_value_i(a) OP flonum_value_i(b)); }       /* (not a NaN: the library treats a NaN as equal to anything) */ \
       else { OUT(); vstack[vsp - 1] = BOOL(num_cmp(a, b) OP 0); } \
       break; }
     CMPOP(OP_LT, <)
@@ -253,6 +254,52 @@
       r = apply_stack(4);
       RELOAD();
       vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_DIV: {                                      /* ( a b -- a/b ): two flonums and a non-zero divisor inline, else the function */
+      Obj b = vstack[vsp - 1], a = vstack[vsp - 2];
+      if (FLONUMP(a) && FLONUMP(b) && flonum_value_i(b) != 0.0) {
+        vsp--; OUT(); vstack[vsp - 1] = make_flonum_fast(flonum_value_i(a) / flonum_value_i(b));
+        break;
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("/", 2);
+      RELOAD();
+      vsp--; vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_SQRT: {                                     /* ( x -- r ): a non-negative flonum inline (a negative one is a complex number) */
+      Obj x = vstack[vsp - 1];
+      if (FLONUMP(x) && flonum_value_i(x) >= 0.0) { OUT(); vstack[vsp - 1] = make_flonum_fast(sqrt(flonum_value_i(x))); break; }
+      fr->pc = pc; OUT();
+      r = slow_call("SQRT", 1);
+      RELOAD();
+      vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_ZEROP: {                                    /* ( x -- bool ) */
+      Obj x = vstack[vsp - 1];
+      if (FIXP(x)) { vstack[vsp - 1] = BOOL(x == FIX(0)); break; }
+      if (FLONUMP(x)) {
+        double d = flonum_value_i(x);
+        if (d == 0.0) { vstack[vsp - 1] = TT; break; }
+        if (d != 0.0) { vstack[vsp - 1] = NIL; break; }   /* (a NaN falls through to the function) */
+      }
+      fr->pc = pc; OUT();
+      r = slow_call("ZEROP", 1);
+      RELOAD();
+      vstack[vsp - 1] = r;
+      break;
+    }
+    case OP_FLOAT1: case OP_FLOAT2: {                   /* ( x -- f ) and ( x proto -- f ) */
+      int two = ip[pc - 1] == OP_FLOAT2;
+      Obj x = vstack[vsp - 1 - two];
+      if (FLONUMP(x)) { vsp -= two; break; }
+      if (FIXP(x)) { vsp -= two; OUT(); vstack[vsp - 1] = make_flonum_fast((double)UNFIX(x)); break; }
+      fr->pc = pc; OUT();
+      r = slow_call("FLOAT", 1 + two);
+      RELOAD();
+      vsp -= two; vstack[vsp - 1] = r;
       break;
     }
     case OP_AREF2: {                                    /* ( a i j -- x ) */

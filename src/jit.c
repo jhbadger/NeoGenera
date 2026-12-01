@@ -220,6 +220,7 @@ static int op_delta(int op, const int32_t *ip, int pc) {
   case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX: case OP_REMFX: case OP_MODFX: case OP_ADDFL:
   case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
   case OP_SVREF: case OP_SVREFX: case OP_SCHAR: case OP_CAREF: case OP_CAREFAGG: case OP_CDIV: case OP_CREM: return -1;
+  case OP_DIV: case OP_FLOAT2: return -1;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: case OP_AREF2: return -2;
   case OP_ASET2: return -3;
   case OP_CALL: case OP_TAILCALL: return -ip[pc + 1];
@@ -230,7 +231,7 @@ static int op_delta(int op, const int32_t *ip, int pc) {
 }
 
 typedef struct { int label, cont, pc, next, kind, op; } Stub;
-enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC };
+enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST };
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
 
@@ -265,15 +266,34 @@ static int add_stub(int kind, int pc, int next, int cont, int op) {
   return stubs[nstubs++].label;
 }
 static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc, next, cont, 0); }
+/* test-and-branch, out of line: pop a value and jump to bytecode TARGET if it is NIL (JNIL) or not (JNNIL), else continue at NEXT.  It is the
+   bytecode jump instruction itself when a comparison has been fused with it, and where the slow paths of a fused comparison rejoin. */
+static void add_test_stub(int label, int target, int next, int jnil) {
+  if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
+  stubs[nstubs].label = label; stubs[nstubs].cont = next; stubs[nstubs].pc = target; stubs[nstubs].next = 0;
+  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil;
+  nstubs++;
+}
+
+/* Which bytecode words are jump targets (or points where native code is entered)?  A comparison is fused with the JNIL / JNNIL after it only
+   when nothing jumps to that jump: the code that does, `or` and `cond` expansions, arrives with the comparison's value on the stack. */
+static uint8_t *jit_targets; static int jit_nwords;
+static int fusible_jump(const int32_t *ip, int next) {
+  if (next >= jit_nwords) return -1;
+  int op = ip[next];
+  return ((op == OP_JNIL || op == OP_JNNIL) && !jit_targets[next]) ? next : -1;
+}
 
 static void push_x0(void) { str_post(X0, X19, 8); }
 
 /* the write barrier after storing the value in x1 into the object in x0: nothing unless the value is a pointer into the nursery
    (a cheap range test first; the real barrier is jit_wb).  Clobbers the caller-saved registers when it calls. */
 static void tst_bit4(int rn) { E(0xF27C0000u | rn << 5 | 0x1F); }            /* TST Xn, #16 */
+static void tst_bit3(int rn) { E(0xF27D0000u | rn << 5 | 0x1F); }            /* TST Xn, #8 */
 static void wb_check(void) {
   int skip = new_label();
   tst7(X1); bcond(C_EQ, skip);                                    /* a fixnum */
+  ldur(X4, X0, -2); tst_bit3(X4); bcond(C_NE, skip);              /* the container is already in the remembered set (REM_BIT in its header) */
   lsr_imm(X2, X1, 3); lsl_imm(X2, X2, 3);
   ldr_lit(X16, (uint64_t)(uintptr_t)&ng_nur_lo); ldr_x(X3, X16, 0); cmp_reg(X2, X3); bcond(C_CC, skip);
   ldr_lit(X16, (uint64_t)(uintptr_t)&ng_nur_hi); ldr_x(X3, X16, 0); cmp_reg(X2, X3); bcond(C_HS, skip);
@@ -439,8 +459,12 @@ static void flo_alloc(int pc, int next) {
 
 /* one binary instruction with both operands on the stack, a fixnum fast path and out-of-line slow paths: the flonum case
    (generic arithmetic on two flonums) and vm_step.  The stack is left untouched until a fast path succeeds. */
-static void arith_fixnum(int op, int pc, int next) {
-  int cont = new_label(), slow = slow_stub(pc, next, cont), flo = add_stub(STUB_FLOARITH, pc, next, cont, op);
+static int arith_fixnum(const int32_t *ip, int op, int pc, int next) {   /* returns the number of extra bytecode words consumed */
+  int jpc = (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE || op == OP_NUMEQ) ? fusible_jump(ip, next) : -1;
+  int cont = new_label();
+  int jnil = jpc >= 0 && ip[jpc] == OP_JNIL;
+  if (jpc >= 0) { add_test_stub(cont, ip[jpc + 1], jpc + 2, jnil); add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil); }   /* where the slow paths rejoin; the jump itself */
+  int slow = slow_stub(pc, next, cont), flo = add_stub(STUB_FLOARITH, pc, next, cont, op);
   ldr_x(X1, X19, -8); ldr_x(X0, X19, -16);
   orr_reg(X2, X0, X1); tst7(X2); bcond(C_NE, flo);
   switch (op) {
@@ -449,10 +473,17 @@ static void arith_fixnum(int op, int pc, int next) {
   case OP_MUL: asr_imm(X2, X1, 3); mul_reg(X3, X0, X2); smulh(X4, X0, X2); cmp_asr63(X4, X3); bcond(C_NE, slow); break;
   case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ: {
     int cond = op == OP_LT ? C_LT : op == OP_GT ? C_GT : op == OP_LE ? C_LE : op == OP_GE ? C_GE : C_EQ;
-    cmp_reg(X0, X1); csel(X3, X24, X23, cond); break; }
+    cmp_reg(X0, X1);
+    if (jpc >= 0) {                                                    /* compare and branch: no boolean is made */
+      sub_imm(X19, X19, 16);
+      bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);                   /* (an ARM condition inverts by flipping its low bit) */
+      return 2;
+    }
+    csel(X3, X24, X23, cond); break; }
   }
   sub_imm(X19, X19, 8); str_x(X3, X19, -8);
   bind(cont);
+  return 0;
 }
 
 /* the out-of-line flonum case of generic arithmetic: x0 = a, x1 = b, both still on the stack */
@@ -466,7 +497,8 @@ static void emit_floarith_stub(Stub *st) {
   case OP_MUL: fop(FMUL, 0, 0, 1); break;
   default: {
     int cond = op == OP_LT ? C_MI : op == OP_GT ? C_GT : op == OP_LE ? C_LS : op == OP_GE ? C_GE : C_EQ;
-    fcmp(0, 1); csel(X0, X24, X23, cond);
+    fcmp(0, 1); bcond(C_VS, slow);                                  /* a NaN: the library's answer (it treats a NaN as equal to anything) */
+    csel(X0, X24, X23, cond);
     sub_imm(X19, X19, 8); str_x(X0, X19, -8); b_to(st->cont);
     return; }
   }
@@ -476,7 +508,7 @@ static void emit_floarith_stub(Stub *st) {
 }
 
 /* typed flonum instructions: the operands are trusted flonums */
-static void flonum_binary(int op, int pc, int next) {
+static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
   if (op == OP_DIVFL) {
     int slow = slow_stub(pc, next, new_label());                    /* the join label is bound below */
     int cont = stubs[nstubs - 1].cont;
@@ -485,7 +517,7 @@ static void flonum_binary(int op, int pc, int next) {
     fop(FDIV, 0, 0, 1);
     sub_imm(X19, X19, 8); flo_alloc(pc, next); str_x(X0, X19, -8);
     bind(cont);
-    return;
+    return 0;
   }
   load_ab(); ldur_d(0, X0, 6); ldur_d(1, X1, 6);
   switch (op) {
@@ -494,10 +526,20 @@ static void flonum_binary(int op, int pc, int next) {
   case OP_MULFL: fop(FMUL, 0, 0, 1); break;
   default: {
     int cond = op == OP_LTFL ? C_MI : op == OP_GTFL ? C_GT : op == OP_LEFL ? C_LS : op == OP_GEFL ? C_GE : C_EQ;
-    fcmp(0, 1); csel(X0, X24, X23, cond); str_x(X0, X19, -8);
-    return; }
+    int jpc = fusible_jump(ip, next);
+    fcmp(0, 1);
+    if (jpc >= 0) {                                                    /* compare and branch (an unordered result is "false" for every condition here) */
+      int jnil = ip[jpc] == OP_JNIL;
+      add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil);
+      sub_imm(X19, X19, 8);
+      bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);
+      return 2;
+    }
+    csel(X0, X24, X23, cond); str_x(X0, X19, -8);
+    return 0; }
   }
   flo_alloc(pc, next); str_x(X0, X19, -8);
+  return 0;
 }
 
 /* a simple vector in x0 with its header left in x3, or a branch to SLOW */
@@ -618,6 +660,43 @@ static void emit_ixchk(const int32_t *ip, int pc, int next) {
   bind(cont);
 }
 
+static void emit_div(int pc, int next) {                            /* ( a b -- a/b ): two flonums, the divisor not zero */
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  ldr_x(X1, X19, -8); ldr_x(X0, X19, -16);
+  flo_check(X0, slow); flo_check(X1, slow);
+  ldur_d(0, X0, 6); ldur_d(1, X1, 6); fcmp0(1); bcond(C_EQ, slow);
+  fop(FDIV, 0, 0, 1);
+  sub_imm(X19, X19, 8); flo_alloc(pc, next); str_x(X0, X19, -8);
+  bind(cont);
+}
+static void emit_sqrt(int pc, int next) {                           /* ( x -- r ): a flonum that is not negative (and not a NaN) */
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  ldr_x(X0, X19, -8); flo_check(X0, slow);
+  ldur_d(0, X0, 6); fcmp0(0); bcond(C_LT, slow);
+  E(0x1E61C000u);                                                   /* fsqrt d0, d0 */
+  flo_alloc(pc, next); str_x(X0, X19, -8);
+  bind(cont);
+}
+static void emit_zerop(int pc, int next) {                          /* ( x -- bool ): a fixnum, or a flonum that is not a NaN */
+  int cont = new_label(), slow = slow_stub(pc, next, cont), notfix = new_label();
+  ldr_x(X0, X19, -8); tst7(X0); bcond(C_NE, notfix);
+  cmp_imm(X0, 0); csel(X0, X24, X23, C_EQ); str_x(X0, X19, -8); b_to(cont);
+  bind(notfix); flo_check(X0, slow);
+  ldur_d(0, X0, 6); fcmp0(0); bcond(C_VS, slow);
+  csel(X0, X24, X23, C_EQ); str_x(X0, X19, -8);
+  bind(cont);
+}
+static void emit_float(int two, int pc, int next) {                 /* ( x -- f ) or ( x proto -- f ): a fixnum is converted, a flonum kept */
+  int cont = new_label(), slow = slow_stub(pc, next, cont), notfix = new_label();
+  ldr_x(X0, X19, -8 - 8 * two); tst7(X0); bcond(C_NE, notfix);
+  asr_imm(X1, X0, 3); scvtf(0, X1);
+  if (two) sub_imm(X19, X19, 8);
+  flo_alloc(pc, next); str_x(X0, X19, -8); b_to(cont);
+  bind(notfix); flo_check(X0, slow);
+  if (two) { sub_imm(X19, X19, 8); str_x(X0, X19, -8); }
+  bind(cont);
+}
+
 static void emit_bind(const int32_t *ip, int pc, int next) {        /* ( v -- ): bind the symbol dynamically */
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   ldr_x(X0, X21, ip[pc + 1] * 8); ldr_x(X1, X19, -8);
@@ -651,7 +730,7 @@ static void emit_gset(const int32_t *ip, int pc, int next) {        /* ( v -- ):
   bind(cont);
 }
 
-static void emit_instruction(const int32_t *ip, int pc, int op, int next) {
+static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
   case OP_UNBIND: emit_unbind(ip[pc + 1]); break;
@@ -695,7 +774,7 @@ static void emit_instruction(const int32_t *ip, int pc, int op, int next) {
     if (op == OP_CAR || op == OP_CDR) { slow = slow_stub(pc, next, cont); and_imm7(X2, X0); cmp_imm(X2, TAG_CONS); bcond(C_NE, slow); }
     ldur(X0, X0, (op == OP_CAR || op == OP_CARX) ? -1 : 7); str_x(X0, X19, -8);
     bind(cont); break; }
-  case OP_ADD: case OP_SUB: case OP_MUL: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ: arith_fixnum(op, pc, next); break;
+  case OP_ADD: case OP_SUB: case OP_MUL: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ: return arith_fixnum(ip, op, pc, next);
   case OP_ADDFX: load_ab(); add_reg(X0, X0, X1); str_x(X0, X19, -8); break;
   case OP_SUBFX: load_ab(); E(0xCB000000u | (uint32_t)X1 << 16 | X0 << 5 | X0); str_x(X0, X19, -8); break;
   case OP_MULFX: load_ab(); asr_imm(X1, X1, 3); mul_reg(X0, X0, X1); str_x(X0, X19, -8); break;
@@ -703,12 +782,21 @@ static void emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_DECFX: ldr_x(X0, X19, -8); sub_imm(X0, X0, 8); str_x(X0, X19, -8); break;
   case OP_LTFX: case OP_GTFX: case OP_LEFX: case OP_GEFX: case OP_NUMEQFX: {
     int cond = op == OP_LTFX ? C_LT : op == OP_GTFX ? C_GT : op == OP_LEFX ? C_LE : op == OP_GEFX ? C_GE : C_EQ;
-    load_ab(); cmp_reg(X0, X1); csel(X0, X24, X23, cond); str_x(X0, X19, -8); break; }
+    int jpc = fusible_jump(ip, next);
+    load_ab(); cmp_reg(X0, X1);
+    if (jpc >= 0) {
+      int jnil = ip[jpc] == OP_JNIL;
+      add_test_stub(jpc, ip[jpc + 1], jpc + 2, jnil);
+      sub_imm(X19, X19, 8);
+      bcond(jnil ? (cond ^ 1) : cond, ip[jpc + 1]);
+      return 2;
+    }
+    csel(X0, X24, X23, cond); str_x(X0, X19, -8); break; }
   case OP_LOGANDFX: load_ab(); and_reg(X0, X0, X1); str_x(X0, X19, -8); break;
   case OP_LOGIORFX: load_ab(); orr_reg(X0, X0, X1); str_x(X0, X19, -8); break;
   case OP_LOGXORFX: load_ab(); eor_reg(X0, X0, X1); str_x(X0, X19, -8); break;
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
-    flonum_binary(op, pc, next); break;
+    return flonum_binary(ip, op, pc, next);
   case OP_FIXTOFL: ldr_x(X0, X19, -8); asr_imm(X0, X0, 3); scvtf(0, X0); flo_alloc(pc, next); str_x(X0, X19, -8); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
@@ -718,8 +806,14 @@ static void emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_CHKUNDEF: emit_chkundef(ip, pc, next); break;
   case OP_IXCHK: emit_ixchk(ip, pc, next); break;
   case OP_CHKFIX: { int cont = new_label(), slow = slow_stub(pc, next, cont); ldr_x(X0, X19, -8); tst7(X0); bcond(C_NE, slow); bind(cont); break; }
+  case OP_DIV: emit_div(pc, next); break;
+  case OP_SQRT: emit_sqrt(pc, next); break;
+  case OP_ZEROP: emit_zerop(pc, next); break;
+  case OP_FLOAT1: emit_float(0, pc, next); break;
+  case OP_FLOAT2: emit_float(1, pc, next); break;
   default: step_call(pc, next); break;
   }
+  return 0;
 }
 
 /* ---- compiling one code object ---- */
@@ -733,6 +827,18 @@ static JitCode *jit_compile(Obj code) {
   for (int i = 0; i < n; i++) new_label();                       /* label i is the bytecode word i */
   L_EXIT = new_label(); L_START = new_label(); L_TABLE = new_label();
   int L_BAILSTACK = new_label(), L_TRAP = new_label();
+  /* where can control arrive from somewhere other than the previous instruction? (see fusible_jump) */
+  static uint8_t *targets; static int targets_cap;
+  if (n + 1 > targets_cap) { targets_cap = n + 64; targets = realloc(targets, (size_t)targets_cap); if (!targets) abort(); }
+  memset(targets, 0, (size_t)n + 1);
+  targets[0] = 1;
+  for (int pc = 0; pc < n; ) {
+    int op = ip[pc], len = 1 + vm_op_nargs(op);
+    if ((op == OP_JMP || op == OP_JNIL || op == OP_JNNIL) && ip[pc + 1] >= 0 && ip[pc + 1] <= n) targets[ip[pc + 1]] = 1;
+    if (op == OP_CALL && pc + len <= n) targets[pc + len] = 1;                  /* a return into this function resumes here */
+    pc += len;
+  }
+  jit_targets = targets; jit_nwords = n;
   /* the largest the stack can grow while this function runs: the sum of the pushes (a safe overestimate) */
   int bound = 8;
   for (int pc = 0; pc < n; ) {
@@ -770,8 +876,7 @@ static JitCode *jit_compile(Obj code) {
   for (int pc = 0; pc < n; ) {
     int op = ip[pc], len = 1 + vm_op_nargs(op);
     bind(pc);
-    emit_instruction(ip, pc, op, pc + len);
-    pc += len;
+    pc += len + emit_instruction(ip, pc, op, pc + len);
   }
   /* out-of-line slow paths */
   for (int i = 0; i < nstubs; i++) {                             /* (the emitters may add stubs: nstubs grows) */
@@ -779,6 +884,7 @@ static JitCode *jit_compile(Obj code) {
     bind(st.label);
     if (st.kind == STUB_STEP) { step_call(st.pc, st.next); b_to(st.cont); }
     else if (st.kind == STUB_ALLOC) { ldr_lit(X16, (uint64_t)(uintptr_t)make_flonum); blr(X16); b_to(st.cont); }
+    else if (st.kind == STUB_TEST) { ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(st.op ? C_EQ : C_NE, st.pc); b_to(st.cont); }
     else emit_floarith_stub(&st);
   }
   /* the table of entry points, then the literal pool */

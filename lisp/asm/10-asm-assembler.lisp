@@ -202,7 +202,7 @@
 (defparameter *asm-fixnum-unary* '(:incfx :decfx :ashfx))
 (defparameter *asm-flonum-binary* '(:addfl :subfl :mulfl :divfl))
 (defparameter *asm-flonum-compare* '(:ltfl :gtfl :lefl :gefl :numeqfl))
-(defparameter *asm-any-binary* '(:add :sub :mul :lt :gt :le :ge :numeq :eq :cons :caref :carefagg :cdiv :crem))
+(defparameter *asm-any-binary* '(:add :sub :mul :lt :gt :le :ge :numeq :eq :cons :caref :carefagg :cdiv :crem :div :float2))
 
 (defun %asm-slot-of (ins operand table kind)
   "The slot number named by OPERAND (a number, or a name looked up in TABLE)."
@@ -289,7 +289,7 @@ being :NEXT, :BOTH (a conditional jump), :JUMP or :END."
          (%asm-need ins types 1)
          (%asm-require ins :cons (car types) unsafe "(chktype cons)")
          (nxt (cons :any (cdr types))))
-        (:not (%asm-need ins types 1) (nxt (cons :any (cdr types))))
+        ((:not :sqrt :zerop :float1) (%asm-need ins types 1) (nxt (cons :any (cdr types))))
         (t
          (cond
            ((member k *asm-any-binary*)

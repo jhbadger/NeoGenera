@@ -355,7 +355,8 @@
 (defun %f7-trips (start limit step)
   "The iteration count of DO var = START, LIMIT, STEP."
   (when (zerop step) (%f7-rerror "The step of a DO loop is zero"))
-  (let ((n (values (truncate (/ (+ (- limit start) step) step)))))
+  ;; (truncate a step) is the same value as (truncate (/ a step)) without making a ratio of two integers, and the primary value only
+  (let ((n (truncate (+ (- limit start) step) step)))
     (if (> n 0) n 0)))
 
 (defun %f7-wrap-error (c)

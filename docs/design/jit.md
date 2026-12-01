@@ -46,7 +46,7 @@ overflow enters the blob at its target (on-stack replacement for free, since the
 * **Open-coded** with a fixnum fast path and an out-of-line slow path: `CONST LREF LSET FREF POP DUP SLIDE GREF GFUN GSET BIND
   UNBIND JMP JNIL JNNIL EQ NOT CAR CDR CARX CDRX`, generic `ADD SUB MUL` and the comparisons (fixnum, and flonum/flonum), the fixnum
   and flonum instructions (`ADDFX ... ADDFL ...`, flonum results allocated inline from the nursery), `SVREF SVSET` and their
-  trusted forms, `AREF2 ASET2` (two-dimensional arrays), `WRAP CHKUNDEF CAREF CAREFAGG CASET IXCHK CHKFIX`.
+  trusted forms, `AREF2 ASET2` (two-dimensional arrays), `DIV SQRT ZEROP FLOAT1 FLOAT2`, comparisons fused with the `JNIL`/`JNNIL` that follows, `WRAP CHKUNDEF CAREF CAREFAGG CASET IXCHK CHKFIX`.
 * **Everything else** calls `vm_step`, which executes the single instruction with *the interpreter's own handler*: the data
   instructions live in `src/vm_dataops.h`, which is included both in the interpreter loop and in `vm_step`, so the two cannot disagree.
   All the error messages therefore come from one place. Every open-coded instruction's slow path is also `vm_step`, entered with the
@@ -92,6 +92,7 @@ hardened runtime needs the `com.apple.security.cs.allow-jit` entitlement.
 
 ## Not done
 
-Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing cost
-0-4% in the benchmarks); register allocation across instructions; fusing compare-and-branch; a code cache that frees blobs of dead
+Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing is about
+1 ns per operation, in the interpreter and under the JIT); register allocation across instructions (the remaining cost: about 3-4 cycles per
+bytecode); a code cache that frees blobs of dead
 functions; x86-64.
