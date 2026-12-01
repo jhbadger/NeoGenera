@@ -245,7 +245,7 @@ enum { PK_LOCAL = 1, PK_CONST, PK_REG, PK_FLO };   /* PK_REG: an instruction's r
 static Pend pend[MAXPEND]; static int npend;
 
 typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres, flores; } Stub;   /* the join expects the result in x28 / unboxed in d8 */
-enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP };
+enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP, STUB_BAIL };   /* STUB_BAIL: push what is pending, the interpreter resumes at PC */
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
 
@@ -298,6 +298,10 @@ static uint8_t *jit_targets; static int jit_nwords;
    paths into it disagree.  A LET creates its variables by pushing their values, so a slot can be one of the pending entries: an LREF of
    a slot at or above the depth in memory must flush first.  Where the depth is not known nothing is deferred. */
 static int *jit_depth;
+/* the CHKTYPE double-float right after an instruction, when nothing jumps to it: that instruction and the check can be done together */
+static int fusible_flocheck(const int32_t *ip, int next) {
+  return next + 1 < jit_nwords && ip[next] == OP_CHKTYPE && ip[next + 1] == TC_FLONUM && !jit_targets[next] && jit_depth[next] >= 0;
+}
 static int fusible_jump(const int32_t *ip, int next) {
   if (next >= jit_nwords) return -1;
   int op = ip[next];
@@ -656,16 +660,23 @@ static void not_symbol(int slow) {
   bind(ok);
 }
 
-static void emit_svref(int op, int pc, int next) {              /* ( v i -- x ) */
+static int emit_svref(const int32_t *ip, int op, int pc, int next) {   /* ( v i -- x ) */
   lazy_begin(2);
-  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  /* CAREF then CHKTYPE double-float: check the element is a float (which also says it is not a marker); any failure goes to the
+     interpreter, which runs both instructions from the CAREF */
+  int flo = op == OP_CAREF && fusible_flocheck(ip, next);
+  int cont = new_label(), slow;
+  if (flo) { slow = add_stub(STUB_BAIL, pc, pc, 0, 0); }
+  else slow = slow_stub(pc, next, cont);
   int trusted = op == OP_SVREFX;
   opnd(X1, 0); opnd(X0, 1);
   if (!trusted) { vec_check(slow); index_check(slow, op == OP_CAREF || op == OP_CAREFAGG); }
   add_reg(X2, X0, X1); ldur(X7, X2, 6);
-  if (op == OP_CAREF) not_symbol(slow);
+  if (flo) flo_check(X7, slow);
+  else if (op == OP_CAREF) not_symbol(slow);
   lazy_push_result(X7, 2);
   bind(cont);
+  return flo ? 2 : 0;
 }
 static void emit_svset(int op, int pc, int next) {              /* ( v i x -- x ) */
   lazy_begin(3);
@@ -779,19 +790,28 @@ static void emit_wrap(int k, int pc, int next) {
   bind(cont);
 }
 
-static void emit_chkundef(const int32_t *ip, int pc, int next) {
+static int emit_chkundef(const int32_t *ip, int pc, int next) {
+  if (npend > 0 && pend[npend - 1].kind != PK_FLO && fusible_flocheck(ip, next)) {
+    /* CHKUNDEF then CHKTYPE double-float on a pending value: a float is never the marker, so one float check does for both; when it
+       fails the interpreter runs both instructions (from this one), with their own errors */
+    int bail = add_stub(STUB_BAILSTEP, pc, pc, 0, 0);
+    stubs[nstubs - 1].kind = STUB_BAIL;
+    opnd(X0, 0); flo_check(X0, bail);                                 /* (flo_check uses x2 and x3) */
+    return 2;
+  }
   if (npend > 0) {
     /* the value is a pending entry: compare it where it is and leave it pending.  The slow path (the error) pushes everything, runs the
        instruction and lets the interpreter continue after it, since the value can no longer be described as a slot or a constant. */
     int bail = add_stub(STUB_BAILSTEP, pc, next, 0, 0);
     ldr_x(X0, X21, ip[pc + 1] * 8); ldur(X1, X0, -1);
     opnd(X2, 0); cmp_reg(X2, X1); bcond(C_EQ, bail);
-    return;
+    return 0;
   }
   int cont = new_label(), slow = slow_stub(pc, next, cont);
   ldr_x(X0, X21, ip[pc + 1] * 8); ldur(X1, X0, -1);                /* the marker: CAR of the constant */
   ldr_x(X2, X19, -8); cmp_reg(X2, X1); bcond(C_EQ, slow);
   bind(cont);
+  return 0;
 }
 
 static void emit_ixchk(const int32_t *ip, int pc, int next) {
@@ -889,7 +909,7 @@ static int lazy_op(int op) {
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
   case OP_FIXTOFL: case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: case OP_SVSET: case OP_SVSETX: case OP_CASET:
   case OP_AREF2: case OP_ASET2: case OP_WRAP: case OP_IXCHK: case OP_CHKUNDEF: case OP_DVREF: case OP_DVSET: case OP_AREF2F:
-  case OP_DVREFX: case OP_DVSETX: case OP_AREF2FX:
+  case OP_DVREFX: case OP_DVSETX: case OP_AREF2FX: case OP_CHKTYPE:
     return 1;
   default: return 0;
   }
@@ -900,7 +920,7 @@ static int lazy_op(int op) {
 static int flo_aware(int op) {
   switch (op) {
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
-  case OP_POP: case OP_DUP: case OP_LREF: case OP_CONST:
+  case OP_POP: case OP_DUP: case OP_LREF: case OP_CONST: case OP_CHKTYPE:
     return 1;
   default: return 0;
   }
@@ -1004,10 +1024,23 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
     return flonum_binary(ip, op, pc, next);
   case OP_FIXTOFL: lazy_begin(1); opnd(X0, 0); asr_imm(X0, X0, 3); scvtf(0, X0); flo_result(1, pc, next); break;
-  case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
+  case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: return emit_svref(ip, op, pc, next);
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
   case OP_AREF2: emit_aref2(pc, next, 0); break;
   case OP_AREF2F: emit_aref2(pc, next, 1); break;
+  case OP_CHKTYPE:
+    if (ip[pc + 1] != TC_FLONUM) { flush(); step_call(pc, next); break; }
+    if (npend > 0) {                                                /* the value is pending: check it where it is and leave it */
+      if (pend[npend - 1].kind == PK_FLO) break;                    /* an unboxed float is a float */
+      materialize_flo();
+      int bail = add_stub(STUB_BAILSTEP, pc, next, 0, 0);
+      opnd(X0, 0); flo_check(X0, bail);
+    } else {
+      int cont = new_label(), slow = slow_stub(pc, next, cont);
+      ldr_x(X0, X19, -8); flo_check(X0, slow);
+      bind(cont);
+    }
+    break;
   case OP_DVREF: emit_dvref(pc, next); break;
   case OP_DVREFX: {                                                 /* the array trusted: its storage, the subscript checked, the element */
     lazy_begin(2);
@@ -1045,7 +1078,7 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_DVSET: emit_dvset(pc, next); break;
   case OP_ASET2: emit_aset2(pc, next); break;
   case OP_WRAP: emit_wrap(ip[pc + 1], pc, next); break;
-  case OP_CHKUNDEF: emit_chkundef(ip, pc, next); break;
+  case OP_CHKUNDEF: return emit_chkundef(ip, pc, next);
   case OP_IXCHK: emit_ixchk(ip, pc, next); break;
   case OP_CHKFIX: { int cont = new_label(), slow = slow_stub(pc, next, cont); ldr_x(X0, X19, -8); tst7(X0); bcond(C_NE, slow); bind(cont); break; }
   case OP_DIV: emit_div(pc, next); break;
@@ -1167,6 +1200,7 @@ static JitCode *jit_compile(Obj code) {
       b_to(st.cont);
     }
     else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }
+    else if (st.kind == STUB_BAIL) { flush_list(st.mat, st.nmat); exit_seq(JIT_EXIT_BAIL, st.pc, 0); }
     else if (st.kind == STUB_ALLOC) { ldr_lit(X16, (uint64_t)(uintptr_t)make_flonum); blr(X16); b_to(st.cont); }
     else if (st.kind == STUB_TEST) { ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(st.op ? C_EQ : C_NE, st.pc); b_to(st.cont); }
     else emit_floarith_stub(&st);

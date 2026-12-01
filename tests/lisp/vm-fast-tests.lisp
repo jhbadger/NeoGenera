@@ -742,3 +742,64 @@ nothing where native code is not available."
        (let ((a (make-array '(3 3) :element-type 'double-float :initial-element 0d0)) (b (make-array '(3 3) :element-type 'double-float :initial-element 0d0)))
          (dotimes (i 3) (dotimes (j 3) (setf (aref a i j) (float (+ i j) 1d0) (aref b i j) (float (* i j) 1d0))))
          (is-equal (let ((s 0d0)) (dotimes (i 3) (dotimes (j 3) (dotimes (k 3) (incf s (* (aref a i k) (aref b k j)))))) s) (funcall mm a b 3)))))))
+
+;;; ---- typed float arithmetic in the C, Pascal and FORTRAN toolkits ---------------------------------------------------------
+
+(defun vf-tk-run (lang source &optional input)
+  "Compile and run SOURCE in the toolkit LANG (:c :pascal :fortran); its output, or (:error message)."
+  (handler-case
+      (let ((out (make-string-output-stream)))
+        (ecase lang
+          (:c (multiple-value-bind (names errors) (c-compile-string source) (declare (ignore names)) (when errors (error "~A" errors)))
+           (c-execute :output out :input (make-string-input-stream (or input ""))))
+          (:pascal (multiple-value-bind (names errors) (pascal-compile-string source) (declare (ignore names)) (when errors (error "~A" errors)))
+           (pascal-execute "vfp" :output out :input (make-string-input-stream (or input ""))))
+          (:fortran (multiple-value-bind (names errors) (f77-compile-string source) (declare (ignore names)) (when errors (error "~A" errors)))
+           (f77-execute "VFF" :output out :input (make-string-input-stream (or input "")))))
+        (get-output-stream-string out))
+    (error (e) (list :error (princ-to-string e)))))
+
+(defun vf-tk-all-modes (lang source)
+  "The results of SOURCE interpreted, with native code, and with every function compiled; they must agree."
+  (let ((a (without-jit (vf-tk-run lang source))) (b (with-jit (200) (vf-tk-run lang source))) (c (with-jit (0) (vf-tk-run lang source))))
+    (is-equal a b) (is-equal a c)
+    a))
+
+(deftest toolkit-float-arithmetic-agrees-in-every-mode
+  (let ((c-ok "#include <stdio.h>
+double sq(double x) { return x * x; }
+int main(void) { double a = 1.5, b = -2.25, s = 0.0; int i;
+  for (i = 0; i < 1000; i++) { s = s + sq(a) / (b * b) - a * 0.5; if (s > 100.0) s = s - 100.0; a = a + 0.001; }
+  printf(\"%.9f %.9f %d %d\\n\", s, a / b, a < b, a >= b); return 0; }")
+        (c-div0 "#include <stdio.h>
+int main(void) { double a = 1.0, b = 0.0; printf(\"%f\\n\", a / b); return 0; }")
+        (c-undef "#include <stdio.h>
+int main(void) { double a; double b = a * 2.0; printf(\"%f\\n\", b); return 0; }")
+        (p-ok "program vfp; var a, b, s : real; i : integer;
+begin a := 1.5; b := -2.25; s := 0.0;
+  for i := 1 to 1000 do begin s := s + a * a / (b * b) - a * 0.5; if s > 100.0 then s := s - 100.0; a := a + 0.001 end;
+  writeln(s:12:9, ' ', a / b:12:9, ' ', a < b, ' ', a >= b) end.")
+        (p-div0 "program vfp; var a, b : real; begin a := 1.0; b := 0.0; writeln(a / b:8:3) end.")
+        (f-ok "      PROGRAM VFF
+      DOUBLE PRECISION A, B, S
+      INTEGER I
+      A = 1.5D0
+      B = -2.25D0
+      S = 0.0D0
+      DO 10 I = 1, 1000
+         S = S + A * A / (B * B) - A * 0.5D0
+         IF (S .GT. 100.0D0) S = S - 100.0D0
+         A = A + 0.001D0
+   10 CONTINUE
+      WRITE (*,*) S, A / B, A .LT. B, A .GE. B
+      END
+"))
+    (let ((r (vf-tk-all-modes :c c-ok))) (is (stringp r)))
+    (let ((r (vf-tk-all-modes :c c-div0))) (is (consp r)))                                  ; a C double division by zero is an error here
+    (let ((r (vf-tk-all-modes :c c-undef)))                                                 ; reading an unassigned double: the toolkit's own error
+      (is (consp r)) (is (and (consp r) (search "before it has been given a value" (cadr r)))))
+    (let ((r (vf-tk-all-modes :pascal p-ok))) (is (stringp r)))
+    (let ((r (vf-tk-all-modes :pascal p-div0))) (is (consp r)))
+    (let ((r (vf-tk-all-modes :fortran f-ok))) (is (stringp r)))
+    ;; the float instructions are really used
+    (is (search "(THE DOUBLE-FLOAT" (let ((*print-pretty* nil)) (prin1-to-string (c-translate c-ok :package (find-package "COMMON-LISP-USER") :file "x.c" :directory "")))))))

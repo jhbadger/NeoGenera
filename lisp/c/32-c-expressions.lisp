@@ -389,6 +389,11 @@ class and T."
   (and (eq *c-integers* :fixnum) (%ct-integer-p ty) (not (%ct-bool-p ty))
        (if (<= (ct-size ty) 4) (list (if (ct-signed ty) 'signed-byte 'unsigned-byte) (* 8 (ct-size ty))) 'fixnum)))
 
+(defun %cc-fl (form ty)
+  "FORM, of the C type TY, marked as a float when TY is a floating type, so that the Lisp compiler uses its float instructions (the
+generated code checks the mark at run time, which is a type error rather than anything worse if a value is somehow not a float)."
+  (if (and (%ct-float-p ty) (not (realp form))) `(the double-float ,form) form))
+
 (defun %cc-fx (form ty)
   "FORM, declared an integer of TY's range when *C-INTEGERS* is :FIXNUM and TY is an integer type of at most 32 bits, or a
 fixnum for the 64-bit types."
@@ -410,7 +415,7 @@ fixnum for the 64-bit types."
       (:not (values `(if ,(%cc-test x env) 0 1) +ct-int+))
       (:minus (multiple-value-bind (f ty) (%cc-arith-operand x env "Unary -")
                 (let ((rt (if (%ct-integer-p ty) (%ct-integer-promote ty) (%ct-unqualified ty))))
-                  (values (%cc-wrap `(- ,(%cc-convert f ty rt node)) rt) rt))))
+                  (values (%cc-wrap `(- ,(%cc-fl (%cc-convert f ty rt node) rt)) rt) rt))))
       (:plus (multiple-value-bind (f ty) (%cc-arith-operand x env "Unary +")
                (let ((rt (if (%ct-integer-p ty) (%ct-integer-promote ty) ty))) (values (%cc-convert f ty rt node) rt))))
       (:tilde (multiple-value-bind (f ty) (%cc-expr x env)
@@ -444,15 +449,19 @@ fixnum for the 64-bit types."
        (let ((ty (%ct-integer-promote lt)))
          (values (%cc-wrap (list (if (eq op :shl) '%cr-shl '%cr-shr) (%cc-convert lf lt ty node) rf (* 8 (ct-size ty))) ty) ty)))
       (t
-       (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fx (%cc-convert lf lt ty node) ty)) (b (%cc-fx (%cc-convert rf rt ty node) ty))
-              (intp (%ct-integer-p ty)))
+       (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fl (%cc-fx (%cc-convert lf lt ty node) ty) ty))
+              (b (%cc-fl (%cc-fx (%cc-convert rf rt ty node) ty) ty)) (intp (%ct-integer-p ty)))
          (when (and (member op '(:percent :amp :bar :caret)) (not intp)) (bad))
          (values
           (case op
             (:plus (%cc-fx-arith '+ a b ty))
             (:minus (%cc-fx-arith '- a b ty))
             (:star (%cc-fx-arith '* a b ty))
-            (:slash (if intp (%cc-wrap `(%cr-div ,a ,b) ty) (%cc-fold `(%cr-fdiv ,a ,b))))
+            (:slash (cond (intp (%cc-wrap `(%cr-div ,a ,b) ty))
+                          ((and (realp a) (realp b)) (%cc-fold `(%cr-fdiv ,a ,b)))
+                          ;; a float division inline: %CR-FDIV only for the error on a zero divisor
+                          (t (let ((x (gensym "X")) (d (gensym "D")))
+                               `(let* ((,x ,a) (,d ,b)) (if (= ,d 0d0) (%cr-fdiv ,x ,d) (/ ,x ,d)))))))
             (:percent (%cc-fold `(%cr-rem ,a ,b)))
             (:amp (%cc-fold `(logand ,a ,b)))
             (:bar (%cc-fold `(logior ,a ,b)))
@@ -492,7 +501,8 @@ fixnum for the 64-bit types."
         (let ((lisp-op (case op (:lt '<) (:gt '>) (:le '<=) (:ge '>=) (:eq '=) (:ne '/=))))
           (cond
             ((and (%ct-arith-p lt) (%ct-arith-p rt))
-             (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fx (%cc-convert lf lt ty node) ty)) (b (%cc-fx (%cc-convert rf rt ty node) ty)))
+             (let* ((ty (%ct-usual-arithmetic lt rt)) (a (%cc-fl (%cc-fx (%cc-convert lf lt ty node) ty) ty))
+                    (b (%cc-fl (%cc-fx (%cc-convert rf rt ty node) ty) ty)))
                (if (and (realp a) (realp b)) (funcall lisp-op a b) (list lisp-op a b))))
             ((or (%ct-pointer-p lt) (%ct-pointer-p rt))
              (let ((lnull (%cc-null-constant-p lf lt)) (rnull (%cc-null-constant-p rf rt)))

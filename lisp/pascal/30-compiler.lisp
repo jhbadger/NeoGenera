@@ -413,6 +413,10 @@ types are not assignment-compatible."
     (values (cond ((null parts) 0) ((every #'integerp parts) (apply #'logior parts)) ((null (cdr parts)) (car parts)) (t `(logior ,@parts)))
             (if base (%mk-type :set :base (or (pt-base base) base)) +pt-empty-set+))))
 
+(defun %pc-fl (form)
+  "FORM, a real-valued expression, marked as a float so that the Lisp compiler uses its float instructions (checked at run time)."
+  (if (realp form) form `(the double-float ,form)))
+
 (defun %pc-binop (node env)
   (destructuring-bind (op l r) (pnode-args node)
     (multiple-value-bind (lf lt) (%pc-expr l env)
@@ -421,7 +425,9 @@ types are not assignment-compatible."
           (flet ((bad () (%pc-error node "The operator ~(~A~) cannot be applied to ~A and ~A" op (%pt-describe lt) (%pt-describe rt))))
             (case op
               ((+ - *)
-               (cond ((and (%pt-numeric-p lt) (%pt-numeric-p rt))
+               (cond ((and (eq lk :real) (eq rk :real))                       ; both real: the float instructions
+                      (values (list op (%pc-fl lf) (%pc-fl rf)) +pt-real+))
+                     ((and (%pt-numeric-p lt) (%pt-numeric-p rt))
                       (values (list op lf rf) (if (and (eq lk :integer) (eq rk :integer)) +pt-integer+ +pt-real+)))
                      ((and (eq lk :set) (eq rk :set))
                       (values (case op (+ `(logior ,lf ,rf)) (* `(logand ,lf ,rf)) (- `(logand ,lf (lognot ,rf))))
@@ -429,7 +435,11 @@ types are not assignment-compatible."
                      ((and (eq op '+) (eq *pc-dialect* :vs) (%pt-stringish-p lt) (%pt-stringish-p rt))
                       (values `(%pvs-concat ,lf ,rf) +pt-vs-string+))
                      (t (bad))))
-              (/ (unless (and (%pt-numeric-p lt) (%pt-numeric-p rt)) (bad)) (values `(%prdiv ,lf ,rf) +pt-real+))
+              (/ (unless (and (%pt-numeric-p lt) (%pt-numeric-p rt)) (bad))
+                 (if (and (eq lk :real) (eq rk :real) (not (and (realp lf) (realp rf))))
+                     (let ((x (gensym "X")) (d (gensym "D")))                 ; inline; %PRDIV only for the error on a zero divisor
+                       (values `(let* ((,x ,(%pc-fl lf)) (,d ,(%pc-fl rf))) (if (= ,d 0d0) (%prdiv ,x ,d) (/ ,x ,d))) +pt-real+))
+                     (values `(%prdiv ,lf ,rf) +pt-real+)))
               (div (unless (and (eq lk :integer) (eq rk :integer)) (bad)) (values `(%pdivi ,lf ,rf) +pt-integer+))
               (mod (unless (and (eq lk :integer) (eq rk :integer)) (bad)) (values `(%pmod ,lf ,rf) +pt-integer+))
               ((and or) (unless (and (eq lk :boolean) (eq rk :boolean)) (bad)) (values (list op lf rf) +pt-boolean+))
@@ -446,7 +456,10 @@ types are not assignment-compatible."
     (flet ((bad () (%pc-error node "~A and ~A cannot be compared" (%pt-describe lt) (%pt-describe rt)))
            (rel (fn a b) (if (eq op '<>) `(not (,fn ,a ,b)) (list fn a b))))
       (values
-       (cond ((and (%pt-numeric-p lt) (%pt-numeric-p rt))
+       (cond ((and (eq lk :real) (eq rk :real))
+              (let ((a (%pc-fl lf)) (b (%pc-fl rf)))
+                (case op (= `(= ,a ,b)) (<> `(not (= ,a ,b))) (t (list op a b)))))
+             ((and (%pt-numeric-p lt) (%pt-numeric-p rt))
               (case op (= `(= ,lf ,rf)) (<> `(/= ,lf ,rf)) (t (list op lf rf))))
              ((and (%pt-ordinal-p lt) (%pt-same-ordinal lt rt))
               (if (eq lk :char)

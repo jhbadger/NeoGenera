@@ -49,6 +49,8 @@ character space, its string value living in the first. Values are Lisp integers 
 
 ## Code generation
 
+* Arithmetic and comparisons whose two operands are `REAL` or `DOUBLE PRECISION` are emitted with each operand marked `(the double-float ...)`, so the
+  Lisp compiler uses its float instructions; the mark is checked at run time (safety 1), so a non-float is a type error.
 `f77-translate` parses, then compiles each unit with `%fc-compile-unit`:
 
 1. dummy arguments and the function result get variables; the declaration statements are applied in order (`%fc-declare-all`),

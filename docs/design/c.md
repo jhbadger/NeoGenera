@@ -34,6 +34,9 @@ of non-heap memory is detected.
 
 ## Code generation
 
+* Arithmetic and comparisons whose two operands are floating (`float`, `double`) are emitted with each operand marked `(the double-float ...)`, so the
+  Lisp compiler uses its float instructions; the mark is checked at run time (safety 1), so a non-float is a type error.
+* Float division is inline (`%cr-fdiv` only for the zero-divisor error).
 * A function with external linkage `f` becomes `(defun |f| ...)` in the target package; `static` gives `|f<-unit|`.
   Calls go through the symbol, so `c-translate :only-at` can recompile one function. Its locals are bound once at the
   start to fresh symbols `x.N` (never a global's name, so never special) and assigned where they are declared.

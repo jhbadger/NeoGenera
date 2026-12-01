@@ -484,12 +484,19 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
         ((:and :or :xor :eqv :neqv) (%fc-logical op fa ka fb kb))
         (t (%fc-error "Unknown operator ~A" op))))))
 
+(defun %fc-fl (form)
+  "FORM, a REAL or DOUBLE PRECISION expression, marked as a float so that the Lisp compiler uses its float instructions (checked at run
+time)."
+  (if (realp form) form `(the double-float ,form)))
+
 (defun %fc-arith (op fa ka fb kb)
   (unless (and (or (%fc-numeric-p ka) (eq ka :logical)) (or (%fc-numeric-p kb) (eq kb :logical)))
     (%fc-error "The operator ~A needs numeric operands, not ~A and ~A" (case op (:+ "+") (:- "-") (:* "*") (:/ "/") (t "**")) (%fc-kind-name ka) (%fc-kind-name kb)))
   (let* ((fa (if (eq ka :logical) (%fc-coerce fa ka :integer) fa)) (fb (if (eq kb :logical) (%fc-coerce fb kb :integer) fb))
          (ka (if (eq ka :logical) :integer ka)) (kb (if (eq kb :logical) :integer kb))
          (kind (%fc-max-kind ka kb)))
+    (when (and (member ka '(:real :double)) (member kb '(:real :double)) (member op '(:+ :- :* :/)))   ; both real: the float instructions
+      (return-from %fc-arith (values (list (ecase op (:+ '+) (:- '-) (:* '*) (:/ '/)) (%fc-fl fa) (%fc-fl fb)) kind nil)))
     (ecase op
       (:+ (values `(+ ,fa ,fb) kind nil))
       (:- (values `(- ,fa ,fb) kind nil))
@@ -515,8 +522,10 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
      (when (and (or (%fc-complex-p ka) (%fc-complex-p kb)) (not (member op '(:eq :ne))))
        (%fc-error "COMPLEX values can be compared only with .EQ. and .NE."))
      (let ((fa (if (eq ka :logical) (%fc-coerce fa ka :integer) fa)) (fb (if (eq kb :logical) (%fc-coerce fb kb :integer) fb)))
+       (when (and (member ka '(:real :double)) (member kb '(:real :double)))
+         (setq fa (%fc-fl fa) fb (%fc-fl fb)))
        (values (case op
-                 (:eq `(= ,fa ,fb)) (:ne `(/= ,fa ,fb)) (:lt `(< ,fa ,fb)) (:le `(<= ,fa ,fb)) (:gt `(> ,fa ,fb)) (t `(>= ,fa ,fb)))
+                 (:eq `(= ,fa ,fb)) (:ne `(not (= ,fa ,fb))) (:lt `(< ,fa ,fb)) (:le `(<= ,fa ,fb)) (:gt `(> ,fa ,fb)) (t `(>= ,fa ,fb)))
                :logical nil)))
     (t (%fc-error "Cannot compare ~A with ~A" (%fc-kind-name ka) (%fc-kind-name kb)))))
 

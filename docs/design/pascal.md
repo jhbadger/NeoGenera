@@ -27,6 +27,9 @@ an inline `eq` test.
 
 ## Code generation
 
+* Arithmetic and comparisons whose two operands are `real` are emitted with each operand marked `(the double-float ...)`, so the
+  Lisp compiler uses its float instructions; the mark is checked at run time (safety 1), so a non-float is a type error.
+* Real division is inline (`%prdiv` only for the zero-divisor error).
 Every AST node carries its source offsets; errors become `pascal-syntax-error` conditions with line and column and are
 collected per statement and declaration so one compilation reports many.
 

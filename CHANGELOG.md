@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* **Typed float arithmetic in the C, Pascal and FORTRAN toolkits.** The three front ends know which expressions are `double`/`real`/
+  `DOUBLE PRECISION`; arithmetic and comparisons on two floating operands now mark them `(the double-float ...)`, so the Lisp compiler uses
+  its float instructions (and keeps chains of them unboxed). The marks are checked at run time (safety 1), so a value that is somehow not
+  a float -- a C union read the wrong way -- is a type error, never worse. C and Pascal float division is inline, with the old function
+  kept for the zero-divisor error. In native code a float check is open-coded, also on a pending value, and fused with the toolkits'
+  uninitialised-variable check (`CHKUNDEF`) and C array read (`CAREF`) before it: one check does for both, and any failure hands the
+  instructions to the interpreter, so the errors are exactly as before. Same-machine: C nbody 1.26x, mandel 1.36x, matmul 1.12x;
+  Pascal nbody 1.24x, mandel 1.12x; FORTRAN mandel 1.21x, matmul 1.29x, nbody 1.07x.
+
 * **bench/compare: one problem size per kernel in every language.** The C, Pascal and FORTRAN programs used to run smaller inputs
   than the Lisp ones (chosen when NeoGenera ran them much more slowly); now all four versions of each kernel run the same size
   (the former Lisp sizes) and print identical results, so the languages can be compared with one another. The matmul programs'
