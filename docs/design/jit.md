@@ -76,6 +76,10 @@ real, using x15). Invariants:
   result in `x28` as a `PK_REG` entry. Since every instruction that takes operands first flushes everything that is not its operand,
   no other result is pending then, so one register is enough. The instruction's slow paths are marked (`regres`) and pop the result
   `vm_step` pushed into `x28` before rejoining. `x28` is callee-saved and no template writes it before its last slow-path branch.
+* **An unboxed float can be pending, in d8.** A typed float instruction whose consumer (skipping `LREF`/`CONST`) is another typed float
+  instruction or `POP` leaves its result as a raw double (`PK_FLO`, `flo_result`). Typed float instructions read it with `fopnd`;
+  every other instruction calls `materialize_flo` first (box it into `x28`), and `store_entry` boxes it when it is flushed. Boxing calls
+  the allocator, so it is done only where no other register is live. `d8` is callee-saved and saved by the common prologue.
 * **A slot can be pending.** A `let` creates its variables by pushing their values, so `jit_depth` (a dataflow pass over the bytecode)
   gives the stack depth at each instruction, and an `lref` of a slot at or above the depth in memory flushes first. Where the depth is
   unknown or the paths disagree, nothing is deferred. `lset` flushes after popping its value, so nothing pending refers to the old value.
@@ -95,7 +99,8 @@ real, using x15). Invariants:
 ## Testing
 
 `tests/lisp/vm-fast-tests.lisp` runs every `*vf-programs*` shape natively (`with-jit`) against the evaluator, and has native-code
-tests for a loop that becomes native mid-run, recursion to the stack limit, errors unwinding through native frames, multiple values,
+tests for a loop that becomes native mid-run, a differential fuzz test (random routines from the assembler fuzzer, run interpreted and
+native, results must agree), recursion to the stack limit, errors unwinding through native frames, multiple values,
 primitives and closures, and collections inside helpers. The strongest check is the whole suite with every function compiled the
 first time it runs:
 

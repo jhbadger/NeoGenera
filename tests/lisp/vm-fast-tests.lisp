@@ -588,3 +588,56 @@ nothing where native code is not available."
                  ((lambda (a) (let ((x 0)) (setq x (%index-check a 1 nil '%f7-bad-index 'arr)) x)) (5) (1152921504606846975))
                  ((lambda (a b) (let ((s 0)) (dotimes (i 3) (setq s (+ s (* a b)))) s)) (1152921504606846975 2) (2 3) (0.5d0 2d0)))))
     (with-jit (0) (dolist (spec progs) (vf-run-program spec)))))
+
+(deftest jit-unboxed-float-chains
+  ;; typed float instructions keep their results unboxed (a raw double) when the consumer is another typed float instruction; everything
+  ;; else must see a proper boxed float: a variable, a vector, a function, a branch, a return value, a slow path
+  (let* ((inf (* 1d300 1d300))
+         (progs `(((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (+ (* a a) (* b b) (* a b))) (1.5d0 2.5d0) (-3d0 0d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (let ((x (* a b))) (list x (+ x a)))) (2d0 3d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (if (<= (+ (* a a) (* b b)) 4d0) 'in 'out)) (1d0 1d0) (2d0 2d0))   ; (NaN: typed comparisons are IEEE, the evaluator's are not)
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (progn (* a b) (+ a b))) (2d0 3d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (let ((v (vector 0 0))) (setf (svref v 0) (* a b) (svref v 1) (- a b)) (list (svref v 0) (svref v 1)))) (2d0 0.5d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (list (* a b) (/ a b) (sqrt (* a b)))) (2d0 8d0) (1d0 0.5d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (/ (* a a) b)) (3d0 2d0) (1d0 ,inf))
+                  ((lambda (a) (declare (double-float a) (optimize (speed 3) (safety 0)))
+                     (let ((zr 0d0) (zi 0d0) (k 0)) (declare (double-float zr zi) (fixnum k))
+                       (loop while (and (< k 50) (<= (+ (* zr zr) (* zi zi)) 4d0))
+                             do (let ((tt (+ (- (* zr zr) (* zi zi)) a))) (declare (double-float tt)) (setq zi (+ (* 2d0 zr zi) 0.3d0) zr tt k (+ k 1))))
+                       (list k zr zi))) (-0.5d0) (0.3d0) (-2d0))
+                  ((lambda (n) (declare (fixnum n) (optimize (speed 3) (safety 0))) (let ((s 0d0)) (declare (double-float s)) (dotimes (i n) (setq s (+ s (* (float i 1d0) 0.5d0)))) s)) (0) (10) (1000))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (let ((x (* a b))) (setq x (+ x (* x x))) x)) (0.5d0 2d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (funcall #'list (* a b) (+ a b))) (1d0 2d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (values (* a b) (- a b))) (3d0 1d0))
+                  ;; an unboxed result that has to be boxed and pushed when more operands pile up above it
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (+ (* a b) (+ a b))) (1.5d0 2.5d0) (-1d0 4d0))
+                  ((lambda (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (let ((x (+ a b))) (declare (double-float x)) (* x (+ x b)))) (1.5d0 2.5d0)))))
+    (with-jit (0) (dolist (spec progs) (vf-run-program spec)))
+    ;; many unboxed results in a row allocate nothing, and the boxes that are made survive collections
+    (with-jit (0)
+      (let ((f (vf-comp '(lambda (n) (declare (fixnum n) (optimize (speed 3) (safety 0)))
+                           (let ((acc nil)) (dotimes (i n) (let ((x (float i 1d0))) (declare (double-float x)) (push (+ (* x x) (* 0.5d0 x)) acc))) acc)))))
+        (let ((r (funcall f 20000))) (gc) (is-equal 20000 (length r)) (is-equal (+ (* 19999d0 19999d0) (* 0.5d0 19999d0)) (car r)))))))
+
+;;; ---- differential fuzzing: native code against the interpreter on random bytecode -----------------------------------------
+
+(defun vf-same (a b)
+  (or (equalp a b) (and (floatp a) (floatp b) (/= a a) (/= b b))))   ; two NaNs
+
+(deftest jit-agrees-with-the-interpreter-on-fuzzed-bytecode
+  ;; random routines from the assembler fuzzer (fuzz-tests.lisp, loaded first by run-all.lisp): each one is run on the same arguments
+  ;; interpreted and with native code, and must give the same values (or both signal an error).  This reaches combinations of
+  ;; instructions the compiler never emits.
+  (when (and (fboundp 'fuzz-asm-program) (%jit-info))
+    (let ((compared 0) (args (list (lambda () 0) (lambda () 1) (lambda () -5) (lambda () 1.5d0) (lambda () -2.25d0) (lambda () nil)
+                                   (lambda () (list 1 2 3)) (lambda () "str") (lambda () (vector 1 2)) (lambda () 'sym)
+                                   (lambda () (expt 2 70)) (lambda () 1/3))))
+      (dotimes (i 4000)
+        (let ((fn (handler-case (asm-assemble 'fuzz-diff '(x) (funcall 'fuzz-asm-program)) (error () nil))))
+          (when fn
+            (dolist (mk args)
+              (let ((interp (without-jit (vf-try (lambda () (multiple-value-list (funcall fn (funcall mk)))))))
+                    (native (with-jit (0) (vf-try (lambda () (multiple-value-list (funcall fn (funcall mk))))))))
+                (incf compared)
+                (unless (vf-same interp native) (is-equal interp native)))))))
+      (is (> compared 5000)))))

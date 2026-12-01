@@ -200,8 +200,10 @@ static void emit_prologue_regs(void) {
   stp_pre(X29, X30, SPREG, -FRAME_BYTES); E(0x910003FDu);          /* mov x29, sp */
   stp_off(X19, X20, SPREG, 16); stp_off(X21, X22, SPREG, 32); stp_off(X23, X24, SPREG, 48);
   stp_off(X25, X26, SPREG, 64); stp_off(X27, X28, SPREG, 80);
+  E(0x6D000000u | 12u << 15 | 9u << 10 | (uint32_t)SPREG << 5 | 8u);   /* stp d8, d9, [sp, #96]: d8 holds an unboxed float (PK_FLO) */
 }
 static void emit_epilogue_regs(void) {
+  E(0x6D400000u | 12u << 15 | 9u << 10 | (uint32_t)SPREG << 5 | 8u);   /* ldp d8, d9, [sp, #96] */
   ldp_off(X27, X28, SPREG, 80); ldp_off(X25, X26, SPREG, 64); ldp_off(X23, X24, SPREG, 48);
   ldp_off(X21, X22, SPREG, 32); ldp_off(X19, X20, SPREG, 16); ldp_post(X29, X30, SPREG, FRAME_BYTES);
   E(0xD65F03C0u);                                                  /* ret */
@@ -237,11 +239,12 @@ static int op_delta(int op, const int32_t *ip, int pc) {
    written to use them, at every jump target (so every label is reached with nothing pending), and in every slow path (each stub records
    the entries pending when it was created and pushes them before calling vm_step, so the interpreter's handler sees the exact stack). */
 typedef struct { uint8_t kind; int val; } Pend;
-enum { PK_LOCAL = 1, PK_CONST, PK_REG };       /* PK_REG: an instruction's result, held in x28 (see lazy_push_result) */
+enum { PK_LOCAL = 1, PK_CONST, PK_REG, PK_FLO };   /* PK_REG: an instruction's result, boxed, in x28 (see lazy_push_result);
+                                                       PK_FLO: a typed float instruction's result, unboxed, in d8 (see flo_result) */
 #define MAXPEND 4
 static Pend pend[MAXPEND]; static int npend;
 
-typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres; } Stub;   /* REGRES: the join expects the result in x28 */
+typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres, flores; } Stub;   /* the join expects the result in x28 / unboxed in d8 */
 enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP };
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
@@ -275,7 +278,7 @@ static int add_stub(int kind, int pc, int next, int cont, int op) {
   stubs[nstubs].label = new_label(); stubs[nstubs].cont = cont; stubs[nstubs].pc = pc; stubs[nstubs].next = next;
   stubs[nstubs].kind = kind; stubs[nstubs].op = op;
   memcpy(stubs[nstubs].mat, pend, sizeof pend); stubs[nstubs].nmat = npend;   /* what the slow path must push first */
-  stubs[nstubs].regres = 0;
+  stubs[nstubs].regres = 0; stubs[nstubs].flores = 0;
   return stubs[nstubs++].label;
 }
 static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc, next, cont, 0); }
@@ -284,7 +287,7 @@ static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc
 static void add_test_stub(int label, int target, int next, int jnil) {
   if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
   stubs[nstubs].label = label; stubs[nstubs].cont = next; stubs[nstubs].pc = target; stubs[nstubs].next = 0;
-  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0; stubs[nstubs].regres = 0;
+  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0; stubs[nstubs].regres = 0; stubs[nstubs].flores = 0;
   nstubs++;
 }
 
@@ -303,14 +306,31 @@ static int fusible_jump(const int32_t *ip, int next) {
 
 static void push_x0(void) { str_post(X0, X19, 8); }
 
+static void fmov_dd(int dd, int dn) { if (dd != dn) E(0x1E604000u | (uint32_t)dn << 5 | (uint32_t)dd); }
+static void flo_alloc(int pc, int next);
 static void load_pend(int reg, Pend p) {
+  if (p.kind == PK_FLO) { fprintf(stderr, "jit: internal error: an unboxed float used as a boxed operand\n"); abort(); }   /* see materialize_flo */
   if (p.kind == PK_REG) { if (reg != X28) mov_reg(reg, X28); }
   else ldr_x(reg, p.kind == PK_LOCAL ? X20 : X21, p.val * 8);
 }
-static void flush_list(const Pend *ps, int k) { for (int i = 0; i < k; i++) { load_pend(X15, ps[i]); str_post(X15, X19, 8); } }   /* uses x15 */
+/* push one pending entry; an unboxed float is boxed first (flo_alloc: clobbers x0, x4-x7, x16, x17, and everything caller-saved on its slow
+   path, so this runs only where no other register is live) */
+static void store_entry(Pend p) {
+  if (p.kind == PK_FLO) { fmov_dd(0, 8); flo_alloc(0, 0); str_post(X0, X19, 8); }
+  else { load_pend(X15, p); str_post(X15, X19, 8); }
+}
+static void flush_list(const Pend *ps, int k) { for (int i = 0; i < k; i++) store_entry(ps[i]); }   /* uses x15 */
 static void flush(void) { flush_list(pend, npend); npend = 0; }
+/* box an unboxed float that is pending, leaving it pending as a boxed result in x28 (only one result can be pending, so x28 is free) */
+static void materialize_flo(void) {
+  int any = 0;
+  for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) any = 1;
+  if (!any) return;
+  fmov_dd(0, 8); flo_alloc(0, 0); mov_reg(X28, X0);
+  for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) { pend[i].kind = PK_REG; pend[i].val = X28; }
+}
 static void defer(int kind, int val) {
-  if (npend == MAXPEND) { load_pend(X15, pend[0]); str_post(X15, X19, 8); memmove(pend, pend + 1, sizeof(Pend) * (MAXPEND - 1)); npend--; }
+  if (npend == MAXPEND) { store_entry(pend[0]); memmove(pend, pend + 1, sizeof(Pend) * (MAXPEND - 1)); npend--; }
   pend[npend].kind = (uint8_t)kind; pend[npend].val = val; npend++;
 }
 /* an instruction that takes K operands: afterwards everything pending is one of its operands */
@@ -324,7 +344,7 @@ static void push_m(int reg, int m) { if (m == 0) str_post(reg, X19, 8); else { i
    for this instruction then pop vm_step's result into x28 when they rejoin.  Otherwise it is pushed.  Only one result can be pending:
    every instruction that takes operands first flushes whatever is not its operand (lazy_begin), so x28 is free when a result is made.
    x28 is callee-saved (it survives make_flonum and jit_wb) and no template writes it before its slow-path branches. */
-static int reg_result_ok, istub0;
+static int reg_result_ok, flo_result_ok, istub0;
 static void lazy_push_result(int reg, int k) {
   int m = k - npend;
   npend = 0;
@@ -563,19 +583,37 @@ static void emit_floarith_stub(Stub *st) {
 }
 
 /* typed flonum instructions: the operands are trusted flonums */
+/* operand I of a typed float instruction, as a double, into DREG: straight from d8 when it is the unboxed pending result, else from its box
+   (GPR is the scratch register for the box: operand 0 uses x1, operand 1 x0) */
+static void fopnd(int dreg, int i, int gpr) {
+  if (i < npend && pend[npend - 1 - i].kind == PK_FLO) fmov_dd(dreg, 8);
+  else { opnd(gpr, i); ldur_d(dreg, gpr, 6); }
+}
+/* the double in d0 is a typed float instruction's result (K operands consumed): unboxed in d8 when the instruction that will consume it is
+   a typed float instruction too (FLO_RESULT_OK), else boxed and pushed (or left in x28) as before */
+static void flo_result(int k, int pc, int next) {
+  if (!flo_result_ok) { flo_alloc(pc, next); lazy_push_result(X0, k); return; }
+  int m = k - npend;
+  npend = 0;
+  if (m > 0) sub_imm(X19, X19, 8 * m);
+  fmov_dd(8, 0);
+  pend[0].kind = PK_FLO; pend[0].val = 8; npend = 1;
+  for (int i = istub0; i < nstubs; i++) if (stubs[i].kind == STUB_STEP) stubs[i].flores = 1;
+}
+
 static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
   lazy_begin(2);
   if (op == OP_DIVFL) {
     int slow = slow_stub(pc, next, new_label());                    /* the join label is bound below */
     int cont = stubs[nstubs - 1].cont;
-    opnd(X1, 0); opnd(X0, 1);
-    ldur_d(0, X0, 6); ldur_d(1, X1, 6); fcmp0(1); bcond(C_EQ, slow);
+    fopnd(1, 0, X1); fopnd(0, 1, X0);
+    fcmp0(1); bcond(C_EQ, slow);
     fop(FDIV, 0, 0, 1);
-    flo_alloc(pc, next); lazy_push_result(X0, 2);
+    flo_result(2, pc, next);
     bind(cont);
     return 0;
   }
-  opnd(X1, 0); opnd(X0, 1); ldur_d(0, X0, 6); ldur_d(1, X1, 6);
+  fopnd(1, 0, X1); fopnd(0, 1, X0);
   switch (op) {
   case OP_ADDFL: fop(FADD, 0, 0, 1); break;
   case OP_SUBFL: fop(FSUB, 0, 0, 1); break;
@@ -594,7 +632,7 @@ static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
     csel(X0, X24, X23, cond); lazy_push_result(X0, 2);
     return 0; }
   }
-  flo_alloc(pc, next); lazy_push_result(X0, 2);
+  flo_result(2, pc, next);
   return 0;
 }
 
@@ -817,6 +855,25 @@ static int lazy_op(int op) {
   }
 }
 
+/* the instructions that accept an unboxed float (PK_FLO) as it is: the typed float instructions take it as a double, POP drops it, DUP
+   copies it, LREF and CONST only add entries above it */
+static int flo_aware(int op) {
+  switch (op) {
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
+  case OP_POP: case OP_DUP: case OP_LREF: case OP_CONST:
+    return 1;
+  default: return 0;
+  }
+}
+static int flo_consumer(int op) {                                   /* (a result is left unboxed only for one of these) */
+  switch (op) {
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
+  case OP_POP:
+    return 1;
+  default: return 0;
+  }
+}
+
 /* a binary instruction on two fixnums (trusted), result in x0: REG_OP emits it from x0 = a, x1 = b */
 #define FX_BINARY(code) do { lazy_begin(2); opnd(X1, 0); opnd(X0, 1); code; lazy_push_result(X0, 2); } while (0)
 #define UNARY(code) do { lazy_begin(1); opnd(X0, 0); code; lazy_push_result(X0, 1); } while (0)
@@ -824,6 +881,7 @@ static int lazy_op(int op) {
 static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   int depth = jit_depth[pc];
   if (!lazy_op(op) || depth < 0) flush();
+  else if (!flo_aware(op)) materialize_flo();                       /* an instruction that needs its operands boxed */
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
   case OP_UNBIND: emit_unbind(ip[pc + 1]); break;
@@ -905,7 +963,7 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_LOGXORFX: FX_BINARY(eor_reg(X0, X0, X1)); break;
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
     return flonum_binary(ip, op, pc, next);
-  case OP_FIXTOFL: UNARY((asr_imm(X0, X0, 3), scvtf(0, X0), flo_alloc(pc, next))); break;
+  case OP_FIXTOFL: lazy_begin(1); opnd(X0, 0); asr_imm(X0, X0, 3); scvtf(0, X0); flo_result(1, pc, next); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: emit_svref(op, pc, next); break;
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
   case OP_AREF2: emit_aref2(pc, next); break;
@@ -1013,12 +1071,15 @@ static JitCode *jit_compile(Obj code) {
     if (targets[pc]) flush();
     bind(pc);
     { int q = pc + len;
-      reg_result_ok = q < n && !targets[q] && depths[q] >= 0 && lazy_op(ip[q]); }
+      reg_result_ok = q < n && !targets[q] && depths[q] >= 0 && lazy_op(ip[q]);
+      int k = 0;                                                    /* the instruction that will consume a result made here */
+      while (q < n && !targets[q] && depths[q] >= 0 && (ip[q] == OP_LREF || ip[q] == OP_CONST) && k < MAXPEND - 1) { q += 2; k++; }
+      flo_result_ok = q < n && !targets[q] && depths[q] >= 0 && flo_consumer(ip[q]); }
     istub0 = nstubs;
     pc += len + emit_instruction(ip, pc, op, pc + len);
   }
   flush();
-  npend = 0; reg_result_ok = 0;                                  /* (slow paths never leave results pending) */
+  npend = 0; reg_result_ok = 0; flo_result_ok = 0;              /* (slow paths never leave results pending) */
   /* out-of-line slow paths */
   for (int i = 0; i < nstubs; i++) {                             /* (the emitters may add stubs: nstubs grows) */
     Stub st = stubs[i];
@@ -1026,6 +1087,7 @@ static JitCode *jit_compile(Obj code) {
     if (st.kind == STUB_STEP) {
       flush_list(st.mat, st.nmat); step_call(st.pc, st.next);
       if (st.regres) ldr_pre(X28, X19, -8);                       /* the fast path left its result in x28 */
+      if (st.flores) { ldr_pre(X15, X19, -8); ldur_d(8, X15, 6); }  /* ... or unboxed in d8 */
       b_to(st.cont);
     }
     else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }

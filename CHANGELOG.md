@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Native code: unboxed floats within a block.** A typed float instruction (from `double-float` declarations) whose result is consumed by
+  another typed float instruction leaves it as a raw double in `d8` instead of allocating a box; anything else boxes it first (every
+  flush, slow path, block boundary and boxed-operand instruction). Measured first: boxing a float result cost ~1.1 ns, more than half of
+  each float operation (not GC, not memory traffic). Lisp mandel 1.48x; Lisp nbody only 1.02x, because its arithmetic reads untyped vector
+  elements and so stays generic. New differential fuzz test: thousands of random bytecode routines from the assembler fuzzer, run
+  interpreted and native on a dozen arguments each, must agree (it caught a fault that the other tests could not).
+
 * **Native code: results kept in a register (register allocation, stage 2).** An instruction's result that the next instruction will
   consume stays in `x28` as a pending entry instead of going through the stack, so `(setq x (+ a b))`, a statement-level
   `(setf (svref v i) x)` and chained arithmetic no longer store and reload. At most one result is ever pending (every instruction that
