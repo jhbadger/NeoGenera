@@ -473,12 +473,12 @@ reported in the pane); either way an abandoned THUNK returns.  Returns (values l
         (when (= (length rest) 0) (return))
         (setq pos (- (length text) (length rest))))
       (multiple-value-bind (read-result ok) (%in-listener w (lambda () (multiple-value-list (%read-from-string text pos))) "read" nil)
-        (unless ok (return))
+        (unless ok (return :failed))
         (let* ((pair (car read-result)) (form (car pair)))
           (when (eq form (%eof-object)) (return))
           (setq pos (cadr pair))
           (multiple-value-bind (eval-result ok2) (%in-listener w (lambda () (multiple-value-list (eval form))))
-            (unless ok2 (return))
+            (unless ok2 (return :failed))
             (let ((vals (car eval-result)))
               (%fresh-line w)
               (setq *** ** ** * * (car vals))
@@ -486,6 +486,44 @@ reported in the pane); either way an abandoned THUNK returns.  Returns (values l
               (%show-values w vals)
               (when (lw-lesson w) (tutorial-observe w form vals)))))))))
 
+
+(defun %input-segments (text)
+  "Split a multi-line input into (:lisp . text) and (:command . line): a line that starts with : or , while no form is open is
+a command (so a block copied from a manual can mix Lisp definitions and Listener commands); everything else is Lisp, cut at
+the points where its forms are complete."
+  (let ((segs nil) (buf nil))
+    (flet ((flush ()
+             (when buf
+               (let ((chunk (%join-strings buf (string #\Newline))))
+                 (when (> (length (string-trim '(#\Space #\Tab #\Newline) chunk)) 0) (push (cons :lisp chunk) segs)))
+               (setq buf nil))))
+      (dolist (line (%split-string text #\Newline))
+        (let ((tr (string-left-trim '(#\Space #\Tab) line)))
+          (if (and (null buf) (> (length tr) 0) (member (char tr 0) '(#\: #\,)))
+              (push (cons :command tr) segs)
+              (progn (setq buf (append buf (list line)))
+                     (when (%balanced-p (%join-strings buf (string #\Newline))) (flush))))))
+      (flush))
+    (nreverse segs)))
+
+(defun %eval-input (w text)
+  "Evaluate TEXT typed at the Listener: its forms, with any command lines in it (after the first line) run as commands in order;
+stops at the first error."
+  (let ((segs (and (find #\Newline text) (%input-segments text))))
+    (if (not (some (lambda (sg) (eq (car sg) :command)) segs))
+        (%eval-text w text)
+        (dolist (sg segs)
+          (let ((str (cdr sg)))
+            (cond ((eq (car sg) :lisp) (when (eq (%eval-text w str) :failed) (return)))
+                  ((and (char= (char str 0) #\,) (fboundp 'c-eval-and-print))
+                   (multiple-value-bind (r ok) (%in-listener w (lambda () (c-eval-and-print (subseq str 1)))) (declare (ignore r)) (unless ok (return))))
+                  ((char= (char str 0) #\:)
+                   (let ((result nil) (ok nil))
+                     (multiple-value-bind (r ok1) (%in-listener w (lambda () (setq result (execute-command-line (subseq str 1)))))
+                       (declare (ignore r)) (setq ok ok1))
+                     (when (and (consp result) (eq (car result) :prompt)) (setf (lw-pending w) result *pending-listener* w) (return))
+                     (unless ok (return))))
+                  (t (when (eq (%eval-text w str) :failed) (return)))))))))
 
 (defun %submit (w)
   (setq *debug-resumer* nil)
@@ -511,7 +549,7 @@ reported in the pane); either way an abandoned THUNK returns.  Returns (values l
              (let ((result nil))
                (%in-listener w (lambda () (setq result (execute-command-line (subseq trimmed 1)))))
                (when (and (consp result) (eq (car result) :prompt)) (setf (lw-pending w) result *pending-listener* w))))
-            (t (%eval-text w text))))))
+            (t (%eval-input w text))))))
 
 ;;; F9 L selects a Listener (only plain ones: report windows are Listener subclasses)
 (define-select-activity #\L "Listener" (lambda (w) (eq (class-of w) (find-class 'listener-window)))

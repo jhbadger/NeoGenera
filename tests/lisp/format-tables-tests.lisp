@@ -261,3 +261,29 @@
       (is (pane-has lw "ZZZ right"))
       (is (pane-has lw "1  2"))
       (is (find-if (lambda (g) (and (equal (first g) "ZZZ") (eq (third g) 'zzz))) (ft-segs (lw-obuf lw)))))))
+
+;;; ---- a block that mixes Lisp and Listener commands (a manual example clicked into the Listener) ----
+
+(deftest listener-input-segments
+  (is-equal '((:lisp . "(defun a ()
+  1)") (:command . ":cmd x y") (:lisp . "(a)"))
+            (%input-segments (format nil "(defun a ()~%  1)~%:cmd x y~%(a)")))
+  (is-equal '((:lisp . "(a)") (:command . ",c-stuff")) (%input-segments (format nil "(a)~%,c-stuff")))
+  (is-equal '((:lisp . "(a)")) (%input-segments (format nil "(a)~%~%")))
+  ;; a colon inside an open form is not a command
+  (is-equal '((:lisp . "(list 1
+:two)")) (%input-segments (format nil "(list 1~%:two)")))
+  (is-equal '((:lisp . "(f \"a
+:b\")")) (%input-segments (format nil "(f \"a~%:b\")"))))
+
+(deftest listener-mixed-lisp-and-commands
+  (when (fboundp 'make-test-wm)
+    (multiple-value-bind (wm lw) (make-test-wm 50 110)
+      (setf (lw-input lw) (format nil "(defun mixedtest () 42)~%:describe output field calls~%(mixedtest)"))
+      (run-script wm (at (lambda () (%submit lw))))
+      (is (pane-has lw "Calls: How many times"))        ; the command line ran as a command
+      (is (pane-has lw "=> 42"))                         ; and the Lisp after it ran too
+      ;; an error stops the rest
+      (setf (lw-input lw) (format nil "(car 5)~%:describe output field exclusive-time"))
+      (run-script wm (at (lambda () (%submit lw))))
+      (is (not (pane-has lw "Exclusive Time:"))))))

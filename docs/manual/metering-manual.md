@@ -11,8 +11,15 @@ of runs to compare. It lives in the Listener (commands) and in a window (`F9 %`,
 (defun mid (n) (leaf n) (leaf (* 2 n)))
 (defun top (n) (mid n) (mid n) (mid n))
 
-:meter form (top 100000) :type call-tree
+(show-metering-run (meter-form (top 100000) :type :call-tree))
 ```
+
+That is the Lisp form, which works everywhere. In the window system (`--ui`) the Listener also takes it as a command, and prints
+the same table: `:meter form (top 100000) :type call-tree`. The commands in this manual (`:meter form`, `:show metering run`, ...) exist only there:
+the plain line Listener reads Lisp forms and knows just `:help`, `:quit`, `:package`, `:apropos` and `:time`, so use the functions
+([meter-form](fn:meter-form), [show-metering-run](fn:show-metering-run), [describe-metering-run](fn:describe-metering-run),
+[delete-metering-run](fn:delete-metering-run), [repeat-metering-run](fn:repeat-metering-run), [metering-add-output-field](fn:metering-add-output-field),
+[metering-delete-output-field](fn:metering-delete-output-field)) there.
 
 ```
 Metering run 1: Call Tree of (TOP 100000)  (165.805 ms)
@@ -23,8 +30,7 @@ Function   Calls Inclusive Time Inclusive Time Exclusive Time Exclusive Time Exc
     • LEAF     6     165.781 ms         100.0%     165.781 ms         100.0%     ██████████
 ```
 
-From Lisp, `(meter-form (top 100000) :type :call-tree)` returns the run (and then the values of the form), and
-[show-metering-run](fn:show-metering-run) displays it. The marker in front of each call-tree node says whether its children are
+`meter-form` returns the run (and then the values of the form), and [show-metering-run](fn:show-metering-run) displays it. The marker in front of each call-tree node says whether its children are
 shown: a down arrow all of them, a right arrow none, a left-right arrow some, a dot that it has none. **Click a marker** to open or
 close the node.
 

@@ -354,3 +354,14 @@
             (let ((entry (find #\% *select-activities* :key #'car)))
               (is entry)
               (is (funcall (caddr entry) win)))))))))
+
+(deftest metering-manual-example-as-one-input
+  ;; the manual's example block, clicked into the window Listener as ONE input: definitions, then a command line
+  (when (fboundp 'make-test-wm)
+    (multiple-value-bind (wm lw) (make-test-wm 50 110)
+      (setf (lw-input lw)
+            (format nil "(defun mleaf (n) (let ((x 0)) (dotimes (i n) (incf x i)) x))~%(defun mmid (n) (mleaf n) (mleaf (* 2 n)))~%(defun mtop (n) (mmid n) (mmid n) (mmid n))~%:meter form (mtop 20000) :type call-tree"))
+      (run-script wm (at (lambda () (%submit lw))))
+      (is (pane-has lw "Call Tree of (MTOP 20000)"))
+      (is (pane-has lw "MLEAF"))
+      (is (not (pane-has lw "unbound"))))))
