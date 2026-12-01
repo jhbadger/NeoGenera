@@ -86,7 +86,7 @@ instructions when their marker, function and bounds are literals.
 
 ## Native code
 
-Hot functions can be compiled to aarch64 machine code that runs on the same stack and frames as the interpreter: see `jit.md`. The
+Hot functions can be compiled to aarch64 or x86-64 machine code that runs on the same stack and frames as the interpreter: see `jit.md`. The
 interpreter loop enters native code at function entry, after a return, after a call to a primitive, and at a backward jump
 (`JIT_RESUME`, `run_jit`), and takes over again whenever native code returns (`JIT_EXIT_*`). The data instructions are defined once, in
 `src/vm_dataops.h`, and included both in `vm_execute` and in `vm_step` (one instruction on behalf of native code).

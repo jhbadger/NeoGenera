@@ -57,12 +57,12 @@ static int arena_init(void) {
 }
 
 static void jit_write_begin(void) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && defined(__aarch64__)
   pthread_jit_write_protect_np(0);
 #endif
 }
 static void jit_write_end(void *from, size_t len) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && defined(__aarch64__)
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(from, len);
 #else
@@ -71,6 +71,10 @@ static void jit_write_end(void *from, size_t len) {
 }
 
 static void jit_wb(Obj c, Obj v) { WB(c, v); }                     /* the write barrier, for native stores of heap pointers */
+
+#if NG_JIT_X64
+#include "jit_x64.inc"      /* the x86-64 back end: jit_compile and build_resume_stub */
+#else                       /* ---- the aarch64 back end, up to the matching #endif before jit_lookup ---- */
 
 /* ---- the aarch64 encoder ---- */
 enum { X0, X1, X2, X3, X4, X5, X6, X7, X8, X9, X10, X11, X12, X13, X14, X15, X16, X17, X18, X19, X20, X21, X22, X23, X24, X25,
@@ -1255,6 +1259,7 @@ static JitCode *jit_compile(Obj code) {
   }
   return &jit_codes[jit_ncodes - 1];
 }
+#endif /* NG_JIT_X64 */
 
 JitCode *jit_lookup(Obj code) {
   Obj h = SLOT(code, C_JIT);
@@ -1277,6 +1282,9 @@ static void jit_stats(void) {                                  /* at exit: the i
   unsigned long long total = 0;
   for (int i = 0; i < OP_COUNT; i++) total += jit_step_counts[i];
   fprintf(stderr, "; jit: %d functions compiled, %zu KB of native code (of %zu KB)\n", jit_ncodes, (size_t)(arena_top - arena) / 1024, ARENA_SIZE / 1024);
+#ifdef NG_X64_EMU
+  fprintf(stderr, "; jit: the x86-64 interpreter executed %llu instructions\n", xe_icount);
+#endif
   fprintf(stderr, "; jit: %llu instructions run by vm_step:", total);
   for (int shown = 0; shown < 8; shown++) {
     int best = -1;

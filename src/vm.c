@@ -345,7 +345,7 @@ static Obj vm_execute(int stop_vfp) {
       jc.sp = stk + sp; jc.fp = stk + base; jc.consts = consts; jc.stk = stk; jc.splim = stk + splim;
       jc.ip = (int32_t *)NSTR_DATA(SLOT(code, C_INSTRS)); jc.fr = fr; jc.closure = closure; jc.nil = NIL; jc.tt = TT; jc.pc = pc;
       jc.stop_vfp = stop_vfp;
-      jcode->entry(&jc);
+      JIT_RUN(jcode, &jc);
       sp = (int)(jc.sp - stk); pc = jc.pc;
       if (jc.reason == JIT_EXIT_RETURN) { OUT(); return jc.retval; }    /* the run's outermost frame returned */
       /* native code pushes and pops VM frames itself, and a helper it called may have run Lisp and collected garbage (the code

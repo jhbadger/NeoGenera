@@ -104,7 +104,7 @@ returned as (:error message).  Returns :loaded, :none (no such file), :disabled 
                            (list :error msg))))))))))
 
 (defun jit-status ()
-  "Whether the native-code compiler is running: \"JIT on\", \"JIT off\" (NG_JIT=0), or \"JIT unavailable\" (it exists for aarch64 only)."
+  "Whether the native-code compiler is running: \"JIT on\", \"JIT off\" (NG_JIT=0), or \"JIT unavailable\" (it exists for aarch64 and x86-64 only)."
   (let ((s (%jit-state))) (cond ((null s) "JIT unavailable") ((eq s t) "JIT on") (t "JIT off"))))
 
 (defun ng-toplevel ()

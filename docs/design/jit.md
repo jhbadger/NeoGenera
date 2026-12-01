@@ -1,20 +1,23 @@
 # Native code (the JIT)
 
-`src/jit.c` translates hot bytecode functions to aarch64 machine code. It is a *baseline* compiler: one native template per bytecode
-instruction, no register allocation across instructions, the same value stack in memory as the interpreter. It is **on by default
-on aarch64** (Linux and macOS) and unavailable elsewhere; the startup banner says which (`NeoGenera 1.0.0 [JIT on]`, `[JIT off]`,
-`[JIT unavailable]`), as does `(jit-status)`.
+Two code generators share one design: `src/jit.c` translates hot bytecode functions to **aarch64** machine code, and `src/jit_x64.inc`
+(included by `jit.c`) to **x86-64**. Each is a *baseline* compiler: one native template per bytecode instruction, no register allocation
+across instructions, the same value stack in memory as the interpreter. Native code is **on by default on aarch64 (Linux and macOS) and
+on x86-64 (Linux and macOS/Intel)** and unavailable elsewhere; exactly one generator is compiled in, chosen by `NG_JIT_A64` / `NG_JIT_X64`
+in `neogenera.h`. The startup banner says which state you are in (`NeoGenera 1.0.0 [JIT on]`, `[JIT off]`, `[JIT unavailable]`), as does
+`(jit-status)`. Everything below describes the aarch64 generator (register names `x19` ...); the x86-64 differences are in
+[x86-64](#x86-64) at the end.
 
     NG_JIT=0 build/neogenera ...            # off (also off, no, false); otherwise on: a function is compiled the 200th time it is entered or looped
     NG_JIT_THRESHOLD=0                      # compile every function the first time it runs (used by the tests)
     NG_JIT_THRESHOLD=200                    # the default
     NG_JIT_VERBOSE=1                        # report each compilation on stderr
     NG_JIT_STATS=1                          # at exit: functions compiled, code size, the instructions still run by vm_step
-    NG_JIT_DUMP=1                           # write each blob to /tmp/jitdump-N.bin (objdump -D -b binary -m aarch64)
+    NG_JIT_DUMP=1                           # write each blob to /tmp/jitdump-N.bin (objdump -D -b binary -m aarch64, or -m i386:x86-64)
     (%jit-configure enabled threshold)      # from Lisp: returns the previous state (T, 0 or NIL when native code is unavailable)
     (%jit-info)                             # the number of functions compiled so far
 
-On other CPUs (x86-64 ...) `NG_JIT` is ignored and everything is interpreted. Saved heap images carry no native-code state: the handles
+On other CPUs `NG_JIT` is ignored and everything is interpreted. Saved heap images carry no native-code state: the handles
 and hotness counters are cleared when an image is saved, so images stay reproducible and code starts cold after a restore.
 
 ## What it does
@@ -115,9 +118,63 @@ The macOS path (`MAP_JIT`, `pthread_jit_write_protect_np` around writes, `sys_ic
 but has only been compiled, not run: development and the tests above ran on aarch64 Linux. A process that is code-signed with the
 hardened runtime needs the `com.apple.security.cs.allow-jit` entitlement.
 
+## x86-64
+
+`src/jit_x64.inc` is the same compiler for the System V x86-64 ABI. The analysis (stack depths, jump targets, which instructions take
+deferred operands), the templates, the stubs, the safe points and the rules above are the same; the encoder and the register plan are not.
+
+| | |
+| --- | --- |
+| rbx | value-stack pointer: the next free slot |
+| r12 | frame pointer: `&stack[base]`, the locals |
+| r13 | the constants vector, `&SLOT(consts, 0)` |
+| r14 | the `JitCtx` |
+| r15 | `NIL` |
+| rbp | the one pending result (`PK_REG`) |
+| rax rcx rdx rsi rdi r8-r11 | scratch; all lost across a helper call, as is every xmm register |
+
+Where it differs from the aarch64 generator, and why:
+
+* **Six callee-saved registers, not ten.** `T`, the running closure, the current `VFrame` and the stack limit are not in registers: `T` is read
+  from `ctx->tt` when a boolean is made (`MOV` + `CMOVcc`), the rest from `ctx->fr` / `ctx->splim`. Every native call and return keeps `ctx->fr`
+  and `ctx->fp` current, so those are always right.
+* **No unboxed floats in registers.** The aarch64 generator keeps a typed float result in `d8`, which survives calls; an xmm register
+  does not. A flonum result is boxed inline from the nursery (a bump allocation) every time. Typed float arithmetic is otherwise the same.
+* **Flags.** An x86 `ADD` or `SUB` sets the flags, so nothing between a compare and its branch may touch them: the stack pointer
+  moves with `LEA` (`vsp_add`), constants are loaded with `MOV` (never `XOR r,r`), and booleans are made with `MOV` + `CMOVcc`.
+  Overflow is the CPU's overflow flag after `ADD`/`SUB`/`IMUL`. A condition inverts by flipping its low bit, for floats too.
+* **Float compares** use `UCOMISD`. An unordered result (a NaN) is false for every typed compare: `a < b` is tested as `b > a` with "above",
+  which an unordered result does not satisfy, and `=` is `sete` and `setnp` together. The generic compares send a NaN to the library
+  (`JP`), as on aarch64.
+* **Stack.** Every blob has the same frame (six pushes and an 8-byte pad), so `rsp` is 16-byte aligned wherever the body calls a helper.
+  Native calls and returns are jumps, so native recursion still uses no machine stack. Exits take `eax` = reason, `ecx` = pc, `edx` = arg.
+* **Encoding.** All branches are `rel32`, labels are byte offsets, there is no literal pool (addresses are 64-bit immediates), and the
+  entry table holds 32-bit byte offsets from the start of the blob. `op_rr` / `op_rm` build REX, opcode, ModRM and SIB, so a template is
+  written as `ld(RAX, RCX, 6)`, not as bytes.
+
+### Testing without an x86-64 CPU
+
+The development machine was aarch64, so `src/x64emu.inc` is a small x86-64 interpreter for exactly the instruction forms the generator emits.
+`make jit-x64-emu` builds the kernel with `-DNG_X64_EMU` (the x86-64 generator, with its code run by the interpreter) and runs the native-code
+tests with every function compiled on first use; any host works. It is unforgiving on purpose: after each helper call it overwrites every
+caller-saved register, every xmm register and the flags with junk; it requires 16-byte alignment at every call; it requires the callee-saved
+registers and `rsp` to be restored when the outermost blob returns; it randomises the flags that shifts and `IMUL` leave undefined; and it
+stops on any opcode, prefix or high-byte register the generator does not use. Run the whole suite under it the same way as the aarch64 one:
+
+    cc ... -DNG_X64_EMU -o build/neogenera-x64emu $(SRC)       # make jit-x64-emu does the first step
+    NG_JIT_THRESHOLD=0 build/neogenera-x64emu -i build/neogenera.img --no-toplevel --load tests/lisp/run-all.lisp
+
+(the interpreter runs roughly 100-150 million emulated instructions per second; the whole suite is about half an hour of CPU, the heaviest
+test files 5-8 minutes each, so run the files in groups: `run-tests` takes a list of test names.)
+What it cannot show is that the *real* CPU agrees with the interpreter about an instruction's semantics; it shares the author's reading of
+the Intel manual with the generator. On an x86-64 machine `make test` and the command above with the real `build/neogenera` are the
+authoritative check; `NG_JIT_DUMP=1` and `objdump -D -b binary -m i386:x86-64` give an independent look at what was generated. On an Intel
+Mac, or on Apple silicon under Rosetta (`arch -x86_64 make test`), the macOS path (`MAP_JIT`, no write-protect toggling, no cache flush) applies.
+
 ## Not done
 
 Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing is about
 1 ns per operation, in the interpreter and under the JIT); more than one live value in registers (a real register allocator over a block; today one result and
 up to four slot/constant operands are kept out of memory); a code cache that frees blobs of dead
-functions; x86-64.
+functions; sharing the backend-independent half of `jit.c` and `jit_x64.inc` (the analysis, the stubs, the deferred-operand bookkeeping:
+about 250 lines are duplicated, so a change to one must be made in the other); unboxed floats in x86-64 registers.

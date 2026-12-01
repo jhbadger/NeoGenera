@@ -395,11 +395,26 @@ typedef struct JitCtx {
 } JitCtx;
 Obj *vm_step(Obj *sp, JitCtx *ctx, int pc);
 
-/* ---- native code (jit.c) ---- */
-#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
-#define NG_JIT_AVAILABLE 1
+/* ---- native code (jit.c; the x86-64 back end is jit_x64.inc) ----
+   Exactly one code generator is compiled in.  NG_X64_EMU (make jit-x64-emu) is a test build for any other 64-bit host: it uses the x86-64
+   code generator and runs the code it emits in a small x86-64 interpreter (x64emu.inc), so the generator can be tested without an x86-64 CPU. */
+#if defined(NG_X64_EMU) || (defined(__x86_64__) && (defined(__linux__) || defined(__APPLE__)))
+#define NG_JIT_X64 1
+#define NG_JIT_A64 0
+#elif defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+#define NG_JIT_X64 0
+#define NG_JIT_A64 1
 #else
-#define NG_JIT_AVAILABLE 0
+#define NG_JIT_X64 0
+#define NG_JIT_A64 0
+#endif
+#define NG_JIT_AVAILABLE (NG_JIT_A64 || NG_JIT_X64)
+#ifdef NG_X64_EMU
+struct JitCtx;
+int jit_x64_emu_run(void *entry, struct JitCtx *ctx);
+#define JIT_RUN(jcode, ctx) jit_x64_emu_run((void *)(jcode)->entry, (ctx))
+#else
+#define JIT_RUN(jcode, ctx) ((jcode)->entry(ctx))
 #endif
 enum { JIT_EXIT_BAIL = 1,      /* the interpreter executes the instruction at PC (tail calls, ...) */
        JIT_EXIT_SAFEPOINT,     /* a backward jump to PC with a collection, interrupt or profile sample pending */

@@ -312,7 +312,7 @@ int main(void) { long x = 1; int i; for (i = 0; i < 62; i++) x = x * 2; printf(\
 int main(void) { double d; int a[3]; a[0] = 1; printf(\"%d\\n\", a[1]); return 0; }"))
     (signals-error (vf-c-run src :fixnum))))
 
-;;; ---- native code (the JIT, src/jit.c; aarch64 only: elsewhere these tests do nothing) ------------------------------------
+;;; ---- native code (the JIT, src/jit.c and src/jit_x64.inc; aarch64 and x86-64 only: elsewhere these tests do nothing) ----------
 
 (defmacro with-jit ((threshold) &body body)
   "Run BODY with native code switched on (functions compiled after THRESHOLD entries), then restore the previous setting.  Does
@@ -376,6 +376,21 @@ nothing where native code is not available."
       (let ((native (funcall f 1000)))
         (%jit-configure nil 200)
         (is-equal (funcall f 1000) native)))))
+
+(deftest jit-fixnum-arithmetic-at-the-edges
+  ;; + - * and the comparisons have a fixnum fast path guarded by an overflow check (the CPU's overflow flag after ADD/SUB/IMUL on
+  ;; x86-64, SMULH and the V flag on aarch64).  At and around the fixnum limits, and where a product just fits or just does not,
+  ;; native code must give the exact integers, as the library functions (the oracle: called through their symbols) do.
+  (let ((f (vf-comp '(lambda (a b) (list (+ a b) (- a b) (* a b) (< a b) (<= a b) (= a b) (if (> a b) 1 2) (if (>= a b) 3 4)))))
+        (edge (list 0 1 -1 2 -2 3 -3 1073741824 -1073741824 2147483648 -2147483649 4294967296 (expt 2 30) (expt 2 29)
+                    (expt 2 59) (- (expt 2 59)) (- (expt 2 60) 1) (expt 2 60) (- (expt 2 60)) (- -1 (expt 2 60))
+                    (expt 2 61) (expt 2 62) (expt 2 63) (- (expt 2 63)) (expt 3 38))))
+    (with-jit (0)
+      (dolist (a edge)
+        (dolist (b edge)
+          (is-equal (list (vf-fn '+ a b) (vf-fn '- a b) (vf-fn '* a b) (vf-fn '< a b) (vf-fn '<= a b) (vf-fn '= a b)
+                          (if (vf-fn '> a b) 1 2) (if (vf-fn '>= a b) 3 4))
+                    (funcall f a b)))))))
 
 (deftest jit-status-describes-the-state
   (let ((s (jit-status)))

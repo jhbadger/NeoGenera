@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+* **An x86-64 native-code compiler (`src/jit_x64.inc`).** The JIT that has been aarch64-only now has an x86-64 back end for the System V
+  ABI, so Linux servers (and Intel Macs) get native code too: it is selected at compile time by `NG_JIT_X64` (`neogenera.h`), on by default
+  there, with the same switches (`NG_JIT=0`, `NG_JIT_THRESHOLD`, `NG_JIT_STATS`, `%jit-configure`) and the same `[JIT on]` banner. Same design as
+  the aarch64 generator (open-coded fixnum/flonum/vector/array fast paths, `vm_step` for everything else, native calls and returns, deferred
+  operands, a pending result in a register, fused compare-and-branch); it differs where the machines do: six callee-saved registers instead of
+  ten, flag-neutral stack adjustments, `UCOMISD` NaN handling, and flonum results always boxed (xmm registers do not survive calls).
+  **It has not been run on an x86-64 CPU.** It was tested by `src/x64emu.inc`, an x86-64 interpreter that runs the emitted bytes inside the
+  aarch64 build (`make jit-x64-emu`; `-DNG_X64_EMU`), scrambles caller-saved registers after every helper call, and checks stack alignment
+  and the callee-saved registers: every Lisp test file passes under it (all 700-odd tests, with the threshold at 200 and at 0), and
+  deliberately broken generators (a wrong condition, ADD for SUB, a flag-clobbering stack adjustment, a missing overflow check) are caught.
+  New test `jit-fixnum-arithmetic-at-the-edges`. The aarch64 generator is unchanged. See `docs/design/jit.md`, "x86-64".
+
 * **Typed float arithmetic in the C, Pascal and FORTRAN toolkits.** The three front ends know which expressions are `double`/`real`/
   `DOUBLE PRECISION`; arithmetic and comparisons on two floating operands now mark them `(the double-float ...)`, so the Lisp compiler uses
   its float instructions (and keeps chains of them unboxed). The marks are checked at run time (safety 1), so a value that is somehow not

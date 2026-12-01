@@ -9,12 +9,12 @@ NG       = $(BIN) --no-toplevel
 LISP_SRC = $(wildcard lisp/*/*.lisp lisp/prolog/*.pl lisp/sources.lisp docs/manual/*.md)
 
 .PHONY: all kernel stage0 stage1 stage2 selfhost world test test-c test-lisp test-pty test-stress asan clean \
-        bench soak fuzz stress-file conformance ansi-test install dist deb repro-check examples docs site release-check
+        bench soak fuzz stress-file conformance ansi-test install dist deb repro-check examples docs site release-check jit-x64-emu
 
 all: world
 
 kernel: $(BIN)
-$(BIN): $(SRC) src/neogenera.h src/vm_dataops.h
+$(BIN): $(SRC) src/neogenera.h src/vm_dataops.h src/jit_x64.inc src/x64emu.inc
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
 
@@ -68,6 +68,14 @@ asan:
 
 clean:
 	rm -rf build
+
+# The x86-64 native-code generator (src/jit_x64.inc) tested on a machine that is not x86-64: the kernel is built with -DNG_X64_EMU,
+# which runs the code the generator emits in a small x86-64 interpreter (src/x64emu.inc) that also checks the calling convention.
+# Every function is compiled the first time it runs.  (On an x86-64 machine, `make test` runs the real thing.)
+jit-x64-emu: world
+	$(CC) $(CFLAGS) -DNG_X64_EMU -o build/neogenera-x64emu $(SRC) $(LDFLAGS)
+	NG_JIT=1 NG_JIT_THRESHOLD=0 build/neogenera-x64emu -i build/neogenera.img --no-toplevel \
+	  --eval '(progn (load "tests/lisp/vm-fast-tests.lisp") (exit (if (run-tests) 0 1)))'
 
 # ---- performance, soak and fuzz runs ---------------------------------------------------------------------------
 
