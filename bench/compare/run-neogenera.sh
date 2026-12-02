@@ -12,7 +12,7 @@ case $lang in
   c)       form="(progn (c-load-file \"$here/c/$name.c\") (bench-run (lambda () (c-execute :args '($args)))))" ;;
   pascal)  form="(progn (pascal-load-file \"$here/pascal/$name.pas\") (bench-run (lambda () (pascal-execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
   fortran) form="(progn (f77-load-file \"$here/fortran/$name.f\") (bench-run (lambda () (f77:execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
-  oberon)  mod=$(echo "$name" | sed 's/^./\U&/')
+  oberon)  mod=$(printf %s "$name" | cut -c1 | tr a-z A-Z)$(printf %s "$name" | cut -c2-)     # fib -> Fib (portable: BSD sed has no \U)
            form="(progn (oberon-load-file \"$here/oberon/$name.mod\") (bench-run (lambda () (oberon-call \"$mod.Run $input ~\"))))" ;;
   forth)   form="(progn (setq *forth* (forth-make-world :memory-size 16777216)) (forth-load-file \"$here/forth/$name.fth\") (bench-run (lambda () (forth-eval \"$input RUN\"))))" ;;
   *) echo "unknown language $lang" >&2; exit 2 ;;
