@@ -62,6 +62,12 @@ for a REAL is an error."
     (when (> (abs hi) 3.4028234663852886d38) (%oerror "Real overflow"))
     hi))
 
+(defmacro %osf (form)
+  "FORM, a double-float expression, rounded to single precision: the inline, typed form of %OSINGLE (Veltkamp's splitting,
+which the compiler turns into float instructions), with no overflow check."
+  (let ((x (gensym "X")) (c (gensym "C")))
+    `(let* ((,x (the double-float ,form)) (,c (* 536870913d0 ,x))) (the double-float (- ,c (- ,c ,x))))))
+
 (defun %ofdiv (a b)
   "A / B for REALs."
   (when (= b 0d0) (%oerror "Division by zero: ~A / 0" a))

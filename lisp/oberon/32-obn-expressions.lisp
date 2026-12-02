@@ -10,6 +10,12 @@
       (handler-case (apply (car form) (cdr form)) (error () form))
       form))
 
+(defun %oc-real-op (op lf rf)
+  "The form for the REAL operation OP (+ - *) on LF and RF: folded for literals, else inline typed arithmetic."
+  (if (and (realp lf) (realp rf))
+      (%osingle (funcall op lf rf))
+      `(%osf (,op (the double-float ,lf) (the double-float ,rf)))))
+
 (defun %oc-expr (node env)
   "Compile the expression NODE: (values form type)."
   (let ((args (onode-args node)))
@@ -81,12 +87,12 @@
                (cond ((and (member lk '(:integer :byte)) (member rk '(:integer :byte)))
                       (values (%oc-fold `(%cr-s32 ,(%oc-fold `(,op ,lf ,rf)))) +ot-integer+))
                      ((and (eq lk :real) (eq rk :real))
-                      (values (%oc-fold `(%osingle ,(%oc-fold `(,op ,lf ,rf)))) +ot-real+))
+                      (values (%oc-real-op op lf rf) +ot-real+))
                      ((and (%ot-numeric-p lt) (%ot-numeric-p rt)) (mixed))
                      ((and (eq lk :set) (eq rk :set))
                       (values (case op (+ `(logior ,lf ,rf)) (* `(logand ,lf ,rf)) (- `(%ologandc2 ,lf ,rf))) +ot-set+))
                      (t (bad))))
-              (/ (cond ((and (eq lk :real) (eq rk :real)) (values `(%ofdiv ,lf ,rf) +ot-real+))
+              (/ (cond ((and (eq lk :real) (eq rk :real)) (values (let ((d (gensym "D"))) `(let ((,d (the double-float ,rf))) (if (= ,d 0d0) (%ofdiv ,lf ,d) (%osf (/ (the double-float ,lf) ,d))))) +ot-real+))
                        ((and (eq lk :set) (eq rk :set)) (values `(logxor ,lf ,rf) +ot-set+))
                        ((and (%ot-numeric-p lt) (%ot-numeric-p rt))
                         (if (and (%ot-intlike-p lt) (%ot-intlike-p rt)) (%oc-error node "/ is for REALs; use DIV for INTEGERs") (mixed)))
