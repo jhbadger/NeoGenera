@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **Forth benchmarks.** `bench/compare/forth/` has the five kernels (fib, sieve, nbody, mandel, matmul) in ANS Forth, run with
+  `run-all.sh neogenera forth`; results agree with the other languages at equal sizes. Forth uses its own smaller sizes (16 MB world). Two
+  Forth loops are also in `bench/bench.lisp`. `F@`/`F!` now convert IEEE doubles with integer arithmetic instead of exact rationals (about 2x faster float code).
+
 * **The Forth Tool Kit.** ANS Forth (ANS X3.215-1994, the standard supplied as `dpans94.pdf`) as a threaded-code machine in Lisp: the Core and
   Core Extension word sets and the Block, Double-Number, Exception, Facility, File-Access, Floating-Point, Locals, Memory-Allocation,
   Programming-Tools, Search-Order and String word sets with their extensions (every word name in the standard is defined; only

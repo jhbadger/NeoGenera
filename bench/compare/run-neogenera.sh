@@ -1,5 +1,5 @@
 #!/bin/sh
-# run-neogenera.sh LANG NAME [ARGS...]   LANG = lisp | c | pascal | fortran | oberon ;  NAME = fib sieve nbody mandel matmul
+# run-neogenera.sh LANG NAME [ARGS...]   LANG = lisp | c | pascal | fortran | oberon | forth ;  NAME = fib sieve nbody mandel matmul
 # Runs one benchmark inside NeoGenera and prints the program output plus the wall-clock time of the run.
 # Environment: NG_DIR = the NeoGenera checkout (default: ../..), after `make world`.
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,6 +14,7 @@ case $lang in
   fortran) form="(progn (f77-load-file \"$here/fortran/$name.f\") (bench-run (lambda () (f77:execute \"$name\" :input (make-string-input-stream \"$input\")))))" ;;
   oberon)  mod=$(echo "$name" | sed 's/^./\U&/')
            form="(progn (oberon-load-file \"$here/oberon/$name.mod\") (bench-run (lambda () (oberon-call \"$mod.Run $input ~\"))))" ;;
+  forth)   form="(progn (setq *forth* (forth-make-world :memory-size 16777216)) (forth-load-file \"$here/forth/$name.fth\") (bench-run (lambda () (forth-eval \"$input RUN\"))))" ;;
   *) echo "unknown language $lang" >&2; exit 2 ;;
 esac
 # NG_INTEGERS=fixnum runs the C, Pascal and FORTRAN toolkits in their opt-in typed-integer mode (default: generic)

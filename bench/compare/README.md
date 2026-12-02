@@ -1,7 +1,7 @@
 # NeoGenera cross-language benchmarks
 
 Five kernels, each written in Lisp, Pascal, C and FORTRAN 77, with identical results in every language
-(checked bit-for-bit: same prime counts, iteration counts, matrix checksums and n-body energies), and in Oberon-07 (see "Oberon" below).
+(checked bit-for-bit: same prime counts, iteration counts, matrix checksums and n-body energies), and in Oberon-07 and Forth (see "Oberon" and "Forth" below).
 
 | kernel | what it stresses |
 |---|---|
@@ -74,6 +74,21 @@ No native Oberon compiler is assumed, so `run-all.sh native` skips them and `com
 
 The aarch64 native-code compiler (docs/design/jit.md) is on by default, so `./run-all.sh neogenera` uses it. `NG_JIT=0 ./run-all.sh
 neogenera` runs the interpreter alone for comparison (the variable passes through to `run-neogenera.sh`).
+
+## Forth
+
+`forth/*.fth` are the same five kernels in ANS Forth, run by the Forth Tool Kit (`run-all.sh neogenera forth`; one by hand:
+`run-neogenera.sh forth fib 30`). Each file defines `RUN`, which takes its parameters from the stack (`30 RUN`, `1000000 2 RUN`),
+and prints its result. Floating point is IEEE double, so `nbody` and `mandel` give the same numbers as the double-precision
+languages (checked: `mandel 100` 2594 points inside / 304548 iterations, `nbody 1000` -0.169075164 and -0.169087606, `matmul 200` checksum 38402000).
+
+- **Sizes differ** (see `sizes.txt`): the Forth world is 16 MB (the data space is a byte vector and each byte takes a word of Lisp
+  heap), so `matmul` is limited to N <= 300 and the `sieve` to 1,000,000; and the Forth machine is a threaded-code interpreter written in
+  Lisp, several times slower per operation than compiled Lisp, so the other sizes would take minutes. Compare Forth with the others by
+  work per second, not by time at one size.
+- Forth runs with the world `forth-make-world :memory-size 16777216` (the default 1 MB world is too small for the arrays).
+- No native Forth is assumed, so `run-all.sh native` skips these and `compare.py` shows `-` for their native time. (To try them in gforth by
+  hand, `{: :}` locals and `ALLOCATE` are the only less common words used, and gforth has both.)
 
 ## Integer modes
 

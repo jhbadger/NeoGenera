@@ -23,6 +23,7 @@ while read -r lang name args; do
   else
     case $lang in
       oberon)  echo 'no native Oberon-07 compiler is assumed: skipped'; continue ;;
+      forth)   echo 'no native Forth is assumed (try gforth by hand): skipped'; continue ;;
       c)       $CC -O2 -o build/c-$name c/$name.c -lm || continue
                res=$( { time ./build/c-$name $args; } 2>&1 ) ;;
       fortran) $FC -O2 -o build/f-$name fortran/$name.f || continue

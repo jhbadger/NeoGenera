@@ -26,3 +26,11 @@ oberon  sieve   1000000 180
 oberon  nbody   4500000
 oberon  mandel  2900
 oberon  matmul  700
+# Forth: smaller sizes -- its world is 16 MB (a byte of data space costs a word of Lisp heap), so matmul stops near N=300 and the
+# sieve at 1,000,000, and the threaded-code VM is slower per operation than compiled Lisp.  The programs still agree with the
+# other languages at equal sizes (checked at fib 25, sieve 100000 5, mandel 100, matmul 60/200, nbody 1000).
+forth   fib     30
+forth   sieve   1000000 2
+forth   nbody   10000
+forth   mandel  100
+forth   matmul  100

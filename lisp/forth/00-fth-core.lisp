@@ -303,11 +303,29 @@ point makes a double-cell number."
       (let ((x (float r 1d0))) (if neg (- x) x)))))
 
 (defun %fth-f64@ (f a)
+  "The double-float stored at address A (little-endian IEEE-754 binary64)."
   (%fth-check f a 8)
-  (let ((m (fth-mem f)) (b 0)) (dotimes (i 8) (setq b (+ b (ash (aref m (+ a i)) (* 8 i))))) (%fth-ieee-decode b 52 11)))
+  (let* ((m (fth-mem f))
+         (lo (+ (aref m a) (ash (aref m (+ a 1)) 8) (ash (aref m (+ a 2)) 16) (ash (aref m (+ a 3)) 24)))
+         (hi (+ (aref m (+ a 4)) (ash (aref m (+ a 5)) 8) (ash (aref m (+ a 6)) 16) (ash (aref m (+ a 7)) 24)))
+         (e (logand (ash hi -20) 2047)))
+    (if (and (> e 0) (< e 2047))
+        ;; a normal number: the significand with its hidden bit, scaled exactly
+        (let ((x (scale-float (float (+ (ash (logior (logand hi #xFFFFF) #x100000) 32) lo) 1d0) (- e 1075))))
+          (if (logbitp 31 hi) (- x) x))
+        (%fth-ieee-decode (+ lo (ash hi 32)) 52 11))))
+
 (defun %fth-f64! (f a x)
+  "Store the double-float X at address A."
   (%fth-check f a 8)
-  (let ((m (fth-mem f)) (b (%fth-ieee-encode x 52 11))) (dotimes (i 8) (setf (aref m (+ a i)) (logand (ash b (* -8 i)) 255)))))
+  (let ((bits (if (and (floatp x) (/= x 0d0) (< (abs x) 1.7976931348623157d308) (>= (abs x) 2.2250738585072014d-308))
+                  (multiple-value-bind (mant ex sign) (integer-decode-float x)
+                    ;; mant has 53 bits for a normal double
+                    (logior (if (< sign 0) (ash 1 63) 0) (ash (+ ex 1075) 52) (logand mant #xFFFFFFFFFFFFF)))
+                  (%fth-ieee-encode x 52 11)))
+        (m (fth-mem f)))
+    (dotimes (i 8) (setf (aref m (+ a i)) (logand (ash bits (* -8 i)) 255)))))
+
 (defun %fth-f32@ (f a)
   (%fth-check f a 4)
   (let ((m (fth-mem f)) (b 0)) (dotimes (i 4) (setq b (+ b (ash (aref m (+ a i)) (* 8 i))))) (%fth-ieee-decode b 23 8)))
