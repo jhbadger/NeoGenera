@@ -21,3 +21,8 @@ fortran sieve   1000000 180
 fortran nbody   4500000
 fortran mandel  2900
 fortran matmul  700
+oberon  fib     42
+oberon  sieve   1000000 180
+oberon  nbody   4500000
+oberon  mandel  2900
+oberon  matmul  700

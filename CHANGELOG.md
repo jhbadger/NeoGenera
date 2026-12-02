@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **Oberon benchmarks.** `bench/compare/oberon/` has the five kernels (fib, sieve, nbody, mandel, matmul) in Oberon-07, run by `run-all.sh neogenera oberon`; sizes in
+  `sizes.txt`. `fib`, `sieve` and `matmul` agree with the other languages; `nbody` and `mandel` use Oberon's single-precision `REAL` and so differ in the later digits.
+
 * **The Oberon Tool Kit.** Oberon-07 (Wirth's revised Oberon) compiled into Lisp, after the Pascal Tool Kit and checked against Wirth's
   *Programming in Oberon*: all its examples run (`examples/oberon/`: the gcd, power and harmonic commands, the tables of powers of 2, fractions
   and primes, arrays, procedures, recursion, queens, postfix, the buffer in two implementations, the cross reference generator, files and

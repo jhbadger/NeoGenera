@@ -1,7 +1,7 @@
 # NeoGenera cross-language benchmarks
 
 Five kernels, each written in Lisp, Pascal, C and FORTRAN 77, with identical results in every language
-(checked bit-for-bit: same prime counts, iteration counts, matrix checksums and n-body energies).
+(checked bit-for-bit: same prime counts, iteration counts, matrix checksums and n-body energies), and in Oberon-07 (see "Oberon" below).
 
 | kernel | what it stresses |
 |---|---|
@@ -55,6 +55,19 @@ is excluded natively. Native programs take from a fraction of a second to a few 
   the environment variable `BENCH_ARGS` (falling back to the trailing integers of `*posix-argv*`), each program prints an `ARGS ...`
   line, and `run-all.sh native lisp` marks a run `FAILED` when that line differs from `sizes.txt`. If in doubt:
   `echo '(print sb-ext:*posix-argv*)' > /tmp/a.lisp; sbcl --script /tmp/a.lisp 1 2`.
+
+## Oberon
+
+`oberon/*.mod` are the same five kernels in Oberon-07 (`fib.mod` is module `Fib`, started with `Oberon.Call Fib.Run 42 ~`: the parameters follow the
+command and are read with a `Texts.Scanner`, output goes through `Texts`). `run-all.sh neogenera oberon` runs them at the sizes of `sizes.txt`.
+No native Oberon compiler is assumed, so `run-all.sh native` skips them and `compare.py` shows `-` for their native time.
+
+- `fib`, `sieve` and `matmul` print the same results as the other languages (`matmul` sums its checksum in INTEGERs, exact below 2^31).
+- **`nbody` and `mandel` do not.** Oberon-07's `REAL` is a 32-bit single (there is no `LONGREAL`), and NeoGenera rounds every `REAL` operation to 24
+  bits, so the energies and Mandelbrot counts differ in the later digits (e.g. `mandel 200`: 10329 points inside against 10331 in double precision).
+  They do the same work, but their results are not comparable bit for bit.
+- Because of that rounding (Veltkamp split after each operation) the float kernels are much slower than the double-precision Pascal ones:
+  on the sizes of `sizes.txt`, Oberon `fib` 7.9 s, `sieve` 2.5 s, `matmul` 21 s, `nbody` 44 s, `mandel` 66 s (aarch64 sandbox VM, native code on).
 
 ## Native code (JIT)
 

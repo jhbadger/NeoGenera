@@ -22,6 +22,7 @@ while read -r lang name args; do
     res=$(./run-neogenera.sh "$lang" "$name" $args 2>&1)
   else
     case $lang in
+      oberon)  echo 'no native Oberon-07 compiler is assumed: skipped'; continue ;;
       c)       $CC -O2 -o build/c-$name c/$name.c -lm || continue
                res=$( { time ./build/c-$name $args; } 2>&1 ) ;;
       fortran) $FC -O2 -o build/f-$name fortran/$name.f || continue
