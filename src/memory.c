@@ -523,8 +523,32 @@ static void verify_old_generation(void) {
 #include <time.h>
 static double now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
 
+/* ---- statistics: every collection is timed (two clock reads, negligible next to a collection) so that Lisp can
+   tell whether pauses explain a sluggish system: totals, the longest pause and a ring of the most recent ones. */
+static double gc_ms_minor, gc_ms_major, gc_ms_max;
+static GcEvent gc_ring[GC_RING];
+static size_t gc_ring_n;                /* collections recorded so far (the ring holds the last GC_RING) */
+
+static void gc_record(int major, double t0, size_t before, size_t after) {
+  double t1 = now_ms(), ms = t1 - t0;
+  if (major) gc_ms_major += ms; else gc_ms_minor += ms;
+  if (ms > gc_ms_max) gc_ms_max = ms;
+  GcEvent *e = &gc_ring[gc_ring_n % GC_RING];
+  e->major = major; e->ms = ms; e->end_ms = t1; e->before = before; e->after = after;
+  gc_ring_n++;
+}
+
+void gc_stats(double *minor_ms, double *major_ms, double *max_ms) { *minor_ms = gc_ms_minor; *major_ms = gc_ms_major; *max_ms = gc_ms_max; }
+
+int gc_history(GcEvent *out, int max, double *now) {    /* newest first; returns how many */
+  int n = 0;
+  *now = now_ms();
+  for (size_t i = gc_ring_n; i > 0 && n < max && gc_ring_n - i < GC_RING; i--) out[n++] = gc_ring[(i - 1) % GC_RING];
+  return n;
+}
+
 static void gc_major(void) {
-  double t0 = gc_verbose ? now_ms() : 0;
+  double t0 = now_ms();
   gc_count++; gc_major_count++;
   size_t before = heap_bytes_used();
   int to = 1 - cur;
@@ -547,6 +571,7 @@ static void gc_major(void) {
   set_triggers(live_o, live_c);
   major_pending = 0;
   gc_pending = gc_stress ? 1 : 0;
+  gc_record(1, t0, before, live_o + live_c);
   if (gc_verbose)
     fprintf(stderr, "[gc %zu (major): %zuK -> %zuK, %.1f ms]\n", gc_count, before >> 10, (live_o + live_c) >> 10, now_ms() - t0);
 }
@@ -559,7 +584,7 @@ static void gc_minor(void) {
     return;
   }
   if (gc_verify) verify_old_generation();
-  double t0 = gc_verbose ? now_ms() : 0;
+  double t0 = now_ms();
   gc_count++; gc_minor_count++;
   size_t before = n_o_used + n_c_used;
   Obj *oscan = o_hp, *cscan = c_hp;
@@ -586,6 +611,7 @@ static void gc_minor(void) {
   if (o_hp > o_trigger || c_hp > c_trigger) major_pending = 1;
   gc_pending = (gc_stress || major_pending) ? 1 : 0;
   if (gc_stress && gc_minor_count % 64 == 0) major_pending = 1;     /* stress both kinds */
+  gc_record(0, t0, before, (size_t)(((char *)o_hp - (char *)oscan) + ((char *)c_hp - (char *)cscan)));
   if (gc_verbose)
     fprintf(stderr, "[gc %zu (minor): %zuK promoted of %zuK, %.2f ms]\n", gc_count,
             (size_t)(((char *)o_hp - (char *)oscan) + ((char *)c_hp - (char *)cscan)) >> 10, before >> 10, now_ms() - t0);

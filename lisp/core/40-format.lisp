@@ -17,10 +17,12 @@
 (defun %time-it (thunk)
   (let* ((start (get-internal-real-time))
          (gcs (%gc-count))
+         (gc-ms (let ((s (%gc-stats))) (+ (third s) (fourth s))))
          (r (multiple-value-list (funcall thunk)))
          (us (- (get-internal-real-time) start)))
-    (format *error-output* "~&; Evaluation took ~D.~3,'0D seconds (~D GCs)~%"
-            (floor us 1000000) (floor (mod us 1000000) 1000) (- (%gc-count) gcs))
+    (format *error-output* "~&; Evaluation took ~D.~3,'0D seconds (~D GCs, ~,1F ms in GC)~%"
+            (floor us 1000000) (floor (mod us 1000000) 1000) (- (%gc-count) gcs)
+            (- (let ((s (%gc-stats))) (+ (third s) (fourth s))) gc-ms))
     (values-list r)))
 
 ;;; ---- streams and file I/O -------------------------------------------------------

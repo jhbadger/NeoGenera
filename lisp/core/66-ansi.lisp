@@ -1480,11 +1480,57 @@ another array is left alone and a new one returned."
 (defun short-site-name () "The short name of this site: not known, so NIL." nil)
 (defun long-site-name () "The long name of this site: not known, so NIL." nil)
 
-(defun room (&optional (x :default))
-  "Print how memory is used."
-  (declare (ignore x))
-  (format t "~&Heap: ~S~%Collections so far: ~D~%" (%heap-info) (%gc-count))
+(defun gc-statistics ()
+  "A property list describing the garbage collector: :collections, :minor and :major (counts), :minor-ms, :major-ms
+and :gc-ms (total milliseconds spent collecting), :longest-ms (the longest single pause), :heap-bytes (in use now),
+:semispace-bytes (the size of each old-generation space) and :recent-gc-percent (the share of wall time spent
+collecting over the span of the recorded recent collections, or NIL when there are none)."
+  (destructuring-bind (minor major minor-ms major-ms longest) (%gc-stats)
+    (destructuring-bind (obj cons semi count) (%heap-info)
+      (list :collections count :minor minor :major major :minor-ms minor-ms :major-ms major-ms
+            :gc-ms (+ minor-ms major-ms) :longest-ms longest :heap-bytes (+ obj cons) :semispace-bytes semi
+            :recent-gc-percent (%recent-gc-percent (%gc-history))))))
+
+(defun %recent-gc-percent (history)
+  (when history
+    (let* ((oldest (car (last history))) (span-ms (+ (* 1000 (third oldest)) (second oldest))))
+      (if (> span-ms 0) (/ (* 100.0 (reduce #'+ (mapcar #'second history))) span-ms) 0.0))))
+
+(defun gc-history (&optional (n 64))
+  "The most recent N (at most 64) collections, newest first, each a property list: :kind (:minor or :major), :ms (the
+pause), :seconds-ago (since it finished), :before-bytes and :after-bytes (for a minor collection, the nursery bytes
+before and the bytes promoted; for a major one, the heap before and the live data after)."
+  (let ((h (%gc-history)) (out nil) (i 0))
+    (loop while (and h (< i n))
+          do (destructuring-bind (majorp ms ago before after) (car h)
+               (setq out (cons (list :kind (if majorp :major :minor) :ms ms :seconds-ago ago :before-bytes before :after-bytes after) out)))
+             (setq h (cdr h) i (+ i 1)))
+    (nreverse out)))
+
+(defun %kb (n) (format nil "~:DK" (floor n 1024)))
+
+(defun show-gc-status (&optional (stream *standard-output*) (recent 10))
+  "Print the garbage collector's state: heap use, collections, time spent collecting, the longest pause, the recent
+GC load, and the RECENT most recent collections."
+  (let ((s (gc-statistics)))
+    (format stream "~&Heap in use ~A (each old space ~A)~%" (%kb (getf s :heap-bytes)) (%kb (getf s :semispace-bytes)))
+    (format stream "Collections ~D: ~D minor (~,1F ms), ~D major (~,1F ms); ~,1F ms in all, longest pause ~,1F ms~%"
+            (getf s :collections) (getf s :minor) (getf s :minor-ms) (getf s :major) (getf s :major-ms)
+            (getf s :gc-ms) (getf s :longest-ms))
+    (let ((h (gc-history)))
+      (when h
+        (format stream "Recent GC load ~,1F% of wall time over the last ~D collections (~,1F s)~%"
+                (getf s :recent-gc-percent) (length h)
+                (let ((o (car (last h)))) (+ (getf o :seconds-ago) (/ (getf o :ms) 1000))))
+        (when (> recent 0) (format stream "~%  Kind    Pause ms   Ago (s)      Before -> After~%"))
+        (dolist (e (subseq h 0 (min recent (length h))))
+          (format stream "  ~5A ~10,2F ~9,1F ~11@A -> ~A~%" (string-downcase (symbol-name (getf e :kind)))
+                  (getf e :ms) (getf e :seconds-ago) (%kb (getf e :before-bytes)) (%kb (getf e :after-bytes)))))))
   (values))
+
+(defun room (&optional (x :default))
+  "Print how memory is used and what the garbage collector has done (with X true, also the recent collections)."
+  (show-gc-status *standard-output* (if (eq x t) 10 0)))
 
 (defun ed (&optional x)
   "Edit X (a pathname, string or function name) in the editor, when the window system is running."

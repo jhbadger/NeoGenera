@@ -692,6 +692,26 @@ PRIM(p_heap_info) {
   return cons(FIX((SObj)o), cons(FIX((SObj)c), cons(FIX((SObj)sm), cons(FIX((SObj)gc_count), NIL))));
 }
 PRIM(p_heap_used) { UNUSED_ARGS; return FIX((SObj)heap_bytes_used()); }
+PRIM(p_gc_stats) {
+  /* (%gc-stats) -> (minor-count major-count minor-ms major-ms longest-ms) ; times as floats */
+  UNUSED_ARGS; double mi, ma, mx; gc_stats(&mi, &ma, &mx);
+  Obj r = cons(make_flonum(mx), NIL); r = cons(make_flonum(ma), r); r = cons(make_flonum(mi), r);
+  r = cons(FIX((SObj)gc_major_count), r); return cons(FIX((SObj)gc_minor_count), r);
+}
+PRIM(p_gc_history) {
+  /* (%gc-history) -> list, newest first, of (majorp ms seconds-ago bytes-before bytes-after) */
+  UNUSED_ARGS; GcEvent ev[GC_RING]; double now; int n = gc_history(ev, GC_RING, &now);
+  Obj r = NIL;                                   /* (allocation never collects, so these raw locals are safe) */
+  for (int i = n - 1; i >= 0; i--) {
+    Obj e = cons(FIX((SObj)ev[i].after), NIL);
+    e = cons(FIX((SObj)ev[i].before), e);
+    e = cons(make_flonum((now - ev[i].end_ms) / 1000.0), e);
+    e = cons(make_flonum(ev[i].ms), e);
+    e = cons(BOOL(ev[i].major), e);
+    r = cons(e, r);
+  }
+  return r;
+}
 PRIM(p_exit) {
   int code = (argc > 0 && FIXP(argv[0])) ? (int)UNFIX(argv[0]) : 0;
   fflush(stdout); fflush(stderr);
@@ -810,7 +830,7 @@ void init_prims_core(void) {
   defprim("%STREAM-POSITION", p_stream_position, 1, 1); defprim("%UTF8-ENCODE", p_utf8_encode, 1, 1);
   defprim_mv("%UTF8-DECODE", p_utf8_decode, 2, 2);
   defprim("GC", p_gc, 0, 0); defprim("%GC-STRESS", p_gc_stress, 1, 1); defprim("%GC-COUNT", p_gc_count, 0, 0); defprim("%HEAP-INFO", p_heap_info, 0, 0);
-  defprim("%HEAP-USED", p_heap_used, 0, 0);
+  defprim("%HEAP-USED", p_heap_used, 0, 0); defprim("%GC-STATS", p_gc_stats, 0, 0); defprim("%GC-HISTORY", p_gc_history, 0, 0);
   defprim("EXIT", p_exit, 0, 1); defprim("QUIT", p_exit, 0, 1);
   defprim("GET-INTERNAL-REAL-TIME", p_real_time, 0, 0); defprim("GET-UNIVERSAL-TIME", p_universal_time, 0, 0); defprim_mv("%LOCAL-OFFSET", p_local_offset, 1, 1);
   defprim("SLEEP", p_sleep, 1, 1); defprim("GETENV", p_getenv, 1, 1); defprim("%COMMAND-LINE", p_command_line, 0, 0);

@@ -220,6 +220,11 @@ void  gc_full(void);                            /* a full (major) collection */
 void  gc_check(void);                           /* safe point: a minor collection when the nursery is full */
 extern int    gc_pending, gc_stress, gc_verbose, gc_verify;
 extern size_t gc_count, gc_minor_count, gc_major_count;
+/* GC statistics: every collection is timed; the last GC_RING are kept (see %GC-STATS, %GC-HISTORY) */
+#define GC_RING 64
+typedef struct { int major; double ms, end_ms; size_t before, after; } GcEvent;   /* end_ms: monotonic clock */
+void  gc_stats(double *minor_ms, double *major_ms, double *max_ms);
+int   gc_history(GcEvent *out, int max, double *now_ms);
 /* Weak objects (T_WEAK): slots (mode key value).  The collector does not trace KEY and VALUE; after each collection
    it decides, by MODE, which to keep (an ephemeron keeps VALUE only while KEY is otherwise reachable) and breaks the
    rest: a broken object's mode becomes WK_BROKEN (or WK_FIRED for a finalizer) and its key NIL. */

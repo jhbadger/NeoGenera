@@ -104,6 +104,22 @@ Rules for evaluator-level C code:
 3. Non-local exits restore `nroots`, `vsp`, `vfp` and the special-binding height from the
    target `Frame`.
 
+## Watching the collector
+
+Every collection is timed (two `clock_gettime` calls). `memory.c` keeps the total milliseconds of minor and major
+collections, the longest pause, and a ring of the last 64 collections (`GcEvent`: kind, pause, finish time, bytes
+before and after). The primitives `%GC-STATS` and `%GC-HISTORY` expose them; on the Lisp side:
+
+* `(gc-statistics)` — a plist of counts, total and longest pause, heap use and `:recent-gc-percent` (the share of wall
+  time spent collecting over the span the ring covers);
+* `(gc-history &optional n)` — the recent collections, newest first;
+* `(show-gc-status)` / the `:Show GC Status` command / `(room t)` — a printed summary with the recent pauses;
+* `time` reports the milliseconds spent in GC as well as the number of collections;
+* Peek's Memory mode (`:Peek Memory`) shows the same figures, updated every second.
+
+`--gc-verbose` still prints one line per collection on stderr (useful with `--no-toplevel`; under the window system
+it would scribble on the screen).
+
 ## Verification tools
 
 * `--gc-stress` makes every safe point collect. The whole Lisp suite passes under it

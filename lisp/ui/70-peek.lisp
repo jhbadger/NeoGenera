@@ -78,6 +78,21 @@
     (format out "    In use       ~12@A~%" (%kbytes (+ obj cons)))
     (format out "    Collections  ~12@A~%" gcs))
   (terpri out)
+  (let ((s (gc-statistics)) (h (gc-history 6)))
+    (with-style (out :bold) (format out "  Garbage collector~%"))
+    (format out "    Minor        ~12@A  ~,1F ms~%" (getf s :minor) (getf s :minor-ms))
+    (format out "    Major        ~12@A  ~,1F ms~%" (getf s :major) (getf s :major-ms))
+    (format out "    Longest      ~12,1F ms~%" (getf s :longest-ms))
+    (when (getf s :recent-gc-percent)
+      (format out "    Recent load  ~11,1F%~%" (getf s :recent-gc-percent)))
+    (when h
+      (with-style (out :dim) (format out "    Last: "))
+      (dolist (e h)
+        (with-style (out (if (eq (getf e :kind) :major) :bold :normal))
+          (format out "~A ~,1Fms " (if (eq (getf e :kind) :major) "MAJOR" "minor") (getf e :ms))))
+      (with-style (out :dim) (format out "(~,1Fs ago)" (getf (car h) :seconds-ago)))
+      (terpri out)))
+  (terpri out)
   (with-style (out :bold) (format out "  System~%"))
   (format out "    Packages     ~12@A~%" (length (list-all-packages)))
   (format out "    Generic fns  ~12@A~%" (length *generic-functions*))
@@ -177,6 +192,9 @@
 
 (define-command (show-processes :documentation "List the processes") ()
   (show-processes))
+
+(define-command (show-gc-status :documentation "Show the garbage collector's state: heap, pauses, recent collections") ()
+  (show-gc-status))
 
 (define-command (kill-process :documentation "Kill a process (by name or id)") ((name word :prompt "Process"))
   (let ((p (find-process name)))

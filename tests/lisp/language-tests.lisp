@@ -345,6 +345,34 @@
       (dotimes (i 3) (list i))
       (is-equal '(:finalized) (car box)))))
 
+(deftest gc-statistics
+  (let* ((s0 (gc-statistics)) (n0 (getf s0 :collections)) (maj0 (getf s0 :major)) (ms0 (getf s0 :gc-ms)))
+    (gc)
+    (let* ((s (gc-statistics)) (h (gc-history)))
+      (is-equal (+ n0 1) (getf s :collections))
+      (is-equal (+ maj0 1) (getf s :major))
+      (is-equal (getf s :collections) (+ (getf s :minor) (getf s :major)))
+      (is (>= (getf s :gc-ms) ms0))
+      (is (>= (getf s :longest-ms) (getf (car h) :ms)))
+      (is (realp (getf s :recent-gc-percent)))
+      (is (<= (length h) 64))
+      (is-equal :major (getf (car h) :kind))                 ; newest first
+      (is (< (getf (car h) :seconds-ago) 5))
+      (is (every (lambda (e) (and (member (getf e :kind) '(:minor :major)) (>= (getf e :ms) 0)
+                                  (integerp (getf e :before-bytes)) (integerp (getf e :after-bytes))))
+                 h))
+      (is-equal 2 (length (gc-history 2)))))
+  (dotimes (i 200000) (cons i i))                            ; some minor collections
+  (is (find :minor (gc-history) :key (lambda (e) (getf e :kind))))
+  (let ((text (with-output-to-string (*standard-output*) (show-gc-status *standard-output* 3))))
+    (is (search "longest pause" text))
+    (is (search "Pause ms" text)))
+  (let ((text (with-output-to-string (*standard-output*) (room))))
+    (is (search "Heap in use" text))
+    (is (not (search "Pause ms" text))))
+  (let ((text (let ((*error-output* (make-string-output-stream))) (time (gc)) (get-output-stream-string *error-output*))))
+    (is (search "ms in GC" text))))
+
 ;;; ---- CLOS ---------------------------------------------------------------------------------------------
 
 (defclass cl-shared () ((count :allocation :class :initform 0 :accessor cl-count) (own :initarg :own :accessor cl-own)))
