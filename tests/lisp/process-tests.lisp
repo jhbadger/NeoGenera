@@ -43,13 +43,17 @@
 (defvar *pt-b* 0)
 
 (deftest process-preemption
-  ;; two processes in endless loops both make progress, and the initial process gets the processor back
+  ;; two processes in endless loops both make progress, and the initial process gets the processor back (it could
+  ;; not see the counters grow otherwise).  Wait for the progress rather than for a fixed time: under GC stress with
+  ;; ASan every iteration collects, so a loop may count only a few dozen in 0.2 s.
   (setq *pt-a* 0 *pt-b* 0)
-  (let ((pa (process-run-function "Loop A" (lambda () (loop (setq *pt-a* (+ *pt-a* 1))))))
-        (pb (process-run-function "Loop B" (lambda () (loop (setq *pt-b* (+ *pt-b* 1)))))))
+  (let* ((goal (* 10 *pt-scale*))                                       ; 1000, or 10 under NG_STRESS
+         (pa (process-run-function "Loop A" (lambda () (loop (setq *pt-a* (+ *pt-a* 1))))))
+         (pb (process-run-function "Loop B" (lambda () (loop (setq *pt-b* (+ *pt-b* 1)))))))
     (sleep 0.2)
-    (is (> *pt-a* 1000))
-    (is (> *pt-b* 1000))
+    (is (%wait-until (lambda () (and (> *pt-a* goal) (> *pt-b* goal))) 30))
+    (is (> *pt-a* goal))
+    (is (> *pt-b* goal))
     (is (> (process-run-time pa) 0.0))
     (process-kill pa) (process-kill pb)
     (is (%wait-until (lambda () (not (or (process-active-p pa) (process-active-p pb))))))

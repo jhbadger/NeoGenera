@@ -346,23 +346,29 @@
       (is-equal '(:finalized) (car box)))))
 
 (deftest gc-statistics
-  (let* ((s0 (gc-statistics)) (n0 (getf s0 :collections)) (maj0 (getf s0 :major)) (ms0 (getf s0 :gc-ms)))
-    (gc)
-    (let* ((s (gc-statistics)) (h (gc-history)))
-      (is-equal (+ n0 1) (getf s :collections))
-      (is-equal (+ maj0 1) (getf s :major))
-      (is-equal (getf s :collections) (+ (getf s :minor) (getf s :major)))
-      (is (>= (getf s :gc-ms) ms0))
-      (is (>= (getf s :longest-ms) (getf (car h) :ms)))
-      (is (realp (getf s :recent-gc-percent)))
-      (is (<= (length h) 64))
-      (is-equal :major (getf (car h) :kind))                 ; newest first
-      (is (< (getf (car h) :seconds-ago) 5))
-      (is (every (lambda (e) (and (member (getf e :kind) '(:minor :major)) (>= (getf e :ms) 0)
-                                  (integerp (getf e :before-bytes)) (integerp (getf e :after-bytes))))
-                 h))
-      (is-equal 2 (length (gc-history 2)))))
-  (dotimes (i 200000) (cons i i))                            ; some minor collections
+  ;; Under GC stress (NG_STRESS=1, --gc-stress) every safe point collects, so counts only grow: exact checks then
+  ;; become lower bounds, the collection just run need not be the newest, and the consing loop is short.
+  (let* ((stress (getenv "NG_STRESS"))
+         (s0 (gc-statistics)) (n0 (getf s0 :collections)) (maj0 (getf s0 :major)) (ms0 (getf s0 :gc-ms)))
+    (flet ((at-least (expected got) (if stress (>= got expected) (= got expected))))
+      (gc)
+      (let* ((s (gc-statistics)) (h (gc-history)))
+        (is (at-least (+ n0 1) (getf s :collections)))
+        (is (at-least (+ maj0 1) (getf s :major)))
+        (is (at-least (+ (getf s :minor) (getf s :major)) (getf s :collections)))
+        (is (>= (getf s :gc-ms) ms0))
+        (is (>= (getf s :longest-ms) (getf (car h) :ms)))
+        (is (realp (getf s :recent-gc-percent)))
+        (is (<= (length h) 64))
+        (if stress
+            (is (find :major h :key (lambda (e) (getf e :kind))))
+            (is-equal :major (getf (car h) :kind)))              ; newest first
+        (is (< (getf (car h) :seconds-ago) 5))
+        (is (every (lambda (e) (and (member (getf e :kind) '(:minor :major)) (>= (getf e :ms) 0)
+                                    (integerp (getf e :before-bytes)) (integerp (getf e :after-bytes))))
+                   h))
+        (is-equal 2 (length (gc-history 2)))))
+    (dotimes (i (if stress 200 200000)) (cons i i)))           ; some minor collections
   (is (find :minor (gc-history) :key (lambda (e) (getf e :kind))))
   (let ((text (with-output-to-string (*standard-output*) (show-gc-status *standard-output* 3))))
     (is (search "longest pause" text))
