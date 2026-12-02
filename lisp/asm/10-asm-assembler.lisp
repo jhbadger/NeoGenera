@@ -289,7 +289,7 @@ being :NEXT, :BOTH (a conditional jump), :JUMP or :END."
          (%asm-need ins types 1)
          (%asm-require ins :cons (car types) unsafe "(chktype cons)")
          (nxt (cons :any (cdr types))))
-        ((:not :sqrt :zerop :float1) (%asm-need ins types 1) (nxt (cons :any (cdr types))))
+        ((:not :sqrt :zerop :float1 :round32) (%asm-need ins types 1) (nxt (cons :any (cdr types))))
         (t
          (cond
            ((member k *asm-any-binary*)

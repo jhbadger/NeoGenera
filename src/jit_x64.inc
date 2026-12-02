@@ -827,7 +827,7 @@ static int lazy_op(int op) {
   case OP_ADDFX: case OP_SUBFX: case OP_MULFX: case OP_INCFX: case OP_DECFX: case OP_LTFX: case OP_GTFX: case OP_LEFX: case OP_GEFX:
   case OP_NUMEQFX: case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX:
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
-  case OP_FIXTOFL: case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: case OP_SVSET: case OP_SVSETX: case OP_CASET:
+  case OP_FIXTOFL: case OP_ROUND32: case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: case OP_SVSET: case OP_SVSETX: case OP_CASET:
   case OP_AREF2: case OP_ASET2: case OP_WRAP: case OP_IXCHK: case OP_CHKUNDEF: case OP_DVREF: case OP_DVSET: case OP_AREF2F:
   case OP_DVREFX: case OP_DVSETX: case OP_AREF2FX: case OP_CHKTYPE:
     return 1;
@@ -924,6 +924,11 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
     return flonum_binary(ip, op, pc, next);
   case OP_FIXTOFL: lazy_begin(1); opnd(RAX, 0); sar_i(RAX, 3); cvtsi2sd(0, RAX); flo_result(1, pc, next); break;
+  case OP_ROUND32:                                                  /* ( x -- r ): the flonum x (checked before it by the compiler) rounded to single */
+    lazy_begin(1); fopnd(0, 0, RAX);
+    sse_rr(0xF2, 0x5A, 0, 0);                                       /* cvtsd2ss xmm0, xmm0 */
+    sse_rr(0xF3, 0x5A, 0, 0);                                       /* cvtss2sd xmm0, xmm0 */
+    flo_result(1, pc, next); break;
   case OP_SVREF: case OP_SVREFX: case OP_CAREF: case OP_CAREFAGG: return emit_svref(ip, op, pc, next);
   case OP_SVSET: case OP_SVSETX: case OP_CASET: emit_svset(op, pc, next); break;
   case OP_AREF2: emit_aref2(pc, next, 0); break;

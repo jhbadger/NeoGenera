@@ -63,10 +63,9 @@ for a REAL is an error."
     hi))
 
 (defmacro %osf (form)
-  "FORM, a double-float expression, rounded to single precision: the inline, typed form of %OSINGLE (Veltkamp's splitting,
-which the compiler turns into float instructions), with no overflow check."
-  (let ((x (gensym "X")) (c (gensym "C")))
-    `(let* ((,x (the double-float ,form)) (,c (* 536870913d0 ,x))) (the double-float (- ,c (- ,c ,x))))))
+  "FORM, a double-float expression, rounded to single precision: the inline, typed form of %OSINGLE (the ROUND32 instruction), with
+no overflow check (a result too large for a REAL becomes an infinity)."
+  `(%round32 (the double-float ,form)))
 
 (defun %ofdiv (a b)
   "A / B for REALs."

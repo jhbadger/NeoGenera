@@ -443,6 +443,7 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(div)` | `( a b -- q )` | A / B: two flonums with a non-zero divisor are divided inline, everything else (ratios, errors, complex numbers) calls /. |
 | `(sqrt)` | `( x -- r )` | The square root of X: a non-negative flonum inline, everything else (negative numbers give a complex result) calls SQRT. |
 | `(zerop)` | `( x -- bool )` | T if X is zero: fixnums and flonums inline, everything else calls ZEROP. |
+| `(round32)` | `( x -- r )` | The flonum X rounded to the nearest single-precision value (and widened to a double again): inline for a flonum (native code: two conversion instructions), everything else calls %ROUND32.  Used by the Oberon toolkit's REAL arithmetic. |
 | `(float1)` | `( x -- f )` | X as a flonum: a flonum is left alone, a fixnum converted inline, everything else calls FLOAT. |
 | `(float2)` | `( x proto -- f )` | FLOAT with a prototype, which the library ignores: as FLOAT1, dropping PROTO. |
 | `(dvref)` | `( v i -- x )` | Element I of a float vector (an array specialised to double-float): a simple one and a subscript in range inline, else AREF.  The result is always a float (an element that is not one is a type error). |

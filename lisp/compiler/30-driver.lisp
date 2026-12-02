@@ -134,6 +134,11 @@ not an integer in range is passed to FUNCTION with LO, HI and NAME, which signal
 toolkits check every subscript through this; with literal bounds the compiler turns it into the IXCHK instruction."
   (if (and (typep value 'fixnum) (>= value lo) (or (null hi) (<= value hi))) (- value lo) (funcall function value lo hi name)))
 
+(defun %round32 (x)
+  "The real X rounded to the nearest single-precision value, as a double float (Veltkamp's splitting; no overflow check).  The ROUND32
+instruction does this inline for a flonum; the Oberon toolkit's REAL arithmetic uses it."
+  (let* ((x (if (typep x 'double-float) x (float x 1d0))) (c (* 536870913d0 x))) (- c (- c x))))
+
 (defun %chk-undefined (value marker function name)
   "VALUE, unless it is MARKER (a toolkit's \"no value yet\" symbol): then FUNCTION is called with NAME to signal the error.
 The C, Pascal and Fortran toolkits read every variable through this; the compiler turns a call whose last three

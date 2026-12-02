@@ -204,6 +204,10 @@
            (sp-arith (if (eq name '1+) '+ '-) a ta (list :const 1) (list :int 1 1) fx)
            (values nil nil)))
       ((< > <= >= =) (if (= n 2) (sp-compare name a ta b tb) (values nil nil)))
+      (%round32 ;; the ROUND32 instruction takes a flonum (the native code does not test it), so an operand of unknown type is checked first
+       (if (= n 1)
+           (values (list :op (list :round32) (if (eq ta :flonum) a (sp-check-node :flonum a))) :flonum)
+           (values nil nil)))
       (/ (let ((fl (and (= n 2) (sp-float-operands a ta b tb))))
            (if fl (values (list :op (list :divfl) (car fl) (cdr fl)) :flonum) (values nil nil))))
       ((logand logior logxor)

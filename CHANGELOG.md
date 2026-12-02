@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **`ROUND32` instruction.** A flonum rounded to single precision (`(double)(float)x`), in the interpreter, the aarch64 and x86-64 native code (a typed float
+  instruction: it takes and leaves an unboxed double) and the x86-64 emulator; the compiler emits it for `%round32` on a double (checked first when its type is
+  unknown), `defasm` has it as `(round32)`. The Oberon toolkit's `REAL` arithmetic uses it after every operation: the Oberon `mandel` benchmark
+  (2900) goes from 66 s to 5.8 s, `nbody` from 44 s to 7.4 s, `matmul` from 21 s to 5.5 s, with identical results. No overflow check: a result too large for a
+  `REAL` becomes an infinity. Test `vm-round32-instruction`.
+
 * **Oberon benchmarks.** `bench/compare/oberon/` has the five kernels (fib, sieve, nbody, mandel, matmul) in Oberon-07, run by `run-all.sh neogenera oberon`; sizes in
   `sizes.txt`. `fib`, `sieve` and `matmul` agree with the other languages; `nbody` and `mandel` use Oberon's single-precision `REAL` and so differ in the later digits.
 

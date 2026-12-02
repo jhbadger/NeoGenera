@@ -280,6 +280,15 @@
       vstack[vsp - 1] = r;
       break;
     }
+    case OP_ROUND32: {                                  /* ( x -- r ): a flonum rounded to single precision */
+      Obj x = vstack[vsp - 1];
+      if (FLONUMP(x)) { OUT(); vstack[vsp - 1] = make_flonum_fast((double)(float)flonum_value_i(x)); break; }
+      fr->pc = pc; OUT();
+      r = slow_call("%ROUND32", 1);
+      RELOAD();
+      vstack[vsp - 1] = r;
+      break;
+    }
     case OP_ZEROP: {                                    /* ( x -- bool ) */
       Obj x = vstack[vsp - 1];
       if (FIXP(x)) { vstack[vsp - 1] = BOOL(x == FIX(0)); break; }

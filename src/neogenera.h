@@ -559,6 +559,10 @@ enum {
   /* their trusted forms (SAFETY 0 with the array declared): the array is trusted to be a simple float array; the subscripts are still
      checked (a fixnum in range) and so is a stored value (a float), and anything else takes the slow path of the checked form */
   OP_DVREFX, OP_DVSETX, OP_AREF2FX,
+  /* ROUND32 ( x -- r ): the flonum x rounded to the nearest single-precision value (and widened again): (double)(float)x.  The Oberon toolkit's
+     REAL arithmetic uses it after every operation.  A flonum is rounded inline; anything else calls %ROUND32.  In native code the typed form
+     takes and leaves an unboxed double like the other typed float instructions. */
+  OP_ROUND32,
   OP_COUNT
 };
 /* operand of CHKTYPE */

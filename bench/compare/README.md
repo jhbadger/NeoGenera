@@ -66,9 +66,9 @@ No native Oberon compiler is assumed, so `run-all.sh native` skips them and `com
 - **`nbody` and `mandel` do not.** Oberon-07's `REAL` is a 32-bit single (there is no `LONGREAL`), and NeoGenera rounds every `REAL` operation to 24
   bits, so the energies and Mandelbrot counts differ in the later digits (e.g. `mandel 200`: 10329 points inside against 10331 in double precision).
   They do the same work, but their results are not comparable bit for bit.
-- Every `REAL` operation is rounded to single (a Veltkamp split, inline typed float arithmetic since 2026-12-02; before that a function call, which
-  was about 2.5x slower: `mandel 200` 0.31 s then, 0.12 s now). The float kernels are still slower than the double-precision Pascal ones, which skip
-  the rounding. `fib` 7.9 s, `sieve` 2.5 s and `matmul` 21 s were measured before the change (only `matmul` and the float kernels are affected).
+- Every `REAL` operation is rounded to single with the `ROUND32` instruction (2026-12-02; before that a Veltkamp split in Lisp, first as a function call, then
+  inline). Full-size timings, same VM: `fib` 8.6 s, `sieve` 2.8 s, `nbody` 7.4 s (was 44 s), `mandel` 5.8 s (was 66 s), `matmul` 5.5 s (was 21 s). The
+  float kernels are still slower than the double-precision Pascal ones: they pay one conversion pair per operation.
 
 ## Native code (JIT)
 

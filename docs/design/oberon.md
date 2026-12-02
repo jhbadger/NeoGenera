@@ -27,7 +27,7 @@ File names carry `obn` because `make` names fasls by basename across directories
 
 `INTEGER` is a Lisp integer kept in 32 bits by `%cr-s32` (the C toolkit's wrap function, compiled to the WRAP instruction), so
 arithmetic wraps as on the RISC. `REAL` is a double rounded to a 24-bit significand after every operation (`%osingle`, a
-Veltkamp split: three float operations): rounding a double result of `+ - * / sqrt` to single gives exactly the single
+the `ROUND32` instruction, a conversion to single and back; its Lisp fallback `%round32` is a Veltkamp split): rounding a double result of `+ - * / sqrt` to single gives exactly the single
 result. `CHAR` is an integer 0..255, which makes `ORD`, `CHR` and string comparison free; `SET` is an integer of 32 bits.
 Arrays are simple vectors; a record is a simple vector whose element 0 is its type descriptor (`otd`, with the base type), and
 the fields of an extension follow its base's, so base-type accesses work on extended records. A pointer to a record or array

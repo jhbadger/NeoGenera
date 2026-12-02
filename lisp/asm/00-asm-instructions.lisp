@@ -87,6 +87,7 @@
     (div "" "( a b -- q )" :arith "A / B: two flonums with a non-zero divisor are divided inline, everything else (ratios, errors, complex numbers) calls /.")
     (sqrt "" "( x -- r )" :arith "The square root of X: a non-negative flonum inline, everything else (negative numbers give a complex result) calls SQRT.")
     (zerop "" "( x -- bool )" :compare "T if X is zero: fixnums and flonums inline, everything else calls ZEROP.")
+    (round32 "" "( x -- r )" :arith "The flonum X rounded to the nearest single-precision value (and widened to a double again): inline for a flonum (native code: two conversion instructions), everything else calls %ROUND32.  Used by the Oberon toolkit's REAL arithmetic.")
     (float1 "" "( x -- f )" :arith "X as a flonum: a flonum is left alone, a fixnum converted inline, everything else calls FLOAT.")
     (float2 "" "( x proto -- f )" :arith "FLOAT with a prototype, which the library ignores: as FLOAT1, dropping PROTO.")
     (dvref "" "( v i -- x )" :array "Element I of a float vector (an array specialised to double-float): a simple one and a subscript in range inline, else AREF.  The result is always a float (an element that is not one is a type error).")

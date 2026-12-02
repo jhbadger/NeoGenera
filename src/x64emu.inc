@@ -127,9 +127,9 @@ static void xe_host_call(XCpu *c, uint64_t t) {
 static int xe_exec(XCpu *c, uint64_t sentinel) {
   for (;;) {
     const uint8_t *p = c->ip;
-    int pfx66 = 0, pfxF2 = 0, rex = 0;
+    int pfx66 = 0, pfxF2 = 0, pfxF3 = 0, rex = 0;
     xe_icount++;
-    for (;; ) { if (*p == 0x66) { pfx66 = 1; p++; } else if (*p == 0xF2) { pfxF2 = 1; p++; } else break; }
+    for (;; ) { if (*p == 0x66) { pfx66 = 1; p++; } else if (*p == 0xF2) { pfxF2 = 1; p++; } else if (*p == 0xF3) { pfxF3 = 1; p++; } else break; }
     if ((*p & 0xF0) == 0x40) rex = *p++;
     int w = (rex & 8) != 0, sz = w ? 8 : 4, rexb = (rex & 1) ? 8 : 0;
     uint8_t op = *p++;
@@ -260,6 +260,13 @@ static int xe_exec(XCpu *c, uint64_t sentinel) {
         p = xe_modrm(c, p, rex, &m);
         if (!m.isreg) xe_die(c, "xorpd with a memory operand");
         c->x[m.reg] ^= c->x[m.rm]; break; }
+      case 0x5A: {                                       /* cvtsd2ss (F2) and cvtss2sd (F3), xmm to xmm */
+        if (pfxF2 == pfxF3) xe_die(c, "0F 5A needs exactly one of the F2 and F3 prefixes");
+        p = xe_modrm(c, p, rex, &m);
+        if (!m.isreg) xe_die(c, "cvtsd2ss/cvtss2sd with a memory operand");
+        if (pfxF2) { float f = (float)xe_d(c->x[m.rm]); uint32_t fb; memcpy(&fb, &f, 4); c->x[m.reg] = (c->x[m.reg] & ~(uint64_t)0xFFFFFFFFu) | fb; }
+        else { uint32_t fb = (uint32_t)c->x[m.rm]; float f; memcpy(&f, &fb, 4); c->x[m.reg] = xe_bits((double)f); }
+        break; }
       case 0x2A: {
         if (!pfxF2 || !w) xe_die(c, "cvtsi2sd: only the 64-bit form is used");
         p = xe_modrm(c, p, rex, &m);

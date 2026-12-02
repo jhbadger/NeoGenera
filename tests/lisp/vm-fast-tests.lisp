@@ -818,3 +818,36 @@ begin a := 1.5; b := -2.25; s := 0.0;
     (let ((r (vf-tk-all-modes :fortran f-ok))) (is (stringp r)))
     ;; the float instructions are really used
     (is (search "(THE DOUBLE-FLOAT" (let ((*print-pretty* nil)) (prin1-to-string (c-translate c-ok :package (find-package "COMMON-LISP-USER") :file "x.c" :directory "")))))))
+
+;;; ---- ROUND32: a flonum rounded to single precision (the Oberon toolkit's REAL arithmetic) ----------------------------------
+
+(deftest vm-round32-instruction
+  (let ((r (vf-comp '(lambda (x) (%round32 x))))
+        ;; a typed expression: the operand is known to be a double, the result is used unboxed by the float instructions
+        (poly (vf-comp '(lambda (x y) (declare (type double-float x y)) (%round32 (+ (%round32 (* x y)) (%round32 (- x y)))))))
+        (loop1 (vf-comp '(lambda (n) (declare (type fixnum n))
+                           (let ((s 0d0)) (declare (type double-float s))
+                             (dotimes (i n s) (setq s (%round32 (+ s (%round32 (/ 1d0 (float (+ i 1) 1d0))))))))))))
+    (is (member :round32 (vf-ops r))) (is (member :round32 (vf-ops poly)))
+    (vf-both-modes
+     (lambda ()
+       ;; known single-precision roundings of doubles (nearest, ties to even)
+       (is-equal 0.10000000149011612d0 (funcall r 0.1d0))
+       (is-equal -0.10000000149011612d0 (funcall r -0.1d0))
+       (is-equal 16777216d0 (funcall r 16777217d0))          ; 2^24 + 1 is not a single: ties to even
+       (is-equal 16777220d0 (funcall r 16777219d0))
+       (is-equal 1d0 (funcall r (+ 1d0 1d-9)))
+       (is-equal 0d0 (funcall r 0d0))
+       (is-equal 1.5d0 (funcall r 1.5d0))
+       (is-equal 3.1415927410125732d0 (funcall r 3.141592653589793d0))
+       (is-equal 1.0000000150474662d30 (funcall r 1d30))
+       (is-equal 0.3333333432674408d0 (funcall r (/ 1d0 3d0)))
+       ;; a typed expression gives the same as the function
+       (is-equal (vf-fn '%round32 (+ (vf-fn '%round32 (* 1.1d0 2.3d0)) (vf-fn '%round32 (- 1.1d0 2.3d0)))) (funcall poly 1.1d0 2.3d0))
+       (is-equal 14.357358d0 (/ (fround (* 1d6 (funcall loop1 1000000))) 1d6))
+       ;; many values: the instruction agrees with the function (Veltkamp's splitting) on ordinary magnitudes
+       (dotimes (k 300)
+         (let ((x (* (- (rand-uniform *vf-rng*) 0.5d0) (expt 10d0 (- (rand-int 30 *vf-rng*) 15)))))
+           (is-equal (vf-fn '%round32 x) (funcall r x))))
+       ;; not a flonum: the compiled code signals a type error (the native code would not test it)
+       (dolist (x '(1 1/2 nil "s")) (is-equal :error (vf-try (lambda () (funcall r x)))))))))
