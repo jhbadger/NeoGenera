@@ -132,7 +132,7 @@ values and for locals. `MARKER` removes everything defined after it (including i
 `FORGET` does the same for the named word. Words made by `:NONAME` have no name and leave their execution token.
 
 **Locals** are the standard `(LOCAL)` and `LOCALS| a b |` (the first name takes the top of the stack) and the usual
-extension `{: a b | c -- result :}` (arguments from the stack, the first deepest; names after `|` start at zero; text after
+extension `{: a b | c -- result :}`, also spelled `{ a b | c -- result }` as `: 2swap { a b c d -- } c d a b ;` (arguments from the stack, the first deepest; names after `|` start at zero; text after
 `--` is a comment). Up to 16; a definition may have one declaration. `TO name` changes a local.
 
 ### The search order

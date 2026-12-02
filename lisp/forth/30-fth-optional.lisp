@@ -312,23 +312,28 @@
             (when (string= name "|") (return))
             (%fth-add-local f name) (setq count (+ count 1))))
     (%fth-emit-locals-init f count count)))
-(fdef ("{:" :imm :co) ()
-  ;; {: a b | c d -- comment :}  a and b take the stack items (b the top); c and d start at zero
+(defun %fth-parse-locals-spec (f terminator)
+  "Compile a named-locals declaration  a b | c d -- comment TERMINATOR  : the names before | take the stack items (the first
+deepest), the names after | start at zero, the text after -- is a comment."
   (let ((args nil) (locs nil) (mode :args))
     (loop (let ((name (%fth-parse-word f)))
-            (cond ((string= name ":}") (return))
+            (cond ((string= name terminator) (return))
                   ((string= name "|") (setq mode :locs))
                   ((string= name "--") (setq mode :skip))
                   ((eq mode :args) (push name args))
                   ((eq mode :locs) (push name locs)))))
     (setq args (nreverse args) locs (nreverse locs))
     (let ((n (length args)))
+      (when (> (+ n (length locs) (length (fth-clocals f))) 16) (%fth-throw -21 "too many locals"))
       (loop for name in args for i from 0
-            do (when (>= (length (fth-clocals f)) 16) (%fth-throw -21 "too many locals"))
-               (setf (fth-clocals f) (append (fth-clocals f) (list (cons (%fth-key name) (- n 1 i))))))
+            do (setf (fth-clocals f) (append (fth-clocals f) (list (cons (%fth-key name) (- n 1 i))))))
       (loop for name in locs for i from n
             do (setf (fth-clocals f) (append (fth-clocals f) (list (cons (%fth-key name) i)))))
       (%fth-emit-locals-init f n (+ n (length locs))))))
+
+;; { a b | c -- result }  and  {: a b | c -- result :}   (the two spellings of the same declaration)
+(fdef ("{" :imm :co) () (%fth-parse-locals-spec f "}"))
+(fdef ("{:" :imm :co) () (%fth-parse-locals-spec f ":}"))
 
 ;;; ---- Floating-Point ------------------------------------------------------------------------------------------------------------------------
 

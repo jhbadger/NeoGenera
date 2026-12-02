@@ -29,7 +29,7 @@
 
 (defparameter *forth-control-words*
   '(":" ";" ":NONAME" "IF" "ELSE" "THEN" "BEGIN" "WHILE" "REPEAT" "UNTIL" "AGAIN" "DO" "?DO" "LOOP" "+LOOP" "LEAVE" "UNLOOP"
-    "CASE" "OF" "ENDOF" "ENDCASE" "DOES>" "RECURSE" "EXIT" "POSTPONE" "[" "]" "[IF]" "[ELSE]" "[THEN]" "IMMEDIATE" "LITERAL")
+    "CASE" "OF" "ENDOF" "ENDCASE" "DOES>" "RECURSE" "EXIT" "POSTPONE" "{" "{:" "[" "]" "[IF]" "[ELSE]" "[THEN]" "IMMEDIATE" "LITERAL")
   "Words Forth mode shows as keywords of the language.")
 (defparameter *forth-defining-words*
   '(":" ":NONAME" "CREATE" "VARIABLE" "CONSTANT" "VALUE" "2VARIABLE" "2CONSTANT" "FVARIABLE" "FCONSTANT" "MARKER" "VOCABULARY"

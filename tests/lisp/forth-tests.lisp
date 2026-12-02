@@ -294,7 +294,13 @@
     (is-equal '(11) (fs ": l3 {: a | b :} a 2 * TO b b 1+ ; 5 l3"))
     (is-equal '(55) (fs ": fib {: n :} n 2 < IF n ELSE n 1- RECURSE n 2 - RECURSE + THEN ; 10 fib"))
     (is-equal '(6) (fs ": l4 {: n | acc :} 1 TO acc n 1+ 1 DO acc I * TO acc LOOP acc ; 3 l4"))
-    (is-equal '(3) (fs ": l5 {: a b -- c :} a b + ; 1 2 l5"))))
+    (is-equal '(3) (fs ": l5 {: a b -- c :} a b + ; 1 2 l5"))
+    ;; the { ... } spelling
+    (is-equal '(3 4 1 2) (fs ": my2swap { a b c d -- } c d a b ; 1 2 3 4 my2swap"))
+    (is-equal '(-7) (fs ": b1 { a b } a b - ; 3 10 b1"))
+    (is-equal '(11) (fs ": b2 { a | b } a 2 * TO b b 1+ ; 5 b2"))
+    (is-equal '(6) (fs ": b3 { n | acc -- r } 1 TO acc n 1+ 1 DO acc I * TO acc LOOP acc ; 3 b3"))
+    (is-equal -14 (fe "{ a b }"))))
 
 (deftest forth-search-order
   (with-forth
