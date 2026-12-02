@@ -5,7 +5,8 @@
 ;;;; row numbers stay in place while the cells scroll under them in both directions; the status line shows the
 ;;;; current cell in full and a summary of its column.  Keys: arrows (and C-f C-b C-n C-p), PgUp/PgDn (M-v C-v),
 ;;;; Home/End (first/last column), < and > (first/last row), Tab; s sorts by the current column (ascending,
-;;;; descending, original order); Return inspects the cell's value and c the whole column; g recomputes; q closes.
+;;;; descending, original order); / (or C-s, C-r backward) searches every cell and n / N repeat it; j jumps to a row
+;;;; number (or a column name); Return inspects the cell's value and c the whole column; g recomputes; q closes.
 ;;;; The mouse: click a cell to select it, click a column name to sort, the wheel and scroll bar scroll the rows.
 
 (in-package :cl)
@@ -26,6 +27,9 @@
    (sort-col :initform nil :accessor dfi-sort-col)
    (sort-desc :initform nil :accessor dfi-sort-desc)
    (summaries :initform (make-hash-table) :accessor dfi-summaries)
+   (prompt :initform nil :accessor dfi-prompt)          ; while typing: (kind . text), kind :search, :search-back or :jump
+   (search :initform nil :accessor dfi-search-text)     ; the text last searched for (lower case); its matches are marked
+   (message :initform nil :accessor dfi-message)        ; shown in the status line until the next key
    (layout :initform nil :accessor dfi-layout)))       ; from the last draw: (index-width data-y visible-rows ((col x w) ...))
 
 (defmethod initialize-instance :after ((w dframe-inspector) &rest args)
@@ -159,6 +163,77 @@
                          (format nil "n ~D  NA ~D  distinct ~D  commonest ~{~A~^, ~}" (length vals) missing (length pairs)
                                  (loop for (k . c) in pairs repeat 3 collect (format nil "~A (~D)" (%dfi-fit (%dfi-cell-text k) 16) c))))))))))
 
+;;; ---- searching and jumping ---------------------------------------------------------------------------------------
+
+(defun %dfi-matches-p (v needle)
+  "Does the cell value V contain NEEDLE (lower case)?  The text shown is searched, and a float's full digits too;
+a missing value is the text NA."
+  (or (search needle (utf8-downcase (%dfi-cell-text v)))
+      (and (floatp v) (search needle (prin1-to-string v)))))
+
+(defun dfi-search (w needle &key backward (skip-current t))
+  "Move the cursor to the next cell (row by row, in display order) containing NEEDLE, ignoring case, wrapping round at
+the end; BACKWARD searches towards the top.  Returns true when a cell was found; the status line says how it went."
+  (let* ((d (dfi-frame w)) (n (df-nrow d)) (nc (df-ncol d)) (total (* n nc)) (needle (utf8-downcase needle)))
+    (setf (dfi-search-text w) (if (string= needle "") nil needle))
+    (cond ((or (string= needle "") (= total 0)) (setf (dfi-message w) nil) nil)
+          (t (let ((start (+ (* (dfi-row w) nc) (dfi-col w))) (step (if backward -1 1)) (cols (dframe-columns d)) (order (dfi-order w)))
+               (loop for k from (if skip-current 1 0) to total
+                     do (let* ((cell (mod (+ start (* step k)) total)) (pos (floor cell nc)) (j (mod cell nc)))
+                          (when (%dfi-matches-p (aref (nth j cols) (aref order pos)) needle)
+                            (dfi-goto w :row pos :col j)
+                            (setf (dfi-message w)
+                                  (cond ((and (= cell start) (> k 0)) (format nil "Only match: ~A" needle))
+                                        ((if backward (> cell start) (< cell start)) (format nil "Wrapped: ~A" needle))
+                                        (t nil)))
+                            (return-from dfi-search t))))
+               (setf (dfi-message w) (format nil "Not found: ~A" needle))
+               nil)))))
+
+(defun dfi-jump (w text)
+  "Go to the row whose number (as shown in the left column) is TEXT; if TEXT is not a number, to the column whose
+name is TEXT, or else begins with it, or else contains it (ignoring case).  Returns true when it went somewhere."
+  (let* ((d (dfi-frame w)) (text (string-trim " " text)) (number (ignore-errors (parse-integer text))))
+    (setf (dfi-message w) nil)
+    (cond ((string= text "") nil)
+          (number
+           (let ((pos (and (< -1 number (df-nrow d)) (position number (dfi-order w)))))
+             (if pos (progn (dfi-goto w :row pos) t)
+                 (progn (setf (dfi-message w) (format nil "No row ~D (rows are 0 to ~D)" number (- (df-nrow d) 1))) nil))))
+          (t (let* ((key (utf8-downcase text)) (names (mapcar #'utf8-downcase (dframe-names d)))
+                    (j (or (position key names :test #'string=)
+                           (position-if (lambda (nm) (eql 0 (search key nm))) names)
+                           (position-if (lambda (nm) (search key nm)) names))))
+               (if j (progn (dfi-goto w :col j) t)
+                   (progn (setf (dfi-message w) (format nil "No row or column ~A" text)) nil)))))))
+
+(defun dfi-start-prompt (w kind)
+  "Begin typing a search (KIND :search or :search-back) or a row or column to jump to (:jump) in the status line."
+  (setf (dfi-prompt w) (cons kind "") (dfi-message w) nil))
+
+(defun %dfi-prompt-label (kind)
+  (case kind (:search "Search: ") (:search-back "Search backward: ") (t "Jump to row (or column name): ")))
+
+(defun %dfi-drop-last-char (s)
+  "S (UTF-8 bytes) without its last character."
+  (let ((end (length s)))
+    (when (> end 0)
+      (decf end)
+      (loop while (and (> end 0) (= #x80 (logand #xC0 (char-code (char s end))))) do (decf end)))
+    (subseq s 0 end)))
+
+(defun %dfi-prompt-key (w key)
+  "A key typed while the status line prompts: edit the text, Return to act on it, Escape or C-g to give up."
+  (let* ((c (key-code key)) (m (key-mods key)) (p (dfi-prompt w)) (kind (car p)) (text (cdr p)))
+    (cond ((eq c :return)
+           (setf (dfi-prompt w) nil)
+           (if (eq kind :jump) (dfi-jump w text) (dfi-search w text :backward (eq kind :search-back))))
+          ((or (eq c :escape) (and (eql c 103) (/= 0 (logand m +ctrl+)))) (setf (dfi-prompt w) nil))
+          ((eq c :backspace) (setf (cdr p) (%dfi-drop-last-char text)))
+          ((and (integerp c) (>= c 32) (zerop (logand m (logior +ctrl+ +meta+))))
+           (setf (cdr p) (%string-concat text (utf8-from-codes (list c))))))
+    t))
+
 ;;; ---- drawing ------------------------------------------------------------------------------------------------------
 
 (defun %dfi-visible-columns (w from avail)
@@ -229,25 +304,42 @@
                     (dolist (c cols)
                       (destructuring-bind (j x cw) c
                         (multiple-value-bind (text right-align missing) (%dfi-cell-text (aref (nth j (dframe-columns d)) row))
-                          (let ((cur (and cur-row (= j (dfi-col w)))))
+                          (let ((cur (and cur-row (= j (dfi-col w))))
+                                (match (and (dfi-search-text w) (%dfi-matches-p (aref (nth j (dframe-columns d)) row) (dfi-search-text w)))))
                             (when cur (screen-fill screen r (+ x0 x) 1 (min cw (max 0 (- right x0 x))) 32 hi-fg hi-bg hi-attr))
-                            (put r (+ x0 x) text (cond (cur hi-fg) (missing dim) (t fg)) (if cur hi-bg bg) (if cur hi-attr 0) cw right-align)
+                            (put r (+ x0 x) text (cond (cur hi-fg) (match (tc :link)) (missing dim) (t fg)) (if cur hi-bg bg)
+                                 (logior (if cur hi-attr 0) (if match (logior +bold+ +underline+) 0)) cw right-align)
                             (let ((sx (+ x0 x cw))) (when (< sx right) (screen-put screen r sx +v+ dim bg 0))))))))))))
-        ;; the status line: where the cursor is, the cell in full, the column's summary
-        (let* ((j (dfi-col w)) (name (nth j (dframe-names d)))
-               (where (if (= n 0) (format nil "~A: no rows" name)
-                          (format nil "row ~D (~D of ~D)  ~A = ~A" (dfi-current-row-index w) (+ 1 (dfi-row w)) n name
-                                  (%dfi-cell-text (dfi-current-value w)))))
-               (line (format nil "~A    ~A" where (dfi-column-summary w j))))
-          (screen-fill screen (+ iy ih -1) ix 1 iw 32 head-fg head-bg 0)
-          (put (+ iy ih -1) ix line head-fg head-bg 0 iw nil))))))
+        ;; the status line: a prompt being typed; or a message, where the cursor is, the cell in full, the column's summary
+        (screen-fill screen (+ iy ih -1) ix 1 iw 32 head-fg head-bg 0)
+        (if (dfi-prompt w)
+            (let* ((label (%dfi-prompt-label (car (dfi-prompt w)))) (text (cdr (dfi-prompt w)))
+                   (shown (let ((room (max 1 (- iw (utf8-length label) 1))))     ; the end of a long text stays visible
+                            (if (<= (utf8-length text) room) text
+                                (subseq text (utf8-prefix-end text 0 (- (utf8-length text) room)))))))
+              (put (+ iy ih -1) ix (%string-concat label shown) head-fg head-bg +bold+ iw nil)
+              (setf (window-cursor w) (cons (+ iy ih -1) (+ ix (min (- iw 1) (utf8-length (%string-concat label shown)))))))
+            (let* ((j (dfi-col w)) (name (nth j (dframe-names d)))
+                   (where (if (= n 0) (format nil "~A: no rows" name)
+                              (format nil "row ~D (~D of ~D)  ~A = ~A" (dfi-current-row-index w) (+ 1 (dfi-row w)) n name
+                                      (%dfi-cell-text (dfi-current-value w)))))
+                   (line (format nil "~@[~A    ~]~A    ~A" (dfi-message w) where (dfi-column-summary w j))))
+              (put (+ iy ih -1) ix line head-fg head-bg 0 iw nil)))))))
 
 ;;; ---- keys and mouse ---------------------------------------------------------------------------------------------
 
 (defmethod window-key ((w dframe-inspector) key)
+  (when (dfi-prompt w) (return-from window-key (%dfi-prompt-key w key)))
+  (setf (dfi-message w) nil)
   (let* ((c (key-code key)) (m (key-mods key)) (ctrl (/= 0 (logand m +ctrl+))) (meta (/= 0 (logand m +meta+)))
-         (plain (zerop (logand m (logior +ctrl+ +meta+)))) (d (dfi-frame w)))
-    (cond ((or (eq c :up) (and ctrl (eql c 112))) (dfi-move w -1 0) t)
+         (plain (zerop (logand m (logior +ctrl+ +meta+)))) (d (dfi-frame w)) (cells (and (> (df-ncol d) 0) (> (df-nrow d) 0))))
+    (cond ((and cells (or (and plain (eql c 47)) (and ctrl (eql c 115)))) (dfi-start-prompt w :search) t)   ; /  C-s
+          ((and cells ctrl (eql c 114)) (dfi-start-prompt w :search-back) t)                             ; C-r
+          ((and plain (eql c 110) (dfi-search-text w)) (dfi-search w (dfi-search-text w)) t)             ; n
+          ((and plain (eql c 78) (dfi-search-text w)) (dfi-search w (dfi-search-text w) :backward t) t)  ; N
+          ((and cells plain (eql c 106)) (dfi-start-prompt w :jump) t)                                    ; j
+          ((and (eq c :escape) (dfi-search-text w)) (setf (dfi-search-text w) nil) t)                    ; Escape: unmark
+          ((or (eq c :up) (and ctrl (eql c 112))) (dfi-move w -1 0) t)
           ((or (eq c :down) (and ctrl (eql c 110))) (dfi-move w 1 0) t)
           ((or (eq c :left) (and ctrl (eql c 98))) (dfi-move w 0 -1) t)
           ((or (eq c :right) (and ctrl (eql c 102))) (dfi-move w 0 1) t)
@@ -266,6 +358,10 @@
           ((and plain (eql c 103)) (dfi-reset w) t)                                              ; g
           ((and plain (eql c 113)) (wm-close-window (window-wm w) w) t)                          ; q
           (t nil))))
+
+(defmethod window-pre-key ((w dframe-inspector) key)
+  ;; while the status line prompts, typed keys are text even where the window manager has a meaning for them (M-t ...)
+  (and (dfi-prompt w) (not (member (key-code key) '(:f6 :f7 :f8 :f9 :f10 :f11))) (%dfi-prompt-key w key)))
 
 (defmethod window-scroll-by ((w dframe-inspector) n)
   (setf (dfi-top w) (max 0 (min (- (dfi-top w) n) (max 0 (- (df-nrow (dfi-frame w)) 1)))) (dfi-follow w) nil))
@@ -295,8 +391,8 @@
 (defmethod window-hover-doc ((w dframe-inspector) lx ly)
   (case (car (%dfi-hit w lx ly))
     (:header "L: sort by this column (again: descending, a third time: original order)")
-    ((:cell :row) "L: select   Return: inspect the value   c: inspect the column   s: sort")
-    (t "Arrows/PgUp/PgDn/Home/End/< >: move   s: sort   Return: inspect value   c: column   g: recompute   q: close")))
+    ((:cell :row) "L: select   Return: inspect the value   c: inspect the column   s: sort   /: search   j: jump to a row")
+    (t "Arrows/PgUp/PgDn/Home/End/< >: move   /: search (n N: again)   j: jump   s: sort   Return: inspect   q: close")))
 
 ;;; ---- opening ------------------------------------------------------------------------------------------------------
 

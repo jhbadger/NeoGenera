@@ -24,6 +24,9 @@ and the commonest ones for text.
 | `<` / `>` (or `C-Home` / `C-End`) | first / last row |
 | Tab | next column |
 | `s` | sort by this column: ascending, again descending, a third time the original order (missing values last) |
+| `/` or `C-s` (`C-r` upward) | search every cell for some text, ignoring case, from the cursor on, wrapping round at the end |
+| `n` / `N` | next / previous match of the last search; Escape stops marking the matches |
+| `j` | jump to a row by its number, or to a column by (part of) its name |
 | Return | inspect the value in this cell |
 | `c` | inspect the whole column (a vector) |
 | `g` | recompute widths and summaries after the frame has changed |
@@ -31,6 +34,13 @@ and the commonest ones for text.
 
 With the mouse, click a cell to select it and click a column name to sort by it; the wheel and the scroll bar move
 through the rows. `F9 T` returns to the Data Frame Inspector.
+
+Searching and jumping prompt in the status line: type the text and press Return, or Escape (or `C-g`) to give up.
+A search looks at the text each cell shows and at the full digits of a number, so `0.05344` finds `0.0534496969`, and
+a missing value is the text `NA`, so searching for `na` visits the missing values in turn. The cells that match stay
+marked while you move around. Row numbers are the ones in the left-hand column — the frame's own — so `j 25` finds
+row 25 even after the frame has been sorted; a name instead of a number jumps to that column, which is the quick way
+across a frame with hundreds of them. The inspector only shows data: it never changes the frame.
 
 ## Finding code
 

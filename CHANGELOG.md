@@ -6,6 +6,8 @@
   the column names and row numbers stay in place while the cells scroll in both directions (wide frames scroll sideways), numbers right-aligned, missing
   values as `NA`; the status line shows the current cell in full and a summary of its column. Arrow/page/Home/End/`<`/`>` keys and the mouse move around;
   `s` or a click on a column name sorts (ascending, descending, original; missing values last); Return inspects a cell, `c` a column; `F9 T` selects it.
+  `/` (or `C-s`, `C-r` upward) searches every cell, ignoring case and wrapping round, with `n`/`N` to repeat and the matches marked; `j` jumps to a row
+  number (the frame's own, so it works after sorting) or to a column by name. Both prompt in the status line.
   The ordinary Inspector hands data frames to it. File `lisp/math/66-dframe-inspector.lisp`; tests `tests/lisp/dframe-inspector-tests.lisp`.
 
 * **GC status.** Every collection is now timed. `gc-statistics` (counts, total and longest pause, heap use, recent GC load), `gc-history` (the last 64

@@ -126,3 +126,69 @@
   (multiple-value-bind (wm w) (%dfit-open (make-dframe nil nil))
     (is (%dfit-has wm "no columns")) (%dfit-key wm w :right) (is w))
   (is (handler-case (progn (inspect-dframe 42) nil) (error () t))))
+
+(defun %dfit-type (wm text) (loop for ch across text do (wm-key wm (make-key (char-code ch) 0))) (wm-draw wm))
+(defun %dfit-wm-key (wm code &optional (mods 0)) (wm-key wm (make-key code mods)) (wm-draw wm))
+
+(deftest dframe-inspector-search
+  (multiple-value-bind (wm w) (%dfit-open (load-dataset "mtcars"))
+    (%dfit-wm-key wm 47)                                                ; /
+    (is (equal '(:search . "") (dfi-prompt w)))
+    (%dfit-type wm "MERC")
+    (is (%dfit-has wm "Search: MERC")) (is (window-cursor w))         ; typed in the status line, with the cursor
+    (%dfit-wm-key wm :return)
+    (is (null (dfi-prompt w)))
+    (is (%dfit-has wm "model = Merc 240D")) (is-equal 7 (dfi-row w))   ; case is ignored
+    (is-equal "merc" (dfi-search-text w))
+    (%dfit-wm-key wm 110) (is-equal 8 (dfi-row w))                     ; n
+    (dotimes (i 6) (%dfit-wm-key wm 110))
+    (is-equal 7 (dfi-row w)) (is (%dfit-has wm "Wrapped: merc"))      ; seven Mercs, then round again
+    (%dfit-wm-key wm 78) (is-equal 13 (dfi-row w))                     ; N: backward, wrapping
+    (%dfit-wm-key wm :down) (is (not (%dfit-has wm "Wrapped")))       ; a message lasts until the next key
+    (%dfit-wm-key wm 47) (%dfit-type wm "zzz") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "Not found: zzz"))
+    (%dfit-wm-key wm 114 +ctrl+) (is (eq :search-back (car (dfi-prompt w))))   ; C-r
+    (%dfit-type wm "fiat") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "model = Fiat X1-9"))                             ; the last Fiat, searching upward
+    (%dfit-wm-key wm :escape) (is (null (dfi-search-text w))))          ; Escape unmarks the matches
+  ;; missing values are the text NA; floats match on their full digits; numbers in any column
+  (multiple-value-bind (wm w) (%dfit-open (load-dataset "airquality"))
+    (%dfit-wm-key wm 47) (%dfit-type wm "na") (%dfit-wm-key wm :return)
+    (is-equal '(4 0) (list (dfi-row w) (dfi-col w)))
+    (%dfit-wm-key wm 110) (is-equal '(4 1) (list (dfi-row w) (dfi-col w))))
+  (multiple-value-bind (wm w) (%dfit-open (make-dframe '("x" "y") (list '(1.5 0.0534496969061786) '("a" "b"))))
+    (%dfit-wm-key wm 47) (%dfit-type wm "4969690") (%dfit-wm-key wm :return)
+    (is-equal '(1 0) (list (dfi-row w) (dfi-col w))))
+  (is (%dfi-matches-p "Hornet 4 Drive" "4 dr")) (is (not (%dfi-matches-p 21.0 "22"))) (is (%dfi-matches-p nil "na")))
+
+(deftest dframe-inspector-jump
+  (multiple-value-bind (wm w) (%dfit-open (load-dataset "mtcars"))
+    (%dfit-wm-key wm 106) (is (eq :jump (car (dfi-prompt w))))          ; j
+    (%dfit-type wm "25") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "row 25 (26 of 32)")) (is (<= (dfi-top w) 25))
+    (%dfit-wm-key wm 106) (%dfit-type wm "qs") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "qsec = 18.9"))                                   ; a column by the start of its name
+    (%dfit-wm-key wm 106) (%dfit-type wm "ARB") (%dfit-wm-key wm :return)
+    (is-equal 11 (dfi-col w))                                           ; ... or by a part of it
+    (%dfit-wm-key wm 106) (%dfit-type wm "99") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "No row 99 (rows are 0 to 31)")) (is-equal 25 (dfi-row w))
+    (%dfit-wm-key wm 106) (%dfit-type wm "nosuch") (%dfit-wm-key wm :return)
+    (is (%dfit-has wm "No row or column nosuch"))
+    ;; row numbers are the frame's own, so a jump finds the row wherever sorting put it
+    (%dfit-wm-key wm :home) (%dfit-wm-key wm :right) (%dfit-wm-key wm 115)    ; sort by mpg
+    (%dfit-wm-key wm 106) (%dfit-type wm "0") (%dfit-wm-key wm :return)
+    (is-equal 0 (dfi-current-row-index w)) (is (%dfit-has wm "row 0 (")) (is (/= 0 (dfi-row w)))))
+
+(deftest dframe-inspector-prompt-editing
+  (multiple-value-bind (wm w) (%dfit-open (load-dataset "iris"))
+    (let ((layout (wm-layout wm)))
+      (%dfit-wm-key wm 106)
+      (%dfit-wm-key wm 116 +meta+)                                      ; M-t would retile: here it is swallowed
+      (is-equal layout (wm-layout wm)) (is (dfi-prompt w)))
+    (%dfit-wm-key wm 955) (is-equal (utf8-from-codes (list 955)) (cdr (dfi-prompt w)))   ; a non-ASCII character...
+    (%dfit-wm-key wm :backspace) (is-equal "" (cdr (dfi-prompt w)))                       ; ...deleted whole
+    (%dfit-type wm "12") (%dfit-wm-key wm 103 +ctrl+)                   ; C-g gives up
+    (is (null (dfi-prompt w))) (is-equal 0 (dfi-row w))
+    (%dfit-wm-key wm 47) (window-paste w "virginica") (%dfit-wm-key wm :return)   ; pasted text goes into the prompt
+    (is (%dfit-has wm "Species = virginica")) (is-equal 100 (dfi-row w))
+    (is (search "/: search" (window-hover-doc w 10 3)))))
