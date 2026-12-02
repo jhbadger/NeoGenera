@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Data Frame Inspector.** `(inspect df)`, `:inspect df`, `inspect-dframe`, or a click on a data frame the Listener printed opens a spreadsheet view:
+  the column names and row numbers stay in place while the cells scroll in both directions (wide frames scroll sideways), numbers right-aligned, missing
+  values as `NA`; the status line shows the current cell in full and a summary of its column. Arrow/page/Home/End/`<`/`>` keys and the mouse move around;
+  `s` or a click on a column name sorts (ascending, descending, original; missing values last); Return inspects a cell, `c` a column; `F9 T` selects it.
+  The ordinary Inspector hands data frames to it. File `lisp/math/66-dframe-inspector.lisp`; tests `tests/lisp/dframe-inspector-tests.lisp`.
+
 * **GC status.** Every collection is now timed. `gc-statistics` (counts, total and longest pause, heap use, recent GC load), `gc-history` (the last 64
   collections, newest first), `show-gc-status` and the `:Show GC Status` command; `room` prints the summary (`(room t)` adds the recent pauses); `time` reports
   the milliseconds spent in GC; Peek's Memory mode shows pauses, longest pause and recent load, updated every second. New primitives `%gc-stats`, `%gc-history`.

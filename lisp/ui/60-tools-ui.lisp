@@ -173,18 +173,23 @@
 (defmethod window-mouse ((w inspector-window) kind lx ly button mods)
   (if (and (eq kind :press) (= button 0))
       (let ((p (%pres-at w lx ly)))
-        (if p
-            (progn (report-navigate w (inspector-producer (pres-object p)) (pres-object p)
-                                    (format nil "Inspector: ~A" (%abbrev (pres-object p) 40)))
-                   t)
-            (call-next-method)))
+        (cond ((and p (%dframe-object-p (pres-object p)))          ; a data frame gets its own spreadsheet view
+               (open-inspector (window-wm w) (pres-object p)) t)
+              (p (report-navigate w (inspector-producer (pres-object p)) (pres-object p)
+                                  (format nil "Inspector: ~A" (%abbrev (pres-object p) 40)))
+                 t)
+              (t (call-next-method))))
       (call-next-method)))
 
+(defun %dframe-object-p (obj)
+  "True for a data frame (the math library, loaded later, defines them and the Data Frame Inspector)."
+  (and (fboundp 'dframe-p) (fboundp 'open-dframe-inspector) (funcall 'dframe-p obj)))
+
 (defun open-inspector (wm obj)
-  (if wm
-      (open-report wm (format nil "Inspector: ~A" (%abbrev obj 40)) (inspector-producer obj)
-                   :class 'inspector-window :subject obj :w 76 :h 22)
-      (describe obj)))
+  (cond ((and wm (%dframe-object-p obj)) (funcall 'open-dframe-inspector wm obj))
+        (wm (open-report wm (format nil "Inspector: ~A" (%abbrev obj 40)) (inspector-producer obj)
+                         :class 'inspector-window :subject obj :w 76 :h 22))
+        (t (describe obj))))
 
 (defun inspect (obj) (open-inspector *wm* obj) (values))
 

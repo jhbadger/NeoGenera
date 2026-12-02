@@ -32,6 +32,7 @@
 (load "tests/lisp/settings-tests.lisp")
 (load "tests/lisp/math-tests.lisp")
 (load "tests/lisp/dataset-tests.lisp")
+(load "tests/lisp/dframe-inspector-tests.lisp")
 (load "tests/lisp/bio-tests.lisp")
 (load "tests/lisp/fuzz-tests.lisp")
 (load "tests/lisp/hardening-tests.lisp")

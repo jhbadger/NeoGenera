@@ -6,6 +6,32 @@
 structures, CLOS instances, hash tables, functions, symbols, packages, classes and numbers. **Click a value** to
 descend into it; Backspace goes back. Change a component with `:set-entry N expression`.
 
+### The Data Frame Inspector
+
+A data frame opens in its own inspector, a spreadsheet you can scroll around in: `(inspect df)`, `:inspect df`,
+[inspect-dframe](fn:inspect-dframe), or a click on a data frame the Listener printed. The column names and the row
+numbers stay in place while the cells scroll under them, sideways as well as up and down, so a frame with hundreds of
+columns is as easy to read as a small one. Numbers are right-aligned, missing values show as a dim `NA`, and values
+too long for their column end in an ellipsis. The status line shows the cell under the cursor in full and a summary of
+its column: count, missing values, mean, standard deviation and range for numbers, or the number of distinct values
+and the commonest ones for text.
+
+| Key | Action |
+|-----|--------|
+| arrows, `C-f` `C-b` `C-n` `C-p` | move one cell |
+| PgUp / PgDn (`M-v` / `C-v`) | move a page |
+| Home / End | first / last column |
+| `<` / `>` (or `C-Home` / `C-End`) | first / last row |
+| Tab | next column |
+| `s` | sort by this column: ascending, again descending, a third time the original order (missing values last) |
+| Return | inspect the value in this cell |
+| `c` | inspect the whole column (a vector) |
+| `g` | recompute widths and summaries after the frame has changed |
+| `q` | close |
+
+With the mouse, click a cell to select it and click a column name to sort by it; the wheel and the scroll bar move
+through the rows. `F9 T` returns to the Data Frame Inspector.
+
 ## Finding code
 
 * `M-.` in the editor, or `:edit name`, opens the source of a definition. The locations of the whole system are

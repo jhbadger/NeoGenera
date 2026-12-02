@@ -83,6 +83,8 @@ Benjamini-Yekutieli). [bootstrap](fn:bootstrap), [bootstrap-ci](fn:bootstrap-ci)
 
 A data frame ([make-dframe](fn:make-dframe)) holds named columns. [read-csv](fn:read-csv) and [read-tsv](fn:read-tsv) infer integer, float and string columns and treat empty cells and `NA` as missing.
 [df-filter](fn:df-filter), [df-select](fn:df-select), [df-sort](fn:df-sort), [df-add-column](fn:df-add-column), [df-group-by](fn:df-group-by), [df-summarize](fn:df-summarize), [df-join](fn:df-join) and [write-csv](fn:write-csv) cover everyday work.
+`(inspect df)`, or a click on a printed data frame, opens the **Data Frame Inspector**, a scrollable spreadsheet view with
+sorting and column summaries ([inspect-dframe](fn:inspect-dframe)).
 
 ```
 (let ((d (read-csv "trial.csv")))
@@ -151,7 +153,10 @@ clustering in a few lines each. The numbers agree with R on the same data.
 ```
 
 `(describe-dataset "iris")` tells what each column measures. Printing a data frame shows its first ten rows; [df-head](fn:df-head)
-takes a different number, and [df-string](fn:df-string) renders it as text. Columns are vectors and rows count from zero:
+takes a different number, and [df-string](fn:df-string) renders it as text. To look through all of it, click the printed
+frame or give `(inspect iris)`: the Data Frame Inspector shows it as a spreadsheet you can scroll in both directions,
+sort by any column (`s`, or click a column name), and read a summary of the current column in its status line (see
+[Developer Tools](topic:tools-manual)). Columns are vectors and rows count from zero:
 
 ```
 (df-col iris "Petal.Length")              ; a vector of 150 floats
