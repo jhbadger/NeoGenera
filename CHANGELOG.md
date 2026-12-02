@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+* **GC status.** Every collection is now timed. `gc-statistics` (counts, total and longest pause, heap use, recent GC load), `gc-history` (the last 64
+  collections, newest first), `show-gc-status` and the `:Show GC Status` command; `room` prints the summary (`(room t)` adds the recent pauses); `time` reports
+  the milliseconds spent in GC; Peek's Memory mode shows pauses, longest pause and recent load, updated every second. New primitives `%gc-stats`, `%gc-history`.
+
+* **`read-csv`/`read-tsv`.** Text such as `2018-09` is no longer mistaken for a number (the numeric test is now a strict grammar); `N_A` is a missing value.
+
+* **Missing values in statistics.** Every descriptive statistic (`mean`, `median`, `variance`, `std-dev`, `quantile`, `sum`, `minimum`, `maximum`, `mad`, `iqr`,
+  `skewness`, `describe-data`, ...) takes `:ignore-nil t` to leave out NILs (R's `na.rm`); without it a NIL signals an error that says so. Two-variable functions drop
+  incomplete pairs; `ranks` and `standardize` keep NIL in place; `describe-data` reports `:missing`.
+
+* **Built-in datasets and a data-analysis walkthrough.** `iris`, `mtcars`, `airquality` and `toothgrowth` (values of R's `datasets` package, checked against R's
+  published group means, SDs, correlations and model fits) are part of the world: `load-dataset`, `list-datasets`, `show-datasets`, `describe-dataset`, and the
+  commands `:Show Datasets` and `:Describe Dataset`. The math manual has a new section, *Walkthrough: data analysis in Lisp* (loading, summaries by group,
+  filtering, plots, tests with multiple-comparison correction, regression and logistic regression, missing values, a designed experiment, and writing your own
+  correlation table, PCA and k-means). File `lisp/math/65-datasets.lisp`; tests `tests/lisp/dataset-tests.lisp`.
+
 ## 1.1.0 (2026-12-01)
 
 * **Demonstrations Facility (new manual `:doc demonstrations-manual`).** `define-demonstration` (parameters, `:required-systems`, `:initializer`, `:instructions`,

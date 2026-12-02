@@ -51,7 +51,11 @@ A matrix is a row-major array of floats. Build one with [mat](fn:mat) from a lis
 ## Descriptive statistics and distributions
 
 [mean](fn:mean), [variance](fn:variance), [std-dev](fn:std-dev), [median](fn:median), [quantile](fn:quantile), [skewness](fn:skewness), [kurtosis](fn:kurtosis), [correlation](fn:correlation), [spearman](fn:spearman),
-[ranks](fn:ranks) and [describe-data](fn:describe-data) work on lists or vectors. Distributions follow R's naming: for each of normal, t, chi-square, F, gamma, beta,
+[ranks](fn:ranks) and [describe-data](fn:describe-data) work on lists or vectors. Missing values are `NIL` (as [read-csv](fn:read-csv) produces them):
+every descriptive statistic takes `:ignore-nil t` to leave them out, like R's `na.rm = TRUE` — `(mean (df-col df "LDH") :ignore-nil t)`.
+Without it a `NIL` signals an error saying so. The two-variable functions (`covariance`, `correlation`, `spearman`, `weighted-mean`) drop the pairs in
+which either value is `NIL`; `ranks` and `standardize` keep `NIL` in place; `(describe-data x :ignore-nil t)` adds `:missing`, the number left out.
+Distributions follow R's naming: for each of normal, t, chi-square, F, gamma, beta,
 binomial, Poisson, exponential, uniform and hypergeometric there is a density (`dnorm`), a cumulative function (`pnorm`, with `:lower nil` for the upper tail) and a quantile function (`qnorm`).
 Examples: [pnorm](fn:pnorm), [qt](fn:qt), [pchisq](fn:pchisq), [pbinom](fn:pbinom).
 
@@ -85,6 +89,13 @@ A data frame ([make-dframe](fn:make-dframe)) holds named columns. [read-csv](fn:
   (lm (df-col d "response") (df-col d "dose")))
 ```
 
+**Built-in datasets.** Four classic datasets are part of the world, for learning, examples and tests: `iris` (Fisher's and
+Anderson's iris measurements), `mtcars` (the 1974 Motor Trend road tests), `airquality` (New York, 1973, with missing values)
+and `toothgrowth` (vitamin C and guinea-pig teeth). [load-dataset](fn:load-dataset) returns a fresh data frame,
+[list-datasets](fn:list-datasets) names them, [show-datasets](fn:show-datasets) (or `:Show Datasets`) lists them with their sizes, and
+[describe-dataset](fn:describe-dataset) (or `:Describe Dataset iris`) explains the columns and gives the source. The values are those
+of R's `datasets` package. The walkthrough below uses all four.
+
 ## Plots
 
 Text plots use Unicode braille and block characters: [plot-scatter](fn:plot-scatter), [plot-line](fn:plot-line), [plot-function](fn:plot-function), [plot-histogram](fn:plot-histogram), [plot-bars](fn:plot-bars),
@@ -108,5 +119,429 @@ Expressions are ordinary Lisp lists such as `(+ (expt x 2) (* 3 x))`. [simplify]
 (differentiate '(* (sin x) (exp x)) 'x)
 (integrate '(+ (expt x 2) 2) 'x)
 ```
+
+## Walkthrough: data analysis in Lisp
+
+This section works through a small analysis from start to finish, using the built-in datasets. Type each form at the
+Listener; what follows `;` or comes after a form is what NeoGenera prints. Nothing here is special syntax: a data frame
+column is an ordinary vector, a row is seen through an ordinary function, and every step is a function call whose
+result you can keep in a variable, pass to another function or take apart. When the library lacks something, you
+write it — the last part of the walkthrough builds a correlation table, a principal component analysis and k-means
+clustering in a few lines each. The numbers agree with R on the same data.
+
+### Loading and looking
+
+```
+(show-datasets)
+  iris          150 x  5  Edgar Anderson's iris data (Fisher 1936)
+  mtcars         32 x 12  Motor Trend car road tests (1974)
+  airquality    153 x  6  New York air quality measurements (1973)
+  toothgrowth    60 x  3  Vitamin C and tooth growth in guinea pigs
+
+(setq iris (load-dataset "iris"))
+(df-names iris)       ; => ("Sepal.Length" "Sepal.Width" "Petal.Length" "Petal.Width" "Species")
+(df-nrow iris)        ; => 150
+(df-head iris 3)
+#<DFRAME 3 rows x 5 columns>
+Sepal.Length Sepal.Width Petal.Length Petal.Width Species
+     5.10000     3.50000      1.40000     0.20000  setosa
+     4.90000     3.00000      1.40000     0.20000  setosa
+     4.70000     3.20000      1.30000     0.20000  setosa
+```
+
+`(describe-dataset "iris")` tells what each column measures. Printing a data frame shows its first ten rows; [df-head](fn:df-head)
+takes a different number, and [df-string](fn:df-string) renders it as text. Columns are vectors and rows count from zero:
+
+```
+(df-col iris "Petal.Length")              ; a vector of 150 floats
+(aref (df-col iris "Petal.Length") 0)     ; => 1.4
+(df-ref iris 120 "Species")               ; => "virginica"
+(df-row iris 120)                         ; => (6.9 3.2 5.7 2.3 "virginica")
+```
+
+### One variable at a time
+
+[describe-data](fn:describe-data) summarises a column; the individual statistics ([mean](fn:mean), [median](fn:median), [std-dev](fn:std-dev),
+[quantile](fn:quantile) ...) are there when you want one number. A histogram shows the shape:
+
+```
+(describe-data (df-col iris "Sepal.Length"))
+; => (:N 150 :MEAN 5.843333333333335 :SD 0.8280661279778629 :MIN 4.3 :Q1 5.1 :MEDIAN 5.8 :Q3 6.4 :MAX 7.9)
+
+(plot-histogram (df-col iris "Petal.Length") :bins 12 :title "Petal length (cm)")
+Petal length (cm)
+[1.00, 1.49) ██████████████████████████████████████████████ 24
+[1.49, 1.98) ██████████████████████████████████████████████████ 26
+[1.98, 2.48)
+[2.48, 2.97)
+[2.97, 3.46) ██████ 3
+[3.46, 3.95) ███████████████ 8
+[3.95, 4.44) ███████████████████████████████████ 18
+[4.44, 4.93) ████████████████████████████████████████████████ 25
+[4.93, 5.43) ███████████████████████████████████ 18
+[5.43, 5.92) █████████████████████████████████ 17
+[5.92, 6.41) █████████████ 7
+[6.41, 6.90) ████████ 4
+```
+
+The gap says the flowers fall into two groups by petal length. The species column explains it.
+
+### Summaries by group
+
+[df-summarize](fn:df-summarize) groups the rows by one or more columns and applies functions to a column of each group. Each spec
+is `(output-name function column)`, and the function receives the group's values as a list — so any function of a list
+will do, including one you write:
+
+```
+(df-summarize iris '("Species")
+              (list "n" #'length "Petal.Length")
+              (list "mean" #'mean "Petal.Length")
+              (list "sd" #'std-dev "Petal.Length"))
+#<DFRAME 3 rows x 4 columns>
+   Species  n    mean      sd
+    setosa 50 1.46200 0.17366
+versicolor 50 4.26000 0.46991
+ virginica 50 5.55200 0.55189
+```
+
+[df-column-stats](fn:df-column-stats) gives n, mean, sd, minimum, median and maximum of every numeric column at once, and
+[df-group-by](fn:df-group-by) returns the groups themselves (each key with its row numbers) for anything more unusual.
+
+### Choosing rows and adding columns
+
+[df-filter](fn:df-filter) keeps the rows for which a predicate is true. The predicate receives a function that maps a column name
+to the row's value. A small function of our own makes the species easy to pick out, and is used for the rest of the walkthrough:
+
+```
+(defun species (name)
+  (df-filter iris (lambda (row) (string= (funcall row "Species") name))))
+
+(df-nrow (species "virginica"))                                   ; => 50
+(df-head (df-sort (species "setosa") "Sepal.Width" :descending t) 3)
+Sepal.Length Sepal.Width Petal.Length Petal.Width Species
+     5.70000     4.40000      1.50000     0.40000  setosa
+     5.50000     4.20000      1.40000     0.20000  setosa
+     5.20000     4.10000      1.50000     0.10000  setosa
+```
+
+[df-add-column](fn:df-add-column) takes either a sequence of values or a function of the row, and [df-select](fn:df-select) keeps chosen
+columns. Data frames are not changed in place — each function returns a new one — so keep the result:
+
+```
+(setq iris (df-add-column iris "Petal.Ratio"
+             (lambda (row) (/ (funcall row "Petal.Length") (funcall row "Petal.Width")))))
+(df-summarize iris '("Species") (list "median ratio" #'median "Petal.Ratio"))
+   Species median ratio
+    setosa      7.00000
+versicolor      3.24038
+ virginica      2.66667
+```
+
+### Pictures
+
+`(plot-scatter (df-col iris "Petal.Length") (df-col iris "Petal.Width") :xlabel "length" :ylabel "width")` draws the two petal
+measurements against each other in braille dots: setosa is a tight cluster in the corner, and the other two species
+overlap along a line. In a window on a terminal that shows images, [graph-scatter](fn:graph-scatter) with the same arguments draws
+it in pixels, and [svg-scatter](fn:svg-scatter) with [write-svg](fn:write-svg) makes a file for a paper. Box plots compare groups;
+another small function collects one column for each species:
+
+```
+(defparameter *species* '("setosa" "versicolor" "virginica"))
+(defun by-species (column)
+  (mapcar (lambda (s) (df-col (species s) column)) *species*))
+
+(plot-boxplot (by-species "Sepal.Width") :labels *species* :title "Sepal width (cm)")
+Sepal width (cm)
+setosa           |-----------------=====#=====--------------|
+versicolor |----------=====#====--------|
+virginica      |-----------====#====------------|
+           2.00                                          4.40
+```
+
+Each line runs from the minimum to the maximum (`|`), the `=` box covers the middle half of the data and `#` marks the median.
+
+### Comparing groups
+
+Tests return objects that print a report and have accessors such as [htest-p-value](fn:htest-p-value). Versicolor and
+virginica sepals look alike in the box plot; a Welch t test says how alike:
+
+```
+(t-test (df-col (species "versicolor") "Sepal.Width")
+        :y (df-col (species "virginica") "Sepal.Width"))
+
+Welch Two Sample t-test
+data: means
+statistic = -3.20576, df = 97.92683, p-value = 0.00182
+alternative hypothesis: two-sided
+95 percent confidence interval: -0.33028 -0.07772
+estimate: 2.77000 2.97400
+```
+
+For all three species at once there is the one-way analysis of variance, or the Kruskal-Wallis test when you would
+rather not assume normal distributions. Both take a list of groups — exactly what `by-species` returns:
+
+```
+(anova-oneway (by-species "Sepal.Width"))      ; statistic = 49.16004, df = 2, 147, p-value = 4.492e-17
+(kruskal-wallis (by-species "Sepal.Width"))    ; statistic = 63.57115, df = 2, p-value = 1.569e-14
+```
+
+Comparing every pair is a loop over the pairs, and [p-adjust](fn:p-adjust) corrects the p-values for the number of comparisons:
+
+```
+(let* ((pairs '(("setosa" "versicolor") ("setosa" "virginica") ("versicolor" "virginica")))
+       (p (mapcar (lambda (pair)
+                    (htest-p-value (t-test (df-col (species (first pair)) "Sepal.Width")
+                                           :y (df-col (species (second pair)) "Sepal.Width"))))
+                  pairs)))
+  (loop for pair in pairs for raw in p for adjusted in (p-adjust p :holm)
+        do (format t "~22A p = ~9,2E  Holm-adjusted ~9,2E~%" (format nil "~{~A~^ - ~}" pair) raw adjusted)))
+setosa - versicolor    p =  2.48e-15  Holm-adjusted  7.45e-15
+setosa - virginica     p =   4.57e-9  Holm-adjusted   9.14e-9
+versicolor - virginica p =   1.82e-3  Holm-adjusted   1.82e-3
+```
+
+### Correlation and regression
+
+The `mtcars` data relate fuel consumption to the design of 32 cars. Heavier cars use more fuel:
+
+```
+(setq cars (load-dataset "mtcars"))
+(cor-test (df-col cars "wt") (df-col cars "mpg"))
+; statistic = -9.55904, df = 30, p-value = 1.294e-10
+; 95 percent confidence interval: -0.93383 -0.74409   estimate: -0.86766
+
+(setq fit (lm (df-col cars "mpg") (df-col cars "wt") :names '("wt")))
+
+Coefficients:
+                 Estimate     Std. Error   t value   Pr(>|t|)
+(Intercept)      37.28513     1.87763      19.85758  8.242e-19    ***
+wt               -5.34447     0.55910      -9.55904  1.294e-10    ***
+
+Residual standard error: 3.04588 on 30 degrees of freedom
+Multiple R-squared: 0.75283, Adjusted R-squared: 0.74459
+F-statistic: 91.37533 on 1 and 30 DF, p-value: 1.294e-10
+```
+
+Each 1000 lb costs about 5.3 miles per gallon. The fit is a structure: [lm-predict](fn:lm-predict) uses it, [lm-confint](fn:lm-confint)
+gives confidence intervals, and accessors such as `lm-fit-residuals` and `lm-fit-fitted` take it apart — plotting one
+against the other is the usual check for a pattern the line has missed:
+
+```
+(lm-predict fit '((3.0) (4.5)))     ; => (21.251711449173992 13.23500409008998)
+(lm-confint fit)                    ; => ((33.45 41.12) (-6.486 -4.203))  (shown rounded)
+(plot-scatter (lm-fit-fitted fit) (lm-fit-residuals fit) :title "Residuals against fitted values")
+```
+
+More predictors are a list of columns; a 0/1 response calls for logistic regression with [glm](fn:glm):
+
+```
+(lm (df-col cars "mpg") (list (df-col cars "wt") (df-col cars "hp")) :names '("wt" "hp"))
+; (Intercept) 37.22727   wt -3.87783 (p = 1.120e-6)   hp -0.03177 (p = 0.00145)   R-squared 0.82679
+
+(glm (df-col cars "am") (df-col cars "wt") :family :binomial :names '("wt"))
+; (Intercept) 12.04037   wt -4.02397 (p = 0.00509)   residual deviance 19.17608 on 30 df, AIC 23.17608
+```
+
+Heavier cars were much less likely to have a manual gearbox (`am` = 1).
+
+### Missing values
+
+The `airquality` data have gaps: 37 of the 153 ozone readings are missing. [read-csv](fn:read-csv) and `load-dataset` make
+missing cells `NIL`, and the statistics refuse them unless told what to do:
+
+```
+(setq air (load-dataset "airquality"))
+(mean (df-col air "Ozone"))
+; Error: The data contain missing values (NIL); pass :ignore-nil t to leave them out
+(mean (df-col air "Ozone") :ignore-nil t)                  ; => 42.12931034482759
+(describe-data (df-col air "Ozone") :ignore-nil t)
+; => (:N 116 :MEAN 42.12931034482759 :SD 32.987884514433944 :MIN 1 :Q1 18.0 :MEDIAN 31.5 :Q3 63.25 :MAX 168 :MISSING 37)
+(correlation (df-col air "Ozone") (df-col air "Temp") :ignore-nil t)     ; => 0.6983603421509319
+```
+
+`df-summarize` already leaves missing values out of each group:
+
+```
+(df-summarize air '("Month") (list "days" #'length "Temp") (list "ozone" #'mean "Ozone") (list "temp" #'mean "Temp"))
+Month days    ozone     temp
+    5   31 23.61538 65.54839
+    6   30 29.44444 79.10000
+    7   31 59.11538 83.90323
+    8   31 59.96154 83.96774
+    9   30 31.44828 76.90000
+```
+
+A regression needs complete rows. Keeping only the rows where every variable in the model is present is one `df-filter`:
+
+```
+(setq complete (df-filter air (lambda (row) (and (funcall row "Ozone") (funcall row "Solar.R")))))
+(df-nrow complete)                                         ; => 111
+(lm (df-col complete "Ozone")
+    (mapcar (lambda (n) (df-col complete n)) '("Solar.R" "Wind" "Temp"))
+    :names '("Solar.R" "Wind" "Temp"))
+
+Coefficients:
+                 Estimate     Std. Error   t value   Pr(>|t|)
+(Intercept)      -64.34208    23.05472     -2.79084  0.00623      **
+Solar.R          0.05982      0.02319      2.57998   0.01124      *
+Wind             -3.33359     0.65441      -5.09406  1.516e-6     ***
+Temp             1.65209      0.25353      6.51637   2.424e-9     ***
+
+Residual standard error: 21.18075 on 107 degrees of freedom
+Multiple R-squared: 0.60589, Adjusted R-squared: 0.59484
+```
+
+### A designed experiment
+
+In `toothgrowth`, ten guinea pigs received each combination of three doses of vitamin C and two ways of giving it
+(`OJ`, orange juice, or `VC`, ascorbic acid). Grouping by two columns gives the table of cell means:
+
+```
+(setq tooth (load-dataset "toothgrowth"))
+(df-summarize tooth '("supp" "dose") (list "mean" #'mean "len") (list "sd" #'std-dev "len"))
+supp    dose     mean      sd
+  VC 0.50000  7.98000 2.74663
+  VC 1.00000 16.77000 2.51531
+  VC 2.00000 26.14000 4.79773
+  OJ 0.50000 13.23000 4.45971
+  OJ 1.00000 22.70000 3.91095
+  OJ 2.00000 26.06000 2.65506
+```
+
+A function with an optional argument picks out the lengths for a supplement, at one dose or all of them:
+
+```
+(defun tooth-len (supp &optional dose)
+  (df-col (df-filter tooth (lambda (row) (and (string= (funcall row "supp") supp)
+                                               (or (null dose) (= (funcall row "dose") dose)))))
+          "len"))
+
+(t-test (tooth-len "OJ") :y (tooth-len "VC"))
+; statistic = 1.91527, df = 55.30943, p-value = 0.06063
+
+(mapcar (lambda (dose) (list dose (htest-p-value (t-test (tooth-len "OJ" dose) :y (tooth-len "VC" dose)))))
+        '(0.5 1.0 2.0))
+; => ((0.5 0.006358606764096839) (1.0 0.001038375872299877) (2.0 0.9638515887233726))
+```
+
+Taken over all doses the supplements barely differ, but dose by dose orange juice does better at the two low doses and
+makes no difference at the highest — the kind of interaction a table of cell means shows at once. A rank test
+([mann-whitney](fn:mann-whitney)) gives the same answer at the lowest dose: `(mann-whitney (tooth-len "OJ" 0.5) (tooth-len "VC" 0.5))`
+reports p = 0.02319.
+
+### Writing your own analysis
+
+The library is meant to be extended in the Listener. Three examples, each a few lines.
+
+**A correlation table.** [correlation-matrix](fn:correlation-matrix) returns a matrix; a function to print it with names is
+a single `format` loop:
+
+```
+(defun print-matrix (m names &optional (stream *standard-output*))
+  (format stream "~&~8A~{~8@A~}~%" "" names)
+  (loop for i from 0 for row-name in names
+        do (format stream "~8A~{~8,3F~}~%" row-name
+                   (loop for j from 0 below (length names) collect (mref m i j)))))
+
+(let ((names '("mpg" "wt" "hp" "disp" "qsec")))
+  (print-matrix (correlation-matrix (mapcar (lambda (n) (df-col cars n)) names)) names))
+             mpg      wt      hp    disp    qsec
+mpg        1.000  -0.868  -0.776  -0.848   0.419
+wt        -0.868   1.000   0.659   0.888  -0.175
+hp        -0.776   0.659   1.000   0.791  -0.708
+disp      -0.848   0.888   0.791   1.000  -0.434
+qsec       0.419  -0.175  -0.708  -0.434   1.000
+```
+
+**Principal components.** The principal components of standardised data are the eigenvectors of their correlation
+matrix, and the eigenvalues are the variances along them. [eigen-symmetric](fn:eigen-symmetric) returns both, largest first:
+
+```
+(defparameter *measurements* '("Sepal.Length" "Sepal.Width" "Petal.Length" "Petal.Width"))
+(defvar *directions*)
+
+(multiple-value-bind (variances directions)
+    (eigen-symmetric (correlation-matrix (mapcar (lambda (n) (df-col iris n)) *measurements*)))
+  (setq *directions* directions)
+  (let ((total (reduce #'+ variances)))
+    (loop for v across variances for k from 1
+          do (format t "PC~D  variance ~6,3F  share ~5,1F%~%" k v (* 100 (/ v total))))))
+PC1  variance  2.918  share  73.0%
+PC2  variance  0.914  share  22.9%
+PC3  variance  0.147  share   3.7%
+PC4  variance  0.021  share   0.5%
+```
+
+Two components hold 96% of the variation. The score of each flower on component K is its standardised measurements
+weighted by that eigenvector:
+
+```
+(defun pc-scores (d k)
+  (let ((z (mapcar (lambda (n) (standardize (df-col d n))) *measurements*)))
+    (apply #'mapcar (lambda (&rest xs) (loop for x in xs for j from 0 sum (* x (mref *directions* j k)))) z)))
+
+(plot-scatter (pc-scores iris 0) (pc-scores iris 1) :title "Iris: first two principal components")
+```
+
+The plot shows setosa well apart from the other two species along the first component.
+
+**k-means clustering.** Lloyd's algorithm alternates two steps — give each point to its nearest centre, then move each
+centre to the mean of its points — and fits in a dozen lines of ordinary Lisp:
+
+```
+(defun distance2 (a b) (loop for x across a for y across b sum (square (- x y))))
+
+(defun nearest (point centres)
+  (let ((best 0))
+    (loop for c in centres for i from 0
+          when (< (distance2 point c) (distance2 point (nth best centres))) do (setq best i))
+    best))
+
+(defun centroid (points)
+  (let ((n (length points)))
+    (apply #'map 'vector (lambda (&rest xs) (/ (reduce #'+ xs) n)) points)))
+
+(defun k-means (points k &key (iterations 25) (rng (make-rng 1)))
+  "Lloyd's algorithm: returns the cluster number of each point."
+  (let ((centres (coerce (sample points k rng) 'list)) (assignment nil))
+    (dotimes (i iterations assignment)
+      (setq assignment (mapcar (lambda (p) (nearest p centres)) points))
+      (setq centres (loop for c from 0 below k
+                          collect (centroid (loop for p in points for a in assignment
+                                                  when (= a c) collect p)))))))
+```
+
+Cluster the flowers by their petals, without telling the algorithm the species, then count how the clusters and the
+species line up — a data frame of two columns grouped by both is a cross-tabulation:
+
+```
+(setq points (loop for i from 0 below (df-nrow iris)
+                   collect (vector (df-ref iris i "Petal.Length") (df-ref iris i "Petal.Width"))))
+(setq clusters (k-means points 3))
+(df-summarize (make-dframe '("Species" "cluster") (list (df-col iris "Species") clusters))
+              '("Species" "cluster") (list "flowers" #'length "cluster"))
+   Species cluster flowers
+    setosa       1      50
+versicolor       0      48
+versicolor       2       2
+ virginica       2      46
+ virginica       0       4
+```
+
+Petal size alone recovers the species for 144 of the 150 flowers. The seeded generator ([make-rng](fn:make-rng)) makes the
+result the same on every run and every machine.
+
+### Saving results
+
+[write-csv](fn:write-csv) writes any data frame, including a summary, for a spreadsheet or another program; `:separator #\Tab`
+writes TSV. [write-svg](fn:write-svg) saves an SVG plot.
+
+```
+(write-csv (df-summarize iris '("Species") (list "mean.petal" #'mean "Petal.Length")) "iris-summary.csv")
+```
+
+To repeat an analysis later, put the forms in a file and `load` it, or keep the functions you wrote in your init file
+(see [The User's Guide](topic:user-guide)). A good next step is to try the same steps on your own data with
+`(setq df (read-tsv "my-data.tsv"))`.
 
 See also [The User's Guide](topic:user-guide) and [The Documentation System](topic:documentation-system).

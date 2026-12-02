@@ -9,72 +9,114 @@
 (defun %seq->list (x) (if (listp x) x (coerce x 'list)))
 (defun %seq->vec (x) (if (vectorp x) x (coerce x 'vector)))
 
+;;; ---- missing values ---------------------------------------------------------------------------------------------
+;;; Missing values are NIL (READ-CSV turns empty and NA cells into NIL).  The descriptive statistics take
+;;; :IGNORE-NIL; with it true the NILs are left out (like R's na.rm = TRUE), otherwise a NIL is a clear error.
+
+(defun %data (data ignore-nil)
+  (let ((l (%seq->list data)))
+    (cond (ignore-nil (remove nil l))
+          ((member nil l) (error "The data contain missing values (NIL); pass :ignore-nil t to leave them out"))
+          (t l))))
+
+(defun %paired-data (x y ignore-nil)
+  "X and Y as lists; with IGNORE-NIL, the pairs where either value is NIL are dropped."
+  (let ((a (%seq->list x)) (b (%seq->list y)))
+    (unless (= (length a) (length b)) (error "The two data sequences have different lengths (~D and ~D)" (length a) (length b)))
+    (if ignore-nil
+        (let ((ra nil) (rb nil))
+          (loop for u in a for v in b do (when (and u v) (setq ra (cons u ra) rb (cons v rb))))
+          (values (nreverse ra) (nreverse rb)))
+        (values (%data a nil) (%data b nil)))))
+
 ;;; ---- descriptive statistics -------------------------------------------------------------------------------------
 
-(defun sum (data) "Sum of the numbers in DATA." (let ((s 0.0)) (dolist (x (%seq->list data)) (setq s (+ s x))) s))
-(defun mean (data) "Arithmetic mean of DATA." (let ((l (%seq->list data))) (/ (sum l) (length l))))
-(defun weighted-mean (data weights)
-  "Mean of DATA weighted by WEIGHTS."
-  (/ (sum (mapcar #'* (%seq->list data) (%seq->list weights))) (sum weights)))
-(defun geometric-mean (data) "Geometric mean of positive DATA." (exp (mean (mapcar #'log (%seq->list data)))))
-(defun harmonic-mean (data) "Harmonic mean of positive DATA." (let ((l (%seq->list data))) (/ (length l) (sum (mapcar (lambda (x) (/ 1.0 x)) l)))))
+(defun sum (data &key ignore-nil) "Sum of the numbers in DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((s 0.0)) (dolist (x (%data data ignore-nil)) (setq s (+ s x))) s))
+(defun mean (data &key ignore-nil) "Arithmetic mean of DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (when (null l) (error "MEAN of no data")) (/ (sum l) (length l))))
+(defun weighted-mean (data weights &key ignore-nil)
+  "Mean of DATA weighted by WEIGHTS (with IGNORE-NIL, pairs with a NIL are left out)."
+  (multiple-value-bind (d w) (%paired-data data weights ignore-nil)
+    (/ (sum (mapcar #'* d w)) (sum w))))
+(defun geometric-mean (data &key ignore-nil) "Geometric mean of positive DATA (with IGNORE-NIL, NILs are left out)."
+  (exp (mean (mapcar #'log (%data data ignore-nil)))))
+(defun harmonic-mean (data &key ignore-nil) "Harmonic mean of positive DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (/ (length l) (sum (mapcar (lambda (x) (/ 1.0 x)) l)))))
 
-(defun variance (data)
-  "Sample variance (divisor n-1) of DATA, computed with a two-pass algorithm."
-  (let* ((l (%seq->list data)) (n (length l)) (m (mean l)) (s 0.0) (c 0.0))
+(defun variance (data &key ignore-nil)
+  "Sample variance (divisor n-1) of DATA, computed with a two-pass algorithm (with IGNORE-NIL, NILs are left out)."
+  (let* ((l (%data data ignore-nil)) (n (length l)) (s 0.0) (c 0.0))
     (when (< n 2) (error "Variance needs at least two observations"))
-    (dolist (x l) (let ((d (- x m))) (setq s (+ s (* d d)) c (+ c d))))
+    (let ((m (mean l)))
+      (dolist (x l) (let ((d (- x m))) (setq s (+ s (* d d)) c (+ c d)))))
     (/ (- s (/ (* c c) n)) (- n 1))))
-(defun std-dev (data) "Sample standard deviation of DATA." (sqrt (variance data)))
-(defun std-error (data) "Standard error of the mean of DATA." (/ (std-dev data) (sqrt (float (length (%seq->list data))))))
-(defun population-variance (data) "Population variance (divisor n)." (let ((n (length (%seq->list data)))) (* (variance data) (/ (- n 1.0) n))))
+(defun std-dev (data &key ignore-nil) "Sample standard deviation of DATA (with IGNORE-NIL, NILs are left out)."
+  (sqrt (variance data :ignore-nil ignore-nil)))
+(defun std-error (data &key ignore-nil) "Standard error of the mean of DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (/ (std-dev l) (sqrt (float (length l))))))
+(defun population-variance (data &key ignore-nil) "Population variance (divisor n) (with IGNORE-NIL, NILs are left out)."
+  (let* ((l (%data data ignore-nil)) (n (length l))) (* (variance l) (/ (- n 1.0) n))))
 
-(defun minimum (data) "Smallest element of DATA." (reduce #'min (%seq->list data)))
-(defun maximum (data) "Largest element of DATA." (reduce #'max (%seq->list data)))
-(defun data-range (data) "A list (min max) for DATA." (list (minimum data) (maximum data)))
+(defun minimum (data &key ignore-nil) "Smallest element of DATA (with IGNORE-NIL, NILs are left out)."
+  (reduce #'min (%data data ignore-nil)))
+(defun maximum (data &key ignore-nil) "Largest element of DATA (with IGNORE-NIL, NILs are left out)."
+  (reduce #'max (%data data ignore-nil)))
+(defun data-range (data &key ignore-nil) "A list (min max) for DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (list (minimum l) (maximum l))))
 
 (defun %sorted-vector (data) (sort (copy-seq (%seq->vec data)) #'<))
 
-(defun quantile (data p)
-  "The P-quantile (0 <= P <= 1) of DATA by linear interpolation (R's type 7)."
-  (let* ((v (%sorted-vector data)) (n (length v)) (h (* (- n 1) p)) (lo (floor h)) (hi (min (- n 1) (ceiling h))))
+(defun quantile (data p &key ignore-nil)
+  "The P-quantile (0 <= P <= 1) of DATA by linear interpolation (R's type 7) (with IGNORE-NIL, NILs are left out)."
+  (let* ((v (%sorted-vector (%data data ignore-nil))) (n (length v)) (h (* (- n 1) p)) (lo (floor h)) (hi (min (- n 1) (ceiling h))))
+    (when (= n 0) (error "QUANTILE of no data"))
     (+ (aref v lo) (* (- h lo) (- (aref v hi) (aref v lo))))))
-(defun median (data) "Median of DATA." (quantile data 0.5))
-(defun iqr (data) "Interquartile range of DATA." (- (quantile data 0.75) (quantile data 0.25)))
-(defun mad (data) "Median absolute deviation of DATA, scaled to estimate the standard deviation." (let ((m (median data))) (* 1.482602218505602 (median (mapcar (lambda (x) (abs (- x m))) (%seq->list data))))))
-(defun five-number-summary (data) "Minimum, lower quartile, median, upper quartile, maximum of DATA." (list (minimum data) (quantile data 0.25) (median data) (quantile data 0.75) (maximum data)))
-(defun trimmed-mean (data fraction) "Mean of DATA after trimming FRACTION from each tail."
-  (let* ((v (%sorted-vector data)) (n (length v)) (k (floor (* n fraction)))) (mean (subseq v k (- n k)))))
+(defun median (data &key ignore-nil) "Median of DATA (with IGNORE-NIL, NILs are left out)." (quantile data 0.5 :ignore-nil ignore-nil))
+(defun iqr (data &key ignore-nil) "Interquartile range of DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (- (quantile l 0.75) (quantile l 0.25))))
+(defun mad (data &key ignore-nil) "Median absolute deviation of DATA, scaled to estimate the standard deviation (with IGNORE-NIL, NILs are left out)."
+  (let* ((l (%data data ignore-nil)) (m (median l))) (* 1.482602218505602 (median (mapcar (lambda (x) (abs (- x m))) l)))))
+(defun five-number-summary (data &key ignore-nil) "Minimum, lower quartile, median, upper quartile, maximum of DATA (with IGNORE-NIL, NILs are left out)."
+  (let ((l (%data data ignore-nil))) (list (minimum l) (quantile l 0.25) (median l) (quantile l 0.75) (maximum l))))
+(defun trimmed-mean (data fraction &key ignore-nil) "Mean of DATA after trimming FRACTION from each tail (with IGNORE-NIL, NILs are left out)."
+  (let* ((v (%sorted-vector (%data data ignore-nil))) (n (length v)) (k (floor (* n fraction)))) (mean (subseq v k (- n k)))))
 
-(defun mode-value (data)
-  "The most frequent value of DATA (the smallest one on ties)."
+(defun mode-value (data &key ignore-nil)
+  "The most frequent value of DATA (the smallest one on ties).  With IGNORE-NIL, NILs are not counted."
   (let ((h (make-hash-table :test 'equal)) (best nil) (bc 0))
-    (dolist (x (%seq->list data)) (setf (gethash x h) (+ 1 (gethash x h 0))))
+    (dolist (x (if ignore-nil (remove nil (%seq->list data)) (%seq->list data))) (setf (gethash x h) (+ 1 (gethash x h 0))))
     (maphash (lambda (k c) (when (or (> c bc) (and (= c bc) (or (null best) (and (realp k) (< k best))))) (setq best k bc c))) h)
     best))
 
-(defun skewness (data)
-  "Sample skewness (moment coefficient g1) of DATA."
-  (let* ((l (%seq->list data)) (n (length l)) (m (mean l)) (m2 0.0) (m3 0.0))
+(defun skewness (data &key ignore-nil)
+  "Sample skewness (moment coefficient g1) of DATA (with IGNORE-NIL, NILs are left out)."
+  (let* ((l (%data data ignore-nil)) (n (length l)) (m (mean l)) (m2 0.0) (m3 0.0))
     (dolist (x l) (let ((d (- x m))) (setq m2 (+ m2 (* d d)) m3 (+ m3 (* d d d)))))
     (/ (/ m3 n) (expt (/ m2 n) 1.5))))
-(defun kurtosis (data)
-  "Excess kurtosis of DATA (0 for a normal distribution)."
-  (let* ((l (%seq->list data)) (n (length l)) (m (mean l)) (m2 0.0) (m4 0.0))
+(defun kurtosis (data &key ignore-nil)
+  "Excess kurtosis of DATA (0 for a normal distribution) (with IGNORE-NIL, NILs are left out)."
+  (let* ((l (%data data ignore-nil)) (n (length l)) (m (mean l)) (m2 0.0) (m4 0.0))
     (dolist (x l) (let ((d (- x m))) (setq m2 (+ m2 (* d d)) m4 (+ m4 (* d d d d)))))
     (- (/ (/ m4 n) (square (/ m2 n))) 3.0)))
 
-(defun covariance (x y)
-  "Sample covariance of X and Y."
-  (let* ((a (%seq->list x)) (b (%seq->list y)) (n (length a)) (ma (mean a)) (mb (mean b)) (s 0.0))
-    (loop for u in a for v in b do (setq s (+ s (* (- u ma) (- v mb)))))
-    (/ s (- n 1))))
-(defun correlation (x y)
-  "Pearson correlation coefficient of X and Y."
-  (/ (covariance x y) (* (std-dev x) (std-dev y))))
+(defun covariance (x y &key ignore-nil)
+  "Sample covariance of X and Y (with IGNORE-NIL, pairs where either value is NIL are left out)."
+  (multiple-value-bind (a b) (%paired-data x y ignore-nil)
+    (let ((n (length a)) (ma (mean a)) (mb (mean b)) (s 0.0))
+      (loop for u in a for v in b do (setq s (+ s (* (- u ma) (- v mb)))))
+      (/ s (- n 1)))))
+(defun correlation (x y &key ignore-nil)
+  "Pearson correlation coefficient of X and Y (with IGNORE-NIL, pairs where either value is NIL are left out)."
+  (multiple-value-bind (a b) (%paired-data x y ignore-nil)
+    (/ (covariance a b) (* (std-dev a) (std-dev b)))))
 
-(defun ranks (data)
-  "Ranks of DATA (1 = smallest); tied values get the average of their ranks.  Returns a list of floats."
+(defun ranks (data &key ignore-nil)
+  "Ranks of DATA (1 = smallest); tied values get the average of their ranks.  Returns a list of floats.  With
+IGNORE-NIL, NILs are ranked as if absent and stay NIL in the result."
+  (when (and ignore-nil (member nil (%seq->list data)))
+    (let ((r (ranks (remove nil (%seq->list data)))))
+      (return-from ranks (mapcar (lambda (x) (and x (pop r))) (%seq->list data)))))
   (let* ((v (%seq->vec data)) (n (length v)) (idx (sort (loop for i from 0 below n collect i) (lambda (i j) (< (aref v i) (aref v j)))))
          (r (make-array n :initial-element 0.0)) (i 0) (iv (coerce idx 'vector)))
     (loop while (< i n)
@@ -84,10 +126,13 @@
                (setq i (+ j 1))))
     (coerce r 'list)))
 
-(defun spearman (x y) "Spearman rank correlation of X and Y." (correlation (ranks x) (ranks y)))
+(defun spearman (x y &key ignore-nil) "Spearman rank correlation of X and Y (with IGNORE-NIL, pairs where either value is NIL are left out)."
+  (multiple-value-bind (a b) (%paired-data x y ignore-nil) (correlation (ranks a) (ranks b))))
 
 (defun cumulative-sum (data) "Running totals of DATA as a list." (let ((s 0.0)) (mapcar (lambda (x) (setq s (+ s x))) (%seq->list data))))
-(defun standardize (data) "DATA as z-scores." (let ((m (mean data)) (s (std-dev data))) (mapcar (lambda (x) (/ (- x m) s)) (%seq->list data))))
+(defun standardize (data &key ignore-nil) "DATA as z-scores.  With IGNORE-NIL, the mean and sd come from the non-NIL values and NILs stay NIL."
+  (let* ((l (%seq->list data)) (m (mean l :ignore-nil ignore-nil)) (s (std-dev l :ignore-nil ignore-nil)))
+    (mapcar (lambda (x) (and x (/ (- x m) s))) l)))
 
 (defun correlation-matrix (columns)
   "The Pearson correlation matrix of a list of data columns."
@@ -103,11 +148,13 @@
     (dolist (x l) (let ((k (min (- bins 1) (max 0 (floor (/ (- x lo) w)))))) (incf (aref counts k))))
     (values counts edges)))
 
-(defun describe-data (data)
-  "A plist of summary statistics for DATA (:n :mean :sd :min :q1 :median :q3 :max)."
-  (let ((l (%seq->list data)))
-    (list :n (length l) :mean (mean l) :sd (if (> (length l) 1) (std-dev l) nil) :min (minimum l) :q1 (quantile l 0.25)
-          :median (median l) :q3 (quantile l 0.75) :max (maximum l))))
+(defun describe-data (data &key ignore-nil)
+  "A plist of summary statistics for DATA (:n :mean :sd :min :q1 :median :q3 :max).  With IGNORE-NIL, NILs are left
+out and :missing gives how many there were."
+  (let* ((all (%seq->list data)) (l (%data all ignore-nil)))
+    (append (list :n (length l) :mean (mean l) :sd (if (> (length l) 1) (std-dev l) nil) :min (minimum l) :q1 (quantile l 0.25)
+                  :median (median l) :q3 (quantile l 0.75) :max (maximum l))
+            (and ignore-nil (list :missing (- (length all) (length l)))))))
 
 ;;; ---- distribution helpers ---------------------------------------------------------------------------------------
 
