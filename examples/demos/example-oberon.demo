@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-oberon
+(define-demonstration example-oberon ()
+    (:instructions "Nothing to type: it runs the file examples/20-oberon.lisp and its output appears in the Listener."
+     :background-information "The Oberon Tool Kit: Oberon-07 compiled into Lisp, with the examples of Wirth's Programming in Oberon.  The source is examples/20-oberon.lisp; read it for how it works.")
+    "The Oberon Tool Kit: Oberon-07 compiled into Lisp, with the examples of Wirth's Programming in Oberon."
+  (load-example "20-oberon.lisp"))

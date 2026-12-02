@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **The Oberon Tool Kit.** Oberon-07 (Wirth's revised Oberon) compiled into Lisp, after the Pascal Tool Kit and checked against Wirth's
+  *Programming in Oberon*: all its examples run (`examples/oberon/`: the gcd, power and harmonic commands, the tables of powers of 2, fractions
+  and primes, arrays, procedures, recursion, queens, postfix, the buffer in two implementations, the cross reference generator, files and
+  texts, and the figures with handlers and messages) and the test suite compares their output with the tutorial's. Types are checked as the
+  Report asks (no mixing of `INTEGER` and `REAL`, read-only structured parameters, export marks, type extension, `IS` and guards, type `CASE`),
+  with the liberties the tutorial takes (an `INTEGER` constant for a `REAL`, `LONGINT`, `CAP`, `ELSE` in `CASE`). `INTEGER` wraps at 32 bits and
+  `REAL` is a single, so Wirth's rounding examples give his results. The standard modules `Texts` (writers, readers, the scanner), `Files`,
+  `Oberon` (`Log`, `Par`, `GetSelection`, `This`), `Math` and `Fonts` are DEFINITIONs in PIO's notation implemented in Lisp, and so can
+  your own modules be. Commands are called as in the Oberon System (`:Oberon Call Pattern.Gcd 12 18 ~`, `oberon-call`): modules load on first
+  use. Oberon mode in the editor (`.mod`, `.Mod`, `.ob`): colouring, indentation, motion, syntax errors, templates, completion, compiling and
+  calling. Files `lisp/oberon/`, manual `:doc oberon-manual`, design `docs/design/oberon.md`, tests `tests/lisp/oberon-tests.lisp` and
+  `fuzz-oberon`, example `examples/20-oberon.lisp`. PIO's misprints (about a dozen) are corrected in the examples and listed in the manual.
+
 * **Data Frame Inspector.** `(inspect df)`, `:inspect df`, `inspect-dframe`, or a click on a data frame the Listener printed opens a spreadsheet view:
   the column names and row numbers stay in place while the cells scroll in both directions (wide frames scroll sideways), numbers right-aligned, missing
   values as `NA`; the status line shows the current cell in full and a summary of its column. Arrow/page/Home/End/`<`/`>` keys and the mouse move around;

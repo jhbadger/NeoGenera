@@ -149,6 +149,13 @@ it moves over and deletes statements, routines, expressions and tokens, finds sy
 constructs, completes reserved words, puts them in capitals in Electric Pascal mode, indents, and compiles the routine
 at point with `C-c C-c`. See [The Pascal Tool Kit](topic:pascal-manual).
 
+## Oberon mode
+
+Files ending in `.mod`, `.Mod` or `.ob` are edited in Oberon mode, for the Oberon Tool Kit: it colours Oberon-07 (nested
+comments included), indents by the nesting of the statements, moves over procedures and modules, finds syntax errors,
+expands the word before point into a template (`C-c C-t`), completes reserved words, and compiles the module at point with
+`C-c C-c`; `C-c C-x` calls the command at point. See [The Oberon Tool Kit](topic:oberon-manual).
+
 ## FORTRAN mode
 
 Files ending in `.f`, `.for`, `.ftn`, `.f77` or `.fortran` are edited in FORTRAN mode, a fixed-format mode for the FORTRAN

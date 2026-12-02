@@ -43,6 +43,8 @@
                  :keywords (bioinformatics sequence dna protein fasta alignment blast phylogeny genome))
 (import-markdown :pascal-manual "docs/manual/pascal-manual.md" :category :manual
                  :keywords (pascal compiler units dialect iso vs templates electric pascal-mode tool-kit))
+(import-markdown :oberon-manual "docs/manual/oberon-manual.md" :category :manual
+                 :keywords (oberon oberon-07 wirth modules texts oberon-mode tool-kit programming-in-oberon pio compiler definition type-extension))
 (import-markdown :fortran-manual "docs/manual/fortran-manual.md" :category :manual
                  :keywords (fortran f77 ftn compiler format fixed-format electric fortran-mode tool-kit symbolics))
 (import-markdown :c-manual "docs/manual/c-manual.md" :category :manual

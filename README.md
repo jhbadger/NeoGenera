@@ -18,6 +18,11 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   export, and an interactive tutorial (`:tutorial`).
 * **Quantitative work.** Linear algebra, probability distributions, hypothesis tests, linear and generalized linear models, data frames, text and SVG plots,
   seedable random numbers and a symbolic algebra layer, validated against R and NIST reference values.
+* **The Oberon Tool Kit.** Wirth's Oberon-07 compiled into Lisp, checked as the Report asks, with the standard modules
+  `Texts`, `Files`, `Oberon` and `Math` as *Programming in Oberon* defines them: the tutorial's examples are commands that read
+  their parameters from `Oberon.Par` and write to `Oberon.Log` through `Texts`, and they run (`examples/oberon/`).
+  Modules load on first use, a DEFINITION declares a module written in Lisp, and Oberon mode in the editor compiles and
+  calls commands. See `:doc oberon-manual` and `examples/20-oberon.lisp`.
 * **The Pascal Tool Kit.** As on Genera, Pascal (ISO and Pascal/VS) compiles into Lisp: bignum integers, checked
   uninitialised variables and subscripts, units, calls between Pascal and Lisp, classes, generic functions and methods
   compiled into CLOS (`%include clos`), and a syntax-directed Pascal mode in the

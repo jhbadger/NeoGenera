@@ -13,6 +13,7 @@
 (load "tests/lisp/examiner-tests.lisp")
 (load "tests/lisp/editor-tests.lisp")
 (load "tests/lisp/pascal-tests.lisp")
+(load "tests/lisp/oberon-tests.lisp")
 (load "tests/lisp/fortran-tests.lisp")
 (load "tests/lisp/prolog-tests.lisp")
 (load "tests/lisp/statice-tests.lisp")

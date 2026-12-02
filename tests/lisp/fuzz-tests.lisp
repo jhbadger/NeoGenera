@@ -456,3 +456,47 @@ int main(void) { Node n = { 1, 0 }; printf(\"%d %s\\n\", f(3, \"abc\"), n.next ?
         (fuzz-each (s 2500 (fuzz-mutate "(defmethod go :before ((o b) (n (eql 3)) &key k) (list o n))"))
           (let ((f (read-from-string s))) (%form-flavor-key f) (%form-clos-key f)))
       (is (> (+ ok errors) 2499)))))
+
+(deftest fuzz-oberon
+  ;; the Oberon Tool Kit: tokens, parser and translator on mutated modules and on random text
+  (let ((seed "(* a module *)
+MODULE Fz; IMPORT Texts, Oberon;
+  CONST N = 8; M = N * 2 - 1; S = {1, 3..5};
+  TYPE Vec = ARRAY N OF INTEGER; Node = POINTER TO NodeDesc; NodeDesc = RECORD key: INTEGER; next: Node END;
+    Ext = POINTER TO ExtDesc; ExtDesc = RECORD (NodeDesc) val: REAL END;
+  VAR W: Texts.Writer; v: Vec; p: Node; x: REAL; c: CHAR; s: SET;
+  PROCEDURE F(a: INTEGER; VAR b: INTEGER; t: ARRAY OF CHAR): INTEGER;
+    VAR i: INTEGER;
+  BEGIN
+    FOR i := 0 TO N-1 BY 2 DO IF ODD(i) & (a > 0) OR (i = 3) THEN INC(b, i) ELSIF i IN S THEN b := b DIV 2 ELSE DEC(b) END END;
+    WHILE a > 0 DO a := a - 1 ELSIF b > 9 DO b := b MOD 7 END;
+    REPEAT INC(a) UNTIL a >= 3;
+    CASE a OF 0: b := 1 | 1..3: b := 2 ELSE b := 3 END;
+    RETURN LEN(t) + a
+  END F;
+  PROCEDURE Run*;
+    VAR n: INTEGER; e: Ext;
+  BEGIN NEW(p); p.key := 1; NEW(e); p := e; IF p IS Ext THEN p(Ext).val := 2.5E1 END;
+    x := FLT(F(1, n, \"text\")) / 2.0; c := \"a\"; s := {}; INCL(s, 4);
+    Texts.WriteInt(W, n, 3); Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf)
+  END Run;
+BEGIN Texts.OpenWriter(W)
+END Fz."))
+    (is (null (nth-value 1 (oberon-translate seed))))
+    (multiple-value-bind (ok errors) (fuzz-each (s 1500 (fuzz-mutate seed)) (oberon-parse s))
+      (is (> (+ ok errors) 1499)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 800 (fuzz-mutate seed)) (oberon-translate s))
+      (is (> (+ ok errors) 799)) (is (> ok 100)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 2000 (fuzz-string 60)) (oberon-tokenize s))
+      (is (> (+ ok errors) 1999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 1000 (fuzz-string 60)) (oberon-parse s))
+      (is (> (+ ok errors) 999)))
+    ;; the scanner of Texts on arbitrary text
+    (multiple-value-bind (ok errors)
+        (fuzz-each (s 300 (fuzz-string 40))
+          (let ((sc (%olib-new "Texts" "Scanner")) (tx (oberon-make-text s)))
+            (funcall (symbol-function (%olib-var "Texts.OpenScanner")) sc tx 0)
+            (dotimes (k 30) (funcall (symbol-function (%olib-var "Texts.Scan")) sc))))
+      (is-equal 300 (+ ok errors)))
+    ;; a huge constant is an error, not an allocation
+    (is (nth-value 1 (oberon-translate "MODULE H; VAR a: ARRAY 2000000000 OF INTEGER; END H.")))))
