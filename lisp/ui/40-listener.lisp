@@ -47,7 +47,20 @@
   ;; PENDING = (:prompt command done specs rest); the prompt text is the 4th element of the first missing spec
   (let ((spec (car (cadddr pending)))) (cadddr spec)))
 
+(defvar *listener-line-modes* nil
+  "Listeners in a line mode: a list of (window prompt function).  While a window is in one, every line typed at it goes to
+FUNCTION (called inside the Listener, so its output appears there) instead of the Lisp reader or the command parser; FUNCTION
+returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Forth.")
+
+(defun listener-enter-line-mode (w prompt fn)
+  "Put Listener W in a line mode: lines typed go to FN, the prompt shown is PROMPT."
+  (setq *listener-line-modes* (cons (list w prompt fn) (remove w *listener-line-modes* :key #'car))))
+
+(defun listener-leave-line-mode (w) (setq *listener-line-modes* (remove w *listener-line-modes* :key #'car)))
+
 (defun %prompt-string (w)
+  (when (and (assoc w *listener-line-modes*) (not (lw-accepts w)))
+    (return-from %prompt-string (cadr (assoc w *listener-line-modes*))))
   (if (lw-accepts w)
       (return-from %prompt-string
         (let ((p (as-prompt (car (lw-accepts w))))) (if (string= p "") "" (%string-concat p ": ")))))   ; "": a plain line of input
@@ -340,7 +353,7 @@
        (setf (lw-hist-pos w) nil)
        (%insert-text w (if (< c 128) (string (code-char c)) (%utf8-encode c))) t)
       ((eq c :return)
-       (cond ((or (lw-pending w) (= (length in) 0) (member (char (string-left-trim " " (%string-concat in " ")) 0) '(#\: #\,))
+       (cond ((or (lw-pending w) (assoc w *listener-line-modes*) (= (length in) 0) (member (char (string-left-trim " " (%string-concat in " ")) 0) '(#\: #\,))
                   (%balanced-p in))
               (%submit w))
              (t (%insert-text w (string #\Newline)))) t)
@@ -538,6 +551,10 @@ stops at the first error."
     (terpri out)
     (let ((trimmed (string-trim " " text)))
       (cond ((lw-accepts w) (%accept-submit w text))
+            ((assoc w *listener-line-modes*)
+             (let ((fn (caddr (assoc w *listener-line-modes*))) (result nil))
+               (%in-listener w (lambda () (setq result (funcall fn text))))
+               (when (eq result :exit) (listener-leave-line-mode w))))
             ((lw-pending w)
              (let ((pending (lw-pending w)) (result nil))
                (setf (lw-pending w) nil)

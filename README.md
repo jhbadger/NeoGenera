@@ -23,6 +23,11 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   their parameters from `Oberon.Par` and write to `Oberon.Log` through `Texts`, and they run (`examples/oberon/`).
   Modules load on first use, a DEFINITION declares a module written in Lisp, and Oberon mode in the editor compiles and
   calls commands. See `:doc oberon-manual` and `examples/20-oberon.lisp`.
+* **The Forth Tool Kit.** ANS Forth (X3.215-1994): the Core word set and all the optional ones (blocks, double numbers, exceptions, files,
+  floating point, locals, memory allocation, tools, search order, strings) on a 32-bit-cell machine with the standard's loops,
+  `CREATE ... DOES>`, `CATCH`/`THROW` and wordlists. `:Forth` is the interactive loop; `forth:eval`, `forth:define` and `LISP-EVAL` connect it to
+  Lisp; Forth mode in the editor interprets definitions and shows the stack. A Forth-level conformance suite and sample programs
+  (`examples/forth/`, including DNA work) come with it. See `:doc forth-manual` and `examples/21-forth.lisp`.
 * **The Pascal Tool Kit.** As on Genera, Pascal (ISO and Pascal/VS) compiles into Lisp: bignum integers, checked
   uninitialised variables and subscripts, units, calls between Pascal and Lisp, classes, generic functions and methods
   compiled into CLOS (`%include clos`), and a syntax-directed Pascal mode in the

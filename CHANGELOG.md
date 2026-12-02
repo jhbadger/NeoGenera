@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+* **The Forth Tool Kit.** ANS Forth (ANS X3.215-1994, the standard supplied as `dpans94.pdf`) as a threaded-code machine in Lisp: the Core and
+  Core Extension word sets and the Block, Double-Number, Exception, Facility, File-Access, Floating-Point, Locals, Memory-Allocation,
+  Programming-Tools, Search-Order and String word sets with their extensions (every word name in the standard is defined; only
+  the assembler words `CODE`, `;CODE` and `ASSEMBLER` are stubs). 32-bit cells, byte-addressed data space, floored division, loops
+  with the standard's crossing rule, `CREATE ... DOES>` with several `DOES>`, locals (`LOCALS|` and `{: :}`), `VALUE`/`TO`, `MARKER`, `CATCH`/`THROW`
+  with the standard codes, input from the terminal, strings, files (nested `INCLUDED` with file and line in errors) and blocks,
+  exact IEEE conversion for `F@ SF@ DF@`, `REPRESENT` and `F. FS. FE.`. `:Forth` enters the interactive loop (`ok`/`compiled`); `forth:eval`,
+  `forth:define`, `forth:call` and the word `LISP-EVAL` connect Forth and Lisp. Forth mode in the editor (`.fs`, `.fth`, `.4th`, `.forth`,
+  `.fb`): colouring, indentation, interpreting the definition, region or buffer, stack display, `SEE` and completion. Files `lisp/forth/`, manual `:doc forth-manual`,
+  design `docs/design/forth.md`, tests `tests/lisp/forth-tests.lisp` (every word set), the Forth-level suite `tests/forth/core-tests.fth` (about 530
+  checks) and `fuzz-forth`, programs `examples/forth/` and `examples/21-forth.lisp`.
+
 * **`ROUND32` instruction.** A flonum rounded to single precision (`(double)(float)x`), in the interpreter, the aarch64 and x86-64 native code (a typed float
   instruction: it takes and leaves an unboxed double) and the x86-64 emulator; the compiler emits it for `%round32` on a double (checked first when its type is
   unknown), `defasm` has it as `(round32)`. The Oberon toolkit's `REAL` arithmetic uses it after every operation: the Oberon `mandel` benchmark

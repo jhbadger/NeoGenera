@@ -100,6 +100,8 @@ the selected function. See [Developer Tools](topic:tools-manual).
   in the editor.
 * [The Oberon Tool Kit](topic:oberon-manual) for compiling and running Oberon-07 programs and Wirth's *Programming in Oberon*
   examples, with the module Texts for input and output, and Oberon mode in the editor.
+* [The Forth Tool Kit](topic:forth-manual) for ANS Forth: the interactive loop `:Forth`, all the standard word sets, files and
+  blocks, calling Lisp and being called, and Forth mode in the editor.
 * [The FORTRAN Tool Kit](topic:fortran-manual) for compiling and running ANSI FORTRAN 77 with the Symbolics extensions, and
   FORTRAN mode in the editor.
 * [The C Tool Kit](topic:c-manual) for compiling and running ANSI C with checked pointers, arrays and memory, calling Lisp

@@ -1,0 +1,7 @@
+;;; -*- Mode: LISP -*-
+;;; A Demonstrations Facility definition: :run demonstration example-forth
+(define-demonstration example-forth ()
+    (:instructions "Nothing to type: it runs the file examples/21-forth.lisp and its output appears in the Listener."
+     :background-information "The Forth Tool Kit: ANS Forth in the Lisp world, with programs in examples/forth/.  The source is examples/21-forth.lisp; read it for how it works.")
+    "The Forth Tool Kit: ANS Forth in the Lisp world, with programs in examples/forth/."
+  (load-example "21-forth.lisp"))

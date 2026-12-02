@@ -45,6 +45,8 @@
                  :keywords (pascal compiler units dialect iso vs templates electric pascal-mode tool-kit))
 (import-markdown :oberon-manual "docs/manual/oberon-manual.md" :category :manual
                  :keywords (oberon oberon-07 wirth modules texts oberon-mode tool-kit programming-in-oberon pio compiler definition type-extension))
+(import-markdown :forth-manual "docs/manual/forth-manual.md" :category :manual
+                 :keywords (forth ans-forth stack dictionary words cells colon definition create does forth-mode tool-kit blocks locals floating catch throw))
 (import-markdown :fortran-manual "docs/manual/fortran-manual.md" :category :manual
                  :keywords (fortran f77 ftn compiler format fixed-format electric fortran-mode tool-kit symbolics))
 (import-markdown :c-manual "docs/manual/c-manual.md" :category :manual

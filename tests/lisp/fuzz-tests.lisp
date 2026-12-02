@@ -500,3 +500,34 @@ END Fz."))
       (is-equal 300 (+ ok errors)))
     ;; a huge constant is an error, not an allocation
     (is (nth-value 1 (oberon-translate "MODULE H; VAR a: ARRAY 2000000000 OF INTEGER; END H.")))))
+
+(deftest fuzz-forth
+  ;; the Forth Tool Kit's text interpreter, number conversion and editor colouring on random and mutated text; the
+  ;; alphabet of the random text has no loop words, so every input ends
+  (let ((*forth* (forth-make-world)) (*standard-output* (make-string-output-stream))
+        (seed ": sq dup * ; 3 sq . s\" abc\" type 1.5e0 f. $FF . 'A' emit ( c ) 12. d. \\ x ; 5 3 /mod . . .\" hi\" cr"))
+    (is (null (nth-value 1 (handler-case (values (forth-eval seed) nil) (error (e) (values nil e))))))
+    (forth-clear)
+    (multiple-value-bind (ok errors) (fuzz-each (s 1500 (fuzz-mutate seed)) (%fth-reset-state *forth*) (forth-eval s))
+      (is (> (+ ok errors) 1499)) (is (> ok 50)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 3000 (fuzz-string 50)) (%fth-reset-state *forth*) (forth-eval s))
+      (is (> (+ ok errors) 2999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 3000 (fuzz-string 30)) (%fth-parse-number *forth* s))
+      (is (> (+ ok errors) 2999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 3000 (fuzz-string 30)) (%fth-parse-float s))
+      (is (> (+ ok errors) 2999)))
+    (multiple-value-bind (ok errors) (fuzz-each (s 3000 (fuzz-string 60)) (forth-line-syntax s nil) (forth-line-syntax s :paren))
+      (is-equal 3000 (+ ok errors)) (is-equal 0 errors))
+    ;; the IEEE conversions round-trip, and the number printers agree with Lisp
+    (dotimes (k 300)
+      (let ((x (* (- (rand-uniform *fuzz-rng*) 0.5d0) (expt 10d0 (- (rand-int 40 *fuzz-rng*) 20)))))
+        (is-equal x (%fth-ieee-decode (%fth-ieee-encode x 52 11) 52 11))
+        (let ((y (%fth-ieee-decode (%fth-ieee-encode x 23 8) 23 8))) (is (<= (abs (- x y)) (* (abs x) 1.2d-7))))))
+    (dotimes (k 300)
+      (let ((n (- (rand-int 2000000000 *fuzz-rng*) 1000000000)))
+        (is-equal n (car (last (let ((f *forth*)) (forth-clear f) (forth-eval (format nil "~D" n)))))))
+      (let* ((n (rand-int 2000000000 *fuzz-rng*)) (base (+ 2 (rand-int 35 *fuzz-rng*))))
+        (is-equal n (parse-integer (%fth-int-string n base) :radix base))))
+    ;; a huge ALLOT or ALLOCATE is an error, not an allocation
+    (is-equal -8 (handler-case (progn (forth-eval "2000000000 ALLOT") nil) (forth-error (c) (forth-error-code c))))
+    (is-equal '(0 -59) (progn (forth-clear) (forth-eval "2000000000 ALLOCATE")))))

@@ -156,6 +156,14 @@ comments included), indents by the nesting of the statements, moves over procedu
 expands the word before point into a template (`C-c C-t`), completes reserved words, and compiles the module at point with
 `C-c C-c`; `C-c C-x` calls the command at point. See [The Oberon Tool Kit](topic:oberon-manual).
 
+## Forth mode
+
+Files ending in `.fs`, `.fth`, `.4th`, `.forth` or `.fb` are edited in Forth mode, for the Forth Tool Kit: it colours Forth
+(comments, strings, control words, standard words, the names being defined), indents by the nesting of definitions and control
+structures, and interprets the definition at point with `C-c C-c` (`C-c C-r` the region, `C-c C-b` the buffer); `C-c C-s`
+shows the stack, `C-c C-d` the decompilation of the word at point, and `M-<tab>` completes words. See
+[The Forth Tool Kit](topic:forth-manual).
+
 ## FORTRAN mode
 
 Files ending in `.f`, `.for`, `.ftn`, `.f77` or `.fortran` are edited in FORTRAN mode, a fixed-format mode for the FORTRAN
