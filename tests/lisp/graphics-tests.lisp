@@ -78,8 +78,16 @@
   (let* ((xs (loop for i below 50 collect (/ i 5.0)))
          (g (graph-line xs (mapcar #'sin xs) :title "Sine" :width 40 :height 10)))
     (is (graph-p g))
-    (is-equal 40 (graph-cols g))
+    (is-equal 40 (graph-pcols g)) (is-equal 10 (graph-prows g))                   ; the plot
+    (is (> (graph-cols g) 40)) (is (> (graph-rows g) 10))                          ; the picture, with room for the labels
     (is (image-p (graph-image g)))
+    ;; the title and the numbers of the axes are drawn into the picture, in its margins
+    (let* ((img (graph-image g)) (bg (image-pixel img 0 0)) (cw (/ (image-width img) (graph-cols g))) (ch (/ (image-height img) (graph-rows g)))
+           (ml (- (graph-cols g) 40)))
+      (flet ((ink-in (x0 y0 x1 y1) (block found (loop for y from y0 below y1 do (loop for x from x0 below x1 do (when (/= (image-pixel img x y) bg) (return-from found t)))) nil)))
+        (is (ink-in (round (* ml cw)) 0 (round (* (graph-cols g) cw)) (round ch)))                         ; the title row
+        (is (ink-in 0 (round ch) (round (* (- ml 1) cw)) (round (* 2 ch))))                              ; the label of the top of the y axis
+        (is (ink-in (round (* ml cw)) (round (* (+ 1 10) ch)) (round (* (graph-cols g) cw)) (round (* (+ 2 10) ch))))))   ; the x range
     ;; printed (any stream other than a window pane), a graph is the text plot
     (is (%string-search "Sine" (prin1-to-string g) 0))
     (is (string= (graph-text g) (prin1-to-string g)))
@@ -89,12 +97,11 @@
     (let ((m (make-matrix 3 4)))
       (dotimes (i 3) (dotimes (j 4) (setf (mref m i j) (+ i j))))
       (is (graph-p (graph-heatmap m))))
-    ;; in a window with terminal graphics: title, image rows and the axis ranges
+    ;; in a window with terminal graphics: the image rows (the title and axis ranges are part of the picture)
     (multiple-value-bind (wm lw) (make-test-wm 30 100)
       (let ((*graphics* :kitty))
         (present g :stream (lw-stream lw))
         (wm-draw wm)
-        (is (screen-has wm "Sine"))
         (is (block find (dotimes (r 30) (dotimes (c 100) (when (image-cell-p (car (screen-cell (wm-screen wm) r c))) (return-from find t))))))
         (graphics-reset))
       ;; without: the text plot

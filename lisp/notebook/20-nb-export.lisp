@@ -59,15 +59,20 @@ pre.axis{margin:0;padding:0 .4em;background:none;border:0;font-size:12px;text-al
 (defvar *nb-export-dir* nil "The directory of the notebook file being exported: the pictures its results name are read from there.")
 
 (defun %nb-figure-html (ref rows cols prefixes suffixes)
+  "HTML for a picture of a result: the image (embedded in the page), with the text that stood beside its rows, if there is any, in
+columns whose lines are as high as the rows of the picture.  Graphs draw their labels into the picture and have no such text."
   (declare (ignore cols))
   (let ((img (nb-resolve-image ref *nb-export-dir*)))
     (if (null img)
         (format nil "<pre class=\"output\"><code>[picture not available: ~A]</code></pre>~%" (html-escape ref))
         (let ((line (/ (image-height img) (max 1 rows))))
-          (format nil "<div class=\"figure\"><pre class=\"axis\" style=\"line-height:~Apx\">~A</pre><img alt=\"graph\" width=\"~D\" height=\"~D\" src=\"data:image/png;base64,~A\"><pre class=\"axis\" style=\"line-height:~Apx\">~A</pre></div>~%"
-                  line (html-escape (%join-strings (mapcar (lambda (p) (if (string= p "") " " p)) prefixes) (string #\Newline)))
-                  (image-width img) (image-height img) (base64-encode-bytes (png-encode-image img))
-                  line (html-escape (%join-strings (mapcar (lambda (p) (if (string= p "") " " p)) suffixes) (string #\Newline))))))))
+          (flet ((column (texts)
+                   (if (some (lambda (p) (> (length (string-trim " " p)) 0)) texts)
+                       (format nil "<pre class=\"axis\" style=\"line-height:~Apx\">~A</pre>" line
+                               (html-escape (%join-strings (mapcar (lambda (p) (if (string= p "") " " p)) texts) (string #\Newline))))
+                       "")))
+            (format nil "<div class=\"figure\">~A<img alt=\"graph\" width=\"~D\" height=\"~D\" src=\"data:image/png;base64,~A\">~A</div>~%"
+                    (column prefixes) (image-width img) (image-height img) (base64-encode-bytes (png-encode-image img)) (column suffixes)))))))
 
 (defun %nb-output-html (text)
   "HTML for the saved result TEXT: its lines in a box, its pictures (embedded in the page) between them."
@@ -102,6 +107,16 @@ results are read from, if they are not in memory); the pictures are embedded in 
             (html-escape title) *html-style* *notebook-html-style*
             (apply #'%string-concat (mapcar #'%nb-node-html (notebook->nodes cells))))))
 
+(defun %nb-pdf-pieces (line width)
+  "LINE cut into pieces of at most WIDTH characters (a PDF page has no room for a longer line of code or output)."
+  (if (<= (length line) width)
+      (list line)
+      (let ((pieces nil) (pos 0))
+        (loop (when (>= pos (length line)) (return))
+              (let ((end (min (length line) (+ pos width))))
+                (setq pieces (cons (subseq line pos end) pieces) pos end)))
+        (nreverse pieces))))
+
 (defun notebook->pdf-lines (cells &optional (width 90) dir)
   "The lines (style . text) of the notebook CELLS for WRITE-PDF; a picture in a result is a line (:IMAGE image rows cols prefixes).
 DIR is the directory of the notebook file, where pictures not in memory are read from."
@@ -110,12 +125,14 @@ DIR is the directory of the notebook file, where pictures not in memory are read
       (if (eq (nbc-kind c) :markdown)
           (setq lines (append lines (nthcdr 2 (doc->lines (%make-doc :name :notebook :title (notebook-title cells) :nodes (markdown->nodes (nbc-source c))) width))))
           (progn
-            (dolist (l (split-lines (nbc-source c))) (setq lines (append lines (list (cons :code (%string-concat "    " l))))))
+            (dolist (l (split-lines (nbc-source c)))
+              (dolist (piece (%nb-pdf-pieces l 86)) (setq lines (append lines (list (cons :code (%string-concat "    " piece)))))))
             (setq lines (append lines (list (cons :blank ""))))
             (when (nbc-output c)
               (dolist (item (nb-output-items (nbc-output c)))
                 (if (eq (car item) :text)
-                    (setq lines (append lines (list (cons :code (%string-concat "  > " (cadr item))))))
+                    (dolist (piece (%nb-pdf-pieces (cadr item) 86))
+                      (setq lines (append lines (list (cons :code (%string-concat "  > " piece))))))
                     (destructuring-bind (ref rows cols prefixes suffixes) (cdr item)
                       (declare (ignore suffixes))
                       (let ((img (nb-resolve-image ref *nb-export-dir*)))

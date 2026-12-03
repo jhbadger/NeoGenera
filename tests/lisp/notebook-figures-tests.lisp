@@ -199,3 +199,32 @@
     (let ((pdf (join-lines (read-file-lines path))))
       (is (search "(hello) Tj" pdf)) (is (not (search "/XObject" pdf))) (is (search "/Size 7" pdf)))
     (ignore-errors (delete-file path))))
+
+(defun nbf-graph (out)
+  "A real graph (title, axis numbers and labels in the picture) shown on the pane stream OUT: returns :DONE."
+  (%draw-graph (graph-scatter '(1 2 3 4 5 6) '(2 4 5 4 6 9) :width 30 :height 8 :title "Trend" :xlabel "week" :ylabel "sales") out)
+  :done)
+
+(deftest notebook-graph-results
+  ;; a graph has its title and labels in the picture: its result is nothing but rows of the picture
+  (let ((dir "/tmp/ng-nbf-test-dir") (g (graph-scatter '(1 2 3) '(1 2 3) :width 30 :height 8 :title "T" :xlabel "x" :ylabel "y")))
+    (is-equal 30 (graph-pcols g)) (is (> (graph-cols g) 30)) (is-equal (+ 8 1 2) (graph-rows g))      ; title row, plot, x range, label row
+    (%nbf-clean dir)
+    (%make-directory dir)
+    (let* ((path (%string-concat dir "/pic.md")) (wm (make-wm 40 110)) (nb (open-notebook wm nil)))
+      (nb-set-cells nb (parse-notebook (join-lines (list "```lisp" "(nbf-graph *standard-output*)" "```"))))
+      (is-equal :ok (nb-run-cell nb 0))
+      (let* ((out (nbc-output (nbx-cell (first (nb-cells nb))))) (lines (split-lines out)) (graph-lines (remove-if-not #'nb-image-line-p lines)))
+        (is-equal (graph-rows g) (length graph-lines))
+        (is (every (lambda (l) (string= (nth-value 0 (nb-parse-image-line l)) "")) graph-lines))      ; no text beside any row
+        (is (search "=> :DONE" out)))
+      (nb-save nb path)
+      ;; exports: the picture carries everything, so there are no side columns
+      (let ((html (join-lines (read-file-lines (export-notebook (read-notebook path) path "html")))))
+        (is (search "<div class=\"figure\"><img " html)) (is (not (search "class=\"axis\"" html))))
+      (let* ((nb2 (open-notebook (make-wm 40 110) path)) (items (nb-output-items (nbc-output (nbx-cell (first (nb-cells nb2)))))))
+        (is-equal 1 (count :figure items :key #'car))
+        (let ((img (nb-resolve-image (second (find :figure items :key #'car)) nil)))
+          (is-equal (graph-rows g) (third (find :figure items :key #'car)))
+          (is (> (image-height img) (* 8 10))))))
+    (%nbf-clean dir)))

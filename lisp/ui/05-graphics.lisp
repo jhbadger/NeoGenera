@@ -238,6 +238,59 @@ is sent the new pixels for each place it already shows the image."
       (vector-push-extend (aref *image-diacritics* col) out)
       (- -1000 (or id 0)))))
 
+;;; ---- text in images ------------------------------------------------------------------------------------------
+
+(defparameter *image-font*
+  (coerce '(
+   (#x00 #x00 #x00 #x00 #x00) (#x00 #x00 #x5F #x00 #x00) (#x00 #x07 #x00 #x07 #x00) (#x14 #x7F #x14 #x7F #x14) (#x24 #x2A #x7F #x2A #x12)
+   (#x23 #x13 #x08 #x64 #x62) (#x36 #x49 #x56 #x20 #x50) (#x00 #x08 #x07 #x03 #x00) (#x00 #x1C #x22 #x41 #x00) (#x00 #x41 #x22 #x1C #x00)
+   (#x2A #x1C #x7F #x1C #x2A) (#x08 #x08 #x3E #x08 #x08) (#x00 #x80 #x70 #x30 #x00) (#x08 #x08 #x08 #x08 #x08) (#x00 #x00 #x60 #x60 #x00)
+   (#x20 #x10 #x08 #x04 #x02) (#x3E #x51 #x49 #x45 #x3E) (#x00 #x42 #x7F #x40 #x00) (#x72 #x49 #x49 #x49 #x46) (#x21 #x41 #x49 #x4D #x33)
+   (#x18 #x14 #x12 #x7F #x10) (#x27 #x45 #x45 #x45 #x39) (#x3C #x4A #x49 #x49 #x31) (#x41 #x21 #x11 #x09 #x07) (#x36 #x49 #x49 #x49 #x36)
+   (#x46 #x49 #x49 #x29 #x1E) (#x00 #x00 #x14 #x00 #x00) (#x00 #x40 #x34 #x00 #x00) (#x00 #x08 #x14 #x22 #x41) (#x14 #x14 #x14 #x14 #x14)
+   (#x00 #x41 #x22 #x14 #x08) (#x02 #x01 #x59 #x09 #x06) (#x3E #x41 #x5D #x59 #x4E) (#x7C #x12 #x11 #x12 #x7C) (#x7F #x49 #x49 #x49 #x36)
+   (#x3E #x41 #x41 #x41 #x22) (#x7F #x41 #x41 #x41 #x3E) (#x7F #x49 #x49 #x49 #x41) (#x7F #x09 #x09 #x09 #x01) (#x3E #x41 #x41 #x51 #x73)
+   (#x7F #x08 #x08 #x08 #x7F) (#x00 #x41 #x7F #x41 #x00) (#x20 #x40 #x41 #x3F #x01) (#x7F #x08 #x14 #x22 #x41) (#x7F #x40 #x40 #x40 #x40)
+   (#x7F #x02 #x1C #x02 #x7F) (#x7F #x04 #x08 #x10 #x7F) (#x3E #x41 #x41 #x41 #x3E) (#x7F #x09 #x09 #x09 #x06) (#x3E #x41 #x51 #x21 #x5E)
+   (#x7F #x09 #x19 #x29 #x46) (#x26 #x49 #x49 #x49 #x32) (#x03 #x01 #x7F #x01 #x03) (#x3F #x40 #x40 #x40 #x3F) (#x1F #x20 #x40 #x20 #x1F)
+   (#x3F #x40 #x38 #x40 #x3F) (#x63 #x14 #x08 #x14 #x63) (#x03 #x04 #x78 #x04 #x03) (#x61 #x59 #x49 #x4D #x43) (#x00 #x7F #x41 #x41 #x00)
+   (#x02 #x04 #x08 #x10 #x20) (#x00 #x41 #x41 #x7F #x00) (#x04 #x02 #x01 #x02 #x04) (#x40 #x40 #x40 #x40 #x40) (#x00 #x03 #x07 #x08 #x00)
+   (#x20 #x54 #x54 #x78 #x40) (#x7F #x28 #x44 #x44 #x38) (#x38 #x44 #x44 #x44 #x28) (#x38 #x44 #x44 #x28 #x7F) (#x38 #x54 #x54 #x54 #x18)
+   (#x00 #x08 #x7E #x09 #x02) (#x18 #xA4 #xA4 #x9C #x78) (#x7F #x08 #x04 #x04 #x78) (#x00 #x44 #x7D #x40 #x00) (#x20 #x40 #x40 #x3D #x00)
+   (#x7F #x10 #x28 #x44 #x00) (#x00 #x41 #x7F #x40 #x00) (#x7C #x04 #x78 #x04 #x78) (#x7C #x08 #x04 #x04 #x78) (#x38 #x44 #x44 #x44 #x38)
+   (#xFC #x18 #x24 #x24 #x18) (#x18 #x24 #x24 #x18 #xFC) (#x7C #x08 #x04 #x04 #x08) (#x48 #x54 #x54 #x54 #x24) (#x04 #x04 #x3F #x44 #x24)
+   (#x3C #x40 #x40 #x20 #x7C) (#x1C #x20 #x40 #x20 #x1C) (#x3C #x40 #x30 #x40 #x3C) (#x44 #x28 #x10 #x28 #x44) (#x4C #x90 #x90 #x90 #x7C)
+   (#x44 #x64 #x54 #x4C #x44) (#x00 #x08 #x36 #x41 #x00) (#x00 #x00 #x77 #x00 #x00) (#x00 #x41 #x36 #x08 #x00) (#x02 #x01 #x02 #x04 #x02)) 'vector)
+  "The glyphs of the built-in bitmap font for IMAGE-TEXT, characters 32 to 126: five columns of eight pixels each, the top pixel the lowest bit.")
+
+(defun %image-draw-glyph (image g x0 y fw fh color)
+  "Draw the glyph G (five column bytes) with its top left at X0, Y: each set pixel is a FW x FH rectangle."
+  (dotimes (c 5)
+    (let ((bits (nth c g)) (r 0))
+      (loop
+        (when (>= r 8) (return))
+        (if (logbitp r bits)
+            (let ((r1 r))
+              (loop (if (and (< (+ r1 1) 8) (logbitp (+ r1 1) bits)) (setq r1 (+ r1 1)) (return)))
+              (let ((xa (round (+ x0 (* c fw)))) (xb (round (+ x0 (* (+ c 1) fw))))
+                    (ya (round (+ y (* (+ r 1) fh)))) (yb (round (+ y (* (+ r1 2) fh)))))
+                (image-fill-rect image xa ya (max 1 (- xb xa)) (max 1 (- yb ya)) color))
+              (setq r (+ r1 1)))
+            (setq r (+ r 1)))))))
+
+(defun image-text (image x y string color &key (cell-width 10) (cell-height 20) bold)
+  "Draw STRING in a built-in bitmap font on IMAGE, its top left corner at X, Y.  Each character takes a box CELL-WIDTH x CELL-HEIGHT
+pixels (the size of a terminal cell, so text lines up as it does on the screen); the glyph is scaled to fill most of the box.  BOLD
+draws the text twice, a pixel apart.  Characters outside ASCII are drawn as ?.  Returns the width of the text in pixels."
+  (let ((fw (/ cell-width 6.0)) (fh (/ cell-height 10.0)))
+    (dotimes (pass (if bold 2 1))
+      (let ((i 0))
+        (loop for ch across string
+              do (let* ((code (char-code ch)) (g (svref *image-font* (- (if (and (>= code 32) (<= code 126)) code 63) 32))))
+                   (%image-draw-glyph image g (+ x pass (* i cell-width)) y fw fh color)
+                   (setq i (+ i 1))))))
+    (* (length string) cell-width)))
+
 ;;; ---- drawing image segments of output buffers ---------------------------------------------------------------
 
 (defun draw-image-chunk (screen r c text key row bg)

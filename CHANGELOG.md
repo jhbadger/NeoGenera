@@ -17,6 +17,13 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Graph labels are part of the picture.** `graph-scatter`, `graph-line`, `graph-function`, `graph-histogram` and `graph-heatmap`
+  now draw their title, the numbers of the axes and the axis labels into the margins of the image itself, with a built-in bitmap
+  font (`image-text`, `lisp/ui/05-graphics.lisp`), instead of printing them as text around it. A graph is one self-contained
+  picture, so notebooks save it whole and the HTML and PDF exports no longer lose or misplace the x axis and the labels (they were
+  text lines that had to be lined up with the picture). `graph-cols`/`graph-rows` are now the size of the whole picture;
+  `graph-pcols`/`graph-prows` that of the plot. PDF export also wraps long lines of code.
+
 * **Notebook graphics survive saving, reloading and export.** A picture in a result (`graph-histogram`, `draw-image` ...) was lost
   when a notebook was saved (the file got the placeholder characters of the picture). Now each picture is written as a PNG beside
   the notebook (`demo.md` -> `demo_files/img-....png`, found again by its pixels, stale ones deleted on save), the saved result keeps

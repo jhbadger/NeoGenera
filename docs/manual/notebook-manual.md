@@ -196,10 +196,11 @@ that can show images. When you save the notebook, each picture is written as a P
 after it: `demo.md` gets `demo_files/`. In the saved result a row of the picture becomes a line such as
 
 ```
-4 ![](demo_files/img-DFAC63CC-400x200.png#0/10/40)
+![](demo_files/img-DFAC63CC-400x200.png#0/10/40)
 ```
 
-with any text that stood beside the row, here a label of the y axis, kept in front of it. Opening the notebook reads the files back,
+with any text that stood beside the row kept in front of it. (The graphs draw their title and axis labels into the picture, so for
+them the line is only the marker.) Opening the notebook reads the files back,
 so the picture is there again, and the HTML and PDF exports contain it (inline in the page; as an image in the PDF).
 
 Keep the folder with the notebook when you move or copy it. A saved picture whose file is missing shows as its marker line, and an

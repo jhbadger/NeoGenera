@@ -177,10 +177,13 @@ def graphics_session():
     s.send(":graphics\r")
     check("graphics are detected (kitty, cell size from the terminal)", s.wait_for("kitty graphics protocol") and s.wait_for("kitty(0.35.2)"))
     s.send("(graph-function (function sin) 0 6 :title \"Wave\")\r")
-    check("a graph is drawn", s.wait_for("Wave"))
+    check("a graph is drawn", s.wait_for("\U0010EEEE"))
     s.pump(0.5)
     sent = [a for a in s.term.apcs if a.startswith("Ga=T,U=1")]
-    check("the image is transmitted with a virtual placement", len(sent) > 0 and "f=24" in sent[0] and "c=60" in sent[0] and "r=16" in sent[0])
+    params = dict(kv.split("=", 1) for kv in sent[0].split(";")[0].split(",") if "=" in kv) if sent else {}
+    # the picture is the 60 x 16 plot with margins for its title (1 row), the numbers of the y axis (a few columns) and of the x axis (1 row)
+    check("the image is transmitted with a virtual placement",
+          len(sent) > 0 and "f=24" in sent[0] and 60 < int(params.get("c", 0)) <= 72 and int(params.get("r", 0)) == 18)
     check("its cells are Unicode placeholders", "\U0010EEEE" in s.term.text())
     check("the image is not drawn as text", "\u28ff" not in s.term.text())
     status = quit_session(s)

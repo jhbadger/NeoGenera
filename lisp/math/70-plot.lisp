@@ -154,8 +154,8 @@ running, otherwise print it."
     (if (and (boundp '*wm*) (symbol-value '*wm*))
         (open-report (symbol-value '*wm*) title
                      (lambda (w out) (declare (ignore w)) (if (stringp plot) (write-string plot out) (present plot :stream out)) (terpri out))
-                     :w (if (stringp plot) 76 (min 120 (+ (graph-cols plot) 12)))
-                     :h (min 40 (+ 4 (if (stringp plot) (length (split-lines plot)) (+ 4 (graph-rows plot))))))
+                     :w (if (stringp plot) 76 (min 120 (+ (graph-cols plot) 4)))
+                     :h (min 40 (+ 4 (if (stringp plot) (length (split-lines plot)) (+ 1 (graph-rows plot))))))
         (if (stringp plot) (print-plot plot) (progn (prin1 plot) (terpri)))))
   (values))
 
