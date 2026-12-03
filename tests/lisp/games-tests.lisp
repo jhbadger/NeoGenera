@@ -469,6 +469,27 @@
           (%frames wm 200)                                ; the computer plays the British
           (is (eq :am (gg-side e)))
           (is-equal 2 (gg-engine-turn e))
+          ;; the log scrolls back to events that no longer fit
+          (dotimes (i 60) (gg-say e "Event number ~D." i))
+          (wm-draw wm)
+          (is (screen-has wm "Event number 59."))
+          (is (not (screen-has wm "Event number 3.")))
+          (is (screen-has wm "[Older]"))
+          (dotimes (i 30) (wm-feed wm (format nil "~C[5~~" (code-char 27))))       ; PgUp
+          (wm-draw wm)
+          (let ((first (subseq (car (last (gg-engine-log e))) 0 12)))       ; back to the start of the game
+            (is (screen-has wm first))
+            (is (not (screen-has wm "Event number 59.")))
+            (let ((back (gw-log-back w)))
+              (is (> back 0))
+              (gg-say e "Something new.")                 ; scrolled back, the view stays put
+              (wm-draw wm)
+              (is (screen-has wm first))
+              (is (> (gw-log-back w) back))))
+          (window-scroll-by w -1000)                      ; the wheel, down to the newest
+          (wm-draw wm)
+          (is-equal 0 (gw-log-back w))
+          (is (screen-has wm "Something new."))
           ;; NATO symbols or pictures
           (is (eq :nato (gw-current-style w)))
           (wm-draw wm)

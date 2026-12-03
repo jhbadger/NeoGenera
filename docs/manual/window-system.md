@@ -391,6 +391,7 @@ them.
 | `A` | `[Attack]` | make the attack planned |
 | Escape | right button, `[Cancel]` | drop the chosen unit or the attack |
 | Enter / Escape | `[Advance]` / `[Stay]` | take the square the defenders left, or not |
+| PgUp, PgDn, End; the wheel | `[Older]` `[Newer]` | scroll the log back to earlier events; End returns to the newest |
 | `P` | `[Icons]` / `[NATO]` | counters with pictures (in text: ♟ soldiers, ♞ horse, ¤ guns, ♜ headquarters) or NATO symbols |
 | `+` `-` | `[Faster]` `[Slower]` | how fast the computer plays |
 | `H` | `[Help]` | the rules and the battle's own page |

@@ -33,7 +33,12 @@
    (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
    (speed :initform 160 :accessor gw-speed)              ; milliseconds per computer action
    (help-page :initform 0 :accessor gw-help-page)
-   (style :initform nil :accessor gw-style)))          ; :nato or :pictures; NIL for the scenario's own
+   (style :initform nil :accessor gw-style)
+   ;; the log: how many lines it is scrolled back from the newest, and its size when last drawn
+   (log-back :initform 0 :accessor gw-log-back)
+   (log-lines :initform 0 :accessor gw-log-lines)
+   (log-room :initform 1 :accessor gw-log-room)
+   (log-width :initform 30 :accessor gw-log-width)))          ; :nato or :pictures; NIL for the scenario's own
 
 (defmethod initialize-instance :after ((w grognard) &rest args)
   (declare (ignore args))
@@ -60,7 +65,7 @@
   (let ((e (gg-new-engine (gw-scenario w))))
     (setf (gw-engine w) e (gw-humans w) humans
           (gw-ais w) (mapcar (lambda (s) (gg-make-ai e s)) (remove-if (lambda (s) (member s humans)) (gg-side-ids e)))
-          (gw-state w) :play (gw-last w) nil (gw-cursor w) nil (gw-view w) (list 0 0))
+          (gw-state w) :play (gw-last w) nil (gw-log-back w) 0 (gw-log-lines w) 0 (gw-cursor w) nil (gw-view w) (list 0 0))
     (gw-clear w)
     (gw-after-change w)
     (game-changed w)))
@@ -194,6 +199,21 @@ when the computer plays both sides or the game is over."
   "The path of U's last move, from the events."
   (third (find-if (lambda (ev) (and (eq (car ev) :move) (eq (second ev) (gg-unit-id u)))) (gg-engine-events e))))
 
+(defun gw-log-text (w width)
+  "The log as lines WIDTH wide, oldest first."
+  (loop for msg in (reverse (gg-engine-log (gw-engine w))) append (%gw-wrap msg width)))
+
+(defun gw-scroll-log (w n)
+  "Scroll the log N lines back (toward older events; negative toward newer)."
+  ;; counted afresh: events may have come since the log was last drawn
+  (setf (gw-log-lines w) (if (gw-engine w) (length (gw-log-text w (gw-log-width w))) 0))
+  (setf (gw-log-back w) (max 0 (+ (min (gw-log-back w) (max 0 (- (gw-log-lines w) (gw-log-room w)))) n))))
+
+(defmethod window-scroll-by ((w grognard) n)
+  ;; the mouse wheel scrolls the log
+  (when (eq (gw-state w) :play) (gw-scroll-log w (* 3 n)))
+  t)
+
 (defun gw-current-style (w)
   "How counters are drawn now: :NATO or :PICTURES (the player's choice, else the scenario's :style)."
   (or (gw-style w) (let ((sc (or (and (gw-engine w) (gg-engine-scenario (gw-engine w))) (gw-scenario w))))
@@ -250,6 +270,9 @@ when the computer plays both sides or the game is over."
              ((eql ch #\a) (gw-attack w) t)
              ((eql ch #\h) (game-action w :help) t)
              ((eql ch #\p) (game-action w :style) t)
+             ((eq c :pgup) (game-action w :log-older) t)
+             ((eq c :pgdn) (game-action w :log-newer) t)
+             ((eq c :end) (setf (gw-log-back w) 0) t)
              ((eql ch #\n) (game-action w :new) t)
              ((eql ch #\+) (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))) t)
              ((eql ch #\-) (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))) t)
@@ -271,6 +294,8 @@ when the computer plays both sides or the game is over."
       (:cancel (gw-clear w) (game-changed w))
       (:advance (gw-do-advance w t))
       (:stay (gw-do-advance w nil))
+      (:log-older (gw-scroll-log w (max 1 (- (gw-log-room w) 1))))
+      (:log-newer (gw-scroll-log w (- (max 1 (- (gw-log-room w) 1)))))
       (:style (setf (gw-style w) (if (eq (gw-current-style w) :pictures) :nato :pictures)) (game-changed w))
       (:faster (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))))
       (:slower (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))))
@@ -339,7 +364,7 @@ when the computer plays both sides or the game is over."
     (:choose "1-4 choose a game   H help   Q quit")
     (:help "Up/Down page   H or Escape back")
     (t (if (and (gw-engine w) (gg-moving-p (gw-engine w)))
-           "Click a unit, then a square   Arrows Enter Tab   E end phase  P pictures/NATO  H help  N new"
+           "Click a unit, then a square   Arrows Enter Tab  E end phase  P pictures  PgUp/PgDn log  H help"
            "Click a target, your units to leave out, the target to attack   E end phase  H help  N new"))))
 
 ;;; ---- the layout -----------------------------------------------------------------------------------------------
@@ -832,11 +857,22 @@ when the computer plays both sides or the game is over."
                (incf row))))
       (incf row)
       ;; the log, newest last, to fill what's left
-      (let* ((room (max 0 (- ih row 2))) (lines nil))
-        (dolist (msg (gg-engine-log e))
-          (when (>= (length lines) room) (return))
-          (setq lines (append (%gw-wrap msg pw) lines)))
-        (dolist (l (last lines room)) (line l +dim+)))
+      (let* ((room (max 1 (- ih row 3)))
+             (lines (gw-log-text w pw))
+             (total (length lines)))
+        ;; scrolled back, the view stays on the same lines as new ones arrive
+        (when (and (> (gw-log-back w) 0) (> (gw-log-lines w) 0)) (incf (gw-log-back w) (max 0 (- total (gw-log-lines w)))))
+        (setf (gw-log-lines w) total (gw-log-room w) room (gw-log-width w) pw
+              (gw-log-back w) (max 0 (min (gw-log-back w) (- total room))))
+        (let* ((end (- total (gw-log-back w))) (start (max 0 (- end room))))
+          (dolist (l (subseq lines start end)) (line l +dim+))
+          (when (> total room)
+            (setq row (max row (- ih 2)))
+            (let ((col (game-button w screen ix iy row tx "Older" :log-older limit (= start 0))))
+              (setq col (game-button w screen ix iy row col "Newer" :log-newer limit (= end total)))
+              (game-text screen (+ iy row) (+ ix col)
+                         (if (= end total) (format nil "log: ~D more" start) (format nil "~D-~D of ~D" (+ start 1) end total))
+                         fg bg +dim+ limit)))))
       (let ((r (- ih 1)) (col tx))
         (unless (gg-engine-over e)
           (if (gw-human-turn-p w)
