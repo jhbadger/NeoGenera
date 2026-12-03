@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+* **Notebook window.** `:notebook [file.md]` (or F9 N) opens a notebook: cells one under another, the active one edited in place
+  with the normal editor (Lisp mode, undo, search), the rest drawn as text. Lisp cells run with output captured under the cell:
+  printed text, then each value as a clickable presentation; errors show in the cell instead of the debugger. Results are saved
+  with the notebook and come back marked `(saved)`; changing a cell and re-running it marks the results below it `(stale)`;
+  `C-c C-r` runs everything in a fresh package. Keys, all in `*notebook-map*`: Shift-Return run and advance, Ctrl-Return /
+  `C-c C-c` / `C-M-x` / `C-x C-e` run and stay, Meta-Return run and add a cell, `C-c C-n/p/a/b/d/y/t/g/l/o` navigate, insert,
+  delete, undelete, switch code/commentary, set language, clear; `C-x C-s` saves. Cells can be Lisp, C, Pascal or Prolog (`C-c C-g` sets the language): a C or Pascal cell is compiled into
+  the same world as the cells before it and its `main` / program is run, so one cell can define functions and the next call them;
+  a Prolog cell consults its clauses and runs its `?-` queries, listing the answers. Values in results are clickable (left: the
+  default action, such as a table for a data frame; right: a menu).
+  File `lisp/notebook/10-nb-window.lisp`, tests `notebook-window-*`; `draw-view` gained `*draw-view-mode-line*`.
+  Commentary cells are shown rendered (headings, lists, code, tables, wrapped), `C-c C-e` adds one directly, and a key-hint line
+  and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
+  earlier cell headed `[3]`.
+
+* **C and Pascal notebook cells work like Lisp cells.** No whole program is needed. A C cell is taken apart
+  (`lisp/notebook/05-nb-source.lisp`): definitions are compiled, other statements run in order through `c-eval`, and the value
+  of a final expression is shown (`int addtwo(int x) { return x + 2; }` then `addtwo(5);` gives `=> 7`; variables and functions
+  persist between cells, and `cell-value` sees the value). A Pascal cell that is not a whole program is the declarations plus
+  statements (or a `begin..end.` block) of a generated program, with the declarations of the Pascal cells above it in front, and
+  a final expression shows its value. Prolog cells already worked this way.
+
 * **Modified keys.** The terminal layer now decodes xterm's modifyOtherKeys form (`ESC [ 27 ; mods ; code ~`, which Ghostty
   sends for Shift-, Ctrl- and Meta-Return) and the kitty keyboard protocol (`ESC [ code ; mods u`) into keys with their
   modifiers; replies to key-mode queries are no longer mistaken for keys. A new `kitty-keys` setting (`:set kitty-keys on`,

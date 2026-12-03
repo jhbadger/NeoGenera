@@ -177,4 +177,6 @@
     "lisp/bio/40-external.lisp"
     "lisp/bio/50-present.lisp"
     "lisp/bio/60-workflows.lisp"
-    "lisp/notebook/00-nb-format.lisp"))
+    "lisp/notebook/00-nb-format.lisp"
+    "lisp/notebook/05-nb-source.lisp"
+    "lisp/notebook/10-nb-window.lisp"))

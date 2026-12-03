@@ -373,9 +373,12 @@ character before them.  BYTES holds the byte offset in LINE of the character sho
             (if (buffer-modified b) "**" "--") (buffer-name b) (mode-display-name (buffer-mode b))
             (mapcar #'symbol-name (buffer-minor-modes b)) (if (ed-recording w) " Def" "") (+ pline 1) (+ 1 pdcol) pos)))
 
+(defvar *draw-view-mode-line* t
+  "True (the default) when DRAW-VIEW gives its last row to a mode line; the notebook binds it false to embed a view in a cell.")
+
 (defun draw-view (w v screen x y wd ht ox oy focused)
   "Draw view V of editor W in the rectangle X Y WD HT: its text and its mode line."
-  (let* ((b (view-buffer v)) (th (max 1 (- ht 1))) (selected (eq v (ed-selected w))) (lispy (eq (buffer-mode b) 'lisp-mode)))
+  (let* ((b (view-buffer v)) (th (if *draw-view-mode-line* (max 1 (- ht 1)) (max 1 ht))) (selected (eq v (ed-selected w))) (lispy (eq (buffer-mode b) 'lisp-mode)))
     (setf (view-height v) th (view-rx v) (- x ox) (view-ry v) (- y oy) (view-rw v) wd (view-rh v) ht)
     (multiple-value-bind (pline pcol) (%view-point w v)
       (ed-ensure-visible v th pline (buf-nlines b))
@@ -413,13 +416,14 @@ character before them.  BYTES holds the byte offset in LINE of the character sho
                             (dolist (pp ppos) (when (and (= ln (car pp)) (= bc (cdr pp))) (setq fg (tc :sel-fg) bg (tc :link) attr (+ +bold+ (if (= -1 (tc :link)) +reverse+ 0)))))
                             (screen-put screen (+ y i) (+ x k) (aref cells dc) fg bg attr))))))))))
           ;; mode line: the selected view stands out when there are several
+          (when *draw-view-mode-line*
           (let* ((my (+ y th)) (text (%mode-line-text w v pline pdcol th))
                  (single (view-p (ed-layout w)))
                  (mfg (if (or selected single) (tc :wholine-fg) (tc :inactive-fg)))
                  (mbg (if (or selected single) (tc :wholine-bg) (tc :inactive-bg)))
                  (attr (if (= -1 mbg) (if (or selected single) +reverse+ +dim+) 0)))
             (screen-fill screen my x 1 wd 32 mfg mbg attr)
-            (screen-draw-string screen my x text mfg mbg attr 0 (utf8-prefix-end text 0 wd)))
+            (screen-draw-string screen my x text mfg mbg attr 0 (utf8-prefix-end text 0 wd))))
           (when (and selected focused (not (ed-minibuf w)))
             (setf (window-cursor w) (cons (+ y (- pline (view-top v))) (+ x (min (- wd 1) (max 0 (- pdcol hs))))))))))))
 
