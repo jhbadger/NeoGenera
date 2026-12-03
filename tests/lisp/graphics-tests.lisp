@@ -110,6 +110,55 @@
         (is (screen-has wm "Plain"))
         (is (not (block find (dotimes (r 30) (dotimes (c 100) (when (image-cell-p (car (screen-cell (wm-screen wm) r c))) (return-from find t)))))))))))
 
+(deftest boxplot-statistics
+  (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats '(1 2 3 4 5 6 7 8 9 100) 1.5)
+    (is-equal 3.25 q1) (is-equal 5.5 med) (is-equal 7.75 q3) (is-equal 1 low) (is-equal 9 high) (is-equal '(100) outliers))
+  (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats '(1 2 3 4 5 6 7 8 9 100) nil)    ; whiskers to the extremes
+    (declare (ignore q1 med q3)) (is-equal 1 low) (is-equal 100 high) (is-equal nil outliers))
+  (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats '(-30 4 5 6 7 8 9 nil 10) 1.5)    ; a low outlier; NIL is left out
+    (declare (ignore q1 med q3)) (is-equal 4 low) (is-equal 10 high) (is-equal '(-30) outliers))
+  (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats '(3) 1.5)
+    (is (and (= q1 3) (= med 3) (= q3 3) (= low 3) (= high 3) (null outliers)))))
+
+(deftest graph-boxplot
+  (let* ((data '(1 2 3 4 5 6 7 8 9 100)) (g (graph-boxplot (list data) :width 20 :height 10)))
+    (is (graph-p g)) (is-equal :boxplot (graph-kind g))
+    (is-equal 20 (graph-pcols g)) (is-equal 10 (graph-prows g))
+    ;; printed anywhere but in a picture-showing window it is the text plot, which keeps its horizontal layout
+    (is (string= (graph-text g) (plot-boxplot (list data))))
+    (is (string= (graph-text g) (prin1-to-string g)))
+    ;; the picture: where the box, the median and the outlier are, from the layout of the plot
+    (let* ((img (graph-image g)) (cw (/ (image-width img) (graph-cols g))) (ch (/ (image-height img) (graph-rows g)))
+           (ml (- (graph-cols g) 20)) (x0 (* ml cw)) (y0 0) (w (* 20 cw)) (h (* 10 ch))
+           (pad (max 4 (* 0.04 (min w h)))) (sy (/ (- h (* 2 pad)) (- (graph-ymax g) (graph-ymin g))))
+           (bg (image-pixel img 0 0)) (color (first *graph-colors*)))
+      (flet ((yat (v) (+ y0 (- h pad (* sy (- v (graph-ymin g)))))))
+        (let ((cx (+ x0 (* 0.5 w))))
+          (is-equal (%mix color (rgb 0 0 0) 0.35) (image-pixel img (round cx) (round (yat 100))))          ; the outlier's dot
+          (is-equal (%mix color bg 0.6) (image-pixel img (round (- cx 8)) (round (/ (+ (yat 5.5) (yat 3.25)) 2))))   ; inside the box, below the median
+          (multiple-value-bind (r gg b) (%rgb-parts (image-pixel img (round (- cx 8)) (round (yat 5.5))))    ; on the median line
+            (is (< (+ r gg b) 300)))
+          (is-equal bg (image-pixel img (round (- cx 8)) (round (yat 20)))))))))                           ; nothing above the box but the outlier
+
+(deftest graph-boxplot-groups-and-labels
+  (let ((g (graph-boxplot (list '(1 2 3 4 5) '(2 3 4 5 6) '(3 4 5 6 7)) :labels '("alpha" "beta" "gamma") :title "T" :xlabel "x" :ylabel "y" :width 30 :height 8)))
+    (is-equal 3 (round (- (graph-xmax g) 0.5)))
+    (is-equal (+ 8 1 2) (graph-rows g))                                          ; title, plot, names under the boxes, label line
+    (let* ((img (graph-image g)) (cw (/ (image-width img) (graph-cols g))) (ch (/ (image-height img) (graph-rows g)))
+           (ml (- (graph-cols g) 30)) (bg (image-pixel img 0 0)))
+      (flet ((ink-in (x0 y0 x1 y1) (block found (loop for y from (round y0) below (round y1) do (loop for x from (round x0) below (round x1) do (when (/= (image-pixel img x y) bg) (return-from found t)))) nil)))
+        ;; a name is written under the middle of each box
+        (dotimes (i 3)
+          (let ((centre (+ (* ml cw) (* (/ (+ i 0.5) 3) 30 cw))))
+            (is (ink-in (- centre (* 2 cw)) (* 9 ch) (+ centre (* 2 cw)) (* 10 ch)))))
+        (is (not (ink-in (* ml cw) (* 9 ch) (+ (* ml cw) (* 2 cw)) (* 10 ch)))))))         ; and nothing at the far left of that row
+  ;; names that do not fit are cut
+  (let ((g (graph-boxplot (list '(1 2 3) '(2 3 4) '(3 4 5) '(4 5 6)) :labels '("averyveryverylongname" "b" "c" "d") :width 20 :height 6)))
+    (is (graph-p g)))
+  (is-equal :error (handler-case (graph-boxplot nil) (error () :error)))
+  (is-equal :error (handler-case (graph-boxplot (list '(1 2) nil)) (error () :error)))
+  (is (graph-p (graph-boxplot (list (vector 1 2 3 4) '(5 6 nil 7))))))                      ; vectors, and NIL in the data
+
 (deftest graphics-detection-preferences
   (let ((*graphics-preference* :off)) (is (null (detect-graphics))))
   ;; without a terminal the probe has nothing to ask

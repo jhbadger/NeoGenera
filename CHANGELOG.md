@@ -17,6 +17,12 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **`graph-boxplot`.** Box plots drawn as pictures, upright and side by side as box plots usually are (the text `plot-boxplot` keeps its
+  horizontal layout and is what `graph-boxplot` prints as where images are not shown): a box from the first to the third quartile with
+  a line at the median, whiskers to the furthest data within 1.5 times the interquartile range, the points beyond as dots, and the names
+  of the groups under their boxes. `:whisker` sets the 1.5 (`nil`: whiskers to the extremes, as the text plot), `:labels`, `:title`,
+  `:xlabel`, `:ylabel`, `:colors`, `:width` and `:height` as for the other graphs.
+
 * **Graph labels are part of the picture.** `graph-scatter`, `graph-line`, `graph-function`, `graph-histogram` and `graph-heatmap`
   now draw their title, the numbers of the axes and the axis labels into the margins of the image itself, with a built-in bitmap
   font (`image-text`, `lisp/ui/05-graphics.lisp`), instead of printing them as text around it. A graph is one self-contained

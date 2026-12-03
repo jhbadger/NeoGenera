@@ -105,7 +105,7 @@ Text plots use Unicode braille and block characters: [plot-scatter](fn:plot-scat
 [svg-scatter](fn:svg-scatter), [svg-line](fn:svg-line), [svg-histogram](fn:svg-histogram) and [svg-heatmap](fn:svg-heatmap) produce SVG documents that [write-svg](fn:write-svg) saves.
 
 **Graphs in pixels.** [graph-scatter](fn:graph-scatter), [graph-line](fn:graph-line), [graph-function](fn:graph-function),
-[graph-histogram](fn:graph-histogram) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
+[graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
 lines and points, filled bars, colour scales) and return a graph. In the window system on a terminal that shows images (kitty or
 Ghostty) a graph returned to the Listener, or given to [show-plot](fn:show-plot), appears as one picture: the title, the numbers
 of the axes and their labels are drawn into its margins, so it stays whole when it is saved in a notebook or exported to HTML or PDF.
@@ -267,6 +267,12 @@ another small function collects one column for each species:
 ```
 
 Each line runs from the minimum to the maximum (`|`), the `=` box covers the middle half of the data and `#` marks the median.
+
+In a window on a terminal that shows images, [graph-boxplot](fn:graph-boxplot) draws the same data as upright boxes, side by side,
+the usual way round: `(graph-boxplot (by-species "Sepal.Width") :labels *species* :title "Sepal width (cm)" :ylabel "cm")`. Each box
+spans the quartiles with a line at the median; the whiskers reach the furthest value within 1.5 times the interquartile range
+(`:whisker` changes the 1.5, and `:whisker nil` runs them to the extremes, as the text plot does) and values beyond them are dots.
+Elsewhere it prints as the horizontal text plot above.
 
 ### Comparing groups
 

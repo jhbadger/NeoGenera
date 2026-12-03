@@ -31,10 +31,11 @@
 
 (defstruct (gbox (:constructor %make-gbox (x y w h)) (:copier nil)) x y w h)   ; the plot's rectangle in pixels
 
-(defun %graph-canvas (cols rows title xlabel ylabel xmin xmax ymin ymax)
+(defun %graph-canvas (cols rows title xlabel ylabel xmin xmax ymin ymax &key xticks)
   "A blank graph image for a plot of COLS x ROWS cells, at the terminal's cell resolution (at most 1600 x 1000 pixels), with
 margins around the plot that already hold the TITLE, the numbers of the axes (the ranges XMIN to XMAX and YMIN to YMAX) and the
-labels XLABEL and YLABEL.  Returns (values image plot-box total-cols total-rows)."
+labels XLABEL and YLABEL.  XTICKS, a list of (position . text) with the position a fraction of the plot's width, replaces the x range
+by texts centred under those places (the names of the groups of a box plot).  Returns (values image plot-box total-cols total-rows)."
   (let* ((lo (%short-num ymin)) (hi (%short-num ymax)) (labw (max (length lo) (length hi)))
          (ml (+ labw 2)) (mt (if title 1 0)) (mb (if (or xlabel ylabel) 2 1))
          (xline (format nil "~A~A" (or xlabel "") (if ylabel (format nil "   (y: ~A)" ylabel) "")))
@@ -48,8 +49,12 @@ labels XLABEL and YLABEL.  Returns (values image plot-box total-cols total-rows)
       (when title (text (* ml cw) 0 title ink t))
       (text (* (- (+ labw 1) (length hi)) cw) mt hi dim)
       (text (* (- (+ labw 1) (length lo)) cw) (+ mt rows -1) lo dim)
-      (text (* ml cw) (+ mt rows) xlo dim)
-      (text (* (+ ml (- cols (length xhi))) cw) (+ mt rows) xhi dim)
+      (if xticks
+          (dolist (tk xticks)
+            (let* ((str (cdr tk)) (centre (+ (* ml cw) (* (car tk) cols cw))))
+              (text (max 0 (min (- (image-width img) (* (length str) cw)) (- centre (* 0.5 (length str) cw)))) (+ mt rows) str dim)))
+          (progn (text (* ml cw) (+ mt rows) xlo dim)
+                 (text (* (+ ml (- cols (length xhi))) cw) (+ mt rows) xhi dim)))
       (when (or xlabel ylabel) (text (* ml cw) (+ mt rows 1) xline dim)))
     (values img (%make-gbox (* ml cw) (* mt ch) (* cols cw) (* rows ch)) tcols trows)))
 
@@ -116,6 +121,52 @@ labels XLABEL and YLABEL.  Returns (values image plot-box total-cols total-rows)
                   (image-line img (+ x0 1) y0 (- x1 1) y0 edge 1))))))
         (%make-graph :kind :histogram :title title :image img :cols tcols :rows trows :pcols width :prows height
                      :xmin (aref edges 0) :xmax (aref edges bins) :ymin 0 :ymax mx :text (plot-histogram data :bins bins :title title))))))
+
+(defun %boxplot-stats (data whisker)
+  "(values q1 median q3 lowest-whisker highest-whisker outliers) of the numbers in DATA.  The whiskers reach the furthest data within
+WHISKER times the interquartile range of the box (NIL: to the extremes, and there are no outliers); the outliers are what lies beyond."
+  (let* ((v (sort (copy-list (remove nil (%seq->list data))) #'<))
+         (q1 (quantile v 0.25)) (med (quantile v 0.5)) (q3 (quantile v 0.75)) (iqr (- q3 q1))
+         (lo-fence (if whisker (- q1 (* whisker iqr)) (first v))) (hi-fence (if whisker (+ q3 (* whisker iqr)) (car (last v))))
+         (inside (remove-if (lambda (x) (or (< x lo-fence) (> x hi-fence))) v)))
+    (values q1 med q3 (if inside (first inside) q1) (if inside (car (last inside)) q3)
+            (remove-if (lambda (x) (and (>= x lo-fence) (<= x hi-fence))) v))))
+
+(defun graph-boxplot (groups &key labels (width 60) (height 16) title xlabel ylabel (whisker 1.5) (colors *graph-colors*))
+  "Box plots of GROUPS (a list of data sequences) side by side, upright: each box spans the quartiles with a line at the median,
+whiskers reach the furthest data within WHISKER times the interquartile range (NIL: to the extremes) and the points beyond are
+drawn as dots.  LABELS name the groups under their boxes.  Drawn in pixels where the terminal can (else it prints as PLOT-BOXPLOT,
+which lies the boxes on their side)."
+  (let* ((gs (mapcar (lambda (g) (remove nil (%seq->list g))) groups)) (n (length gs)))
+    (when (= n 0) (error "GRAPH-BOXPLOT needs at least one group of data"))
+    (dolist (g gs) (when (null g) (error "GRAPH-BOXPLOT: a group has no data")))
+    (let ((names (or labels (loop for i from 1 to n collect (format nil "~D" i)))) (all (apply #'append gs)))
+      (multiple-value-bind (ymin ymax) (%data-range all)
+        (let* ((maxc (max 1 (floor width n)))
+               (ticks (loop for nm in names for i from 0
+                            collect (cons (/ (+ i 0.5) n) (let ((str (format nil "~A" nm))) (if (> (length str) maxc) (subseq str 0 maxc) str))))))
+          (multiple-value-bind (img box tcols trows) (%graph-canvas width height title xlabel ylabel 0.5 (+ n 0.5) ymin ymax :xticks ticks)
+            (%graph-frame img box)
+            (let* ((map (%graph-mapper box 0 1 ymin ymax)) (slot (/ (gbox-w box) n)) (bw (min (* 0.55 slot) 120)) (i 0)
+                   (bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20)))
+                   (dot (max 3 (/ (min *cell-pixel-width* *cell-pixel-height*) 2.8))))
+              (flet ((yat (v) (nth-value 1 (funcall map 0 v))))
+                (dolist (g gs)
+                  (let* ((color (nth (mod i (length colors)) colors)) (fill (%mix color bg 0.6)) (edge (%mix color (rgb 0 0 0) 0.35))
+                         (cx (+ (gbox-x box) (* (+ i 0.5) slot))) (left (- cx (/ bw 2))) (right (+ cx (/ bw 2))))
+                    (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats g whisker)
+                      (let ((yq1 (yat q1)) (yq3 (yat q3)) (ymed (yat med)) (ylo (yat low)) (yhi (yat high)) (cap (/ bw 4)))
+                        (image-line img cx yq3 cx yhi edge 1) (image-line img cx yq1 cx ylo edge 1)             ; whiskers
+                        (image-line img (- cx cap) yhi (+ cx cap) yhi edge 1) (image-line img (- cx cap) ylo (+ cx cap) ylo edge 1)
+                        (image-fill-rect img (round left) (round yq3) (max 1 (round bw)) (max 1 (round (- yq1 yq3))) fill)   ; the box
+                        (image-line img left yq3 right yq3 edge 1) (image-line img left yq1 right yq1 edge 1)
+                        (image-line img left yq3 left yq1 edge 1) (image-line img right yq3 right yq1 edge 1)
+                        (image-line img left ymed right ymed ink 2)                                            ; the median
+                        (dolist (o outliers) (image-disc img cx (yat o) dot edge))))
+                    (setq i (+ i 1)))))
+              (%make-graph :kind :boxplot :title title :image img :cols tcols :rows trows :pcols width :prows height
+                           :xmin 0.5 :xmax (+ n 0.5) :ymin ymin :ymax ymax :xlabel xlabel :ylabel ylabel
+                           :text (plot-boxplot gs :labels labels :title title)))))))))
 
 (defun %viridis (f)
   "A colour from dark blue (0) through green to yellow (1)."
