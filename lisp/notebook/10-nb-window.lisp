@@ -611,7 +611,7 @@ stop) is a query to run, everything else is consulted."
   "The line of key hints shown in the echo area when nothing else is being said, for the active cell's kind."
   (if (eq (nbc-kind (nbx-cell (nb-active-cell nb))) :markdown)
       "C-c ? help   S-RET next   C-c C-t make it code   C-c C-b code cell below"
-      "C-c ? help   S-RET run+next   C-c C-b code   C-c C-e text   C-c C-t switch"))
+      "C-c ? help  S-RET run+next  C-c C-b/e new cell  C-c C-t switch  C-c C-w export"))
 
 (defparameter *notebook-help*
   '("Notebook keys" ""
@@ -631,7 +631,9 @@ stop) is a query to run, everything else is consulted."
     "  C-c <up> / C-c <down> move the cell"
     "  C-c C-d, C-c C-y      delete the cell, bring it back"
     "  C-c C-l, C-c C-o      clear this cell's result, clear all results"
-    "  C-x C-s               save the notebook"
+    "  C-x C-s, C-x C-w      save the notebook, save it under another name"
+    "  C-x C-f               open a notebook file in a new notebook window"
+    "  C-c C-w               export: html, pdf, or tangle one language's code cells (lisp, c, ...) to a source file"
     "" "Results"
     "  Click a value: its default action (a data frame opens as a table); right button: a menu."
     "" "In a cell"
@@ -723,6 +725,34 @@ stop) is a query to run, everything else is consulted."
       (nb-save nb)
       (ed-read-string (nb-ned nb) "Save notebook to: " (lambda (s) (when (> (length s) 0) (nb-save nb s))))))
 
+;;; ---- opening files from a notebook --------------------------------------------------------------------------------
+
+(defun nb-open-file (nb path)
+  "Open the notebook file PATH in a notebook window (the one already showing it, if any), leaving notebook window NB as it is."
+  (let ((wm (window-wm nb)))
+    (cond ((null wm) nil)
+          ((eq (car (%file-attrs path)) :directory) (%nb-message nb "~A is a directory" path) nil)
+          (t (let ((existing (find-if (lambda (w) (and (typep w 'notebook-window) (nb-path w) (string= (nb-path w) path))) (wm-windows wm))))
+               (if existing (progn (wm-raise wm existing) existing) (open-notebook wm path)))))))
+
+(defnbcmd nb-find-file (nb)
+  (ed-read-string (nb-ned nb) "Open notebook: " (lambda (path) (when (> (length path) 0) (nb-open-file nb path)))
+                  :completer #'file-completions :initial (if (nb-path nb) (path-directory (nb-path nb)) "./")))
+
+(defnbcmd nb-write-file (nb)
+  (ed-read-string (nb-ned nb) "Write notebook to: " (lambda (path) (when (> (length path) 0) (nb-save nb path)))
+                  :completer #'file-completions :initial (if (nb-path nb) (path-directory (nb-path nb)) "./")))
+
+(defnbcmd nb-not-here (nb)
+  (%nb-message nb "Cells are not buffers: C-x C-f opens a notebook, C-c C-d deletes a cell, C-c ? lists the keys"))
+
+(defcmd open-as-notebook (ed arg)
+  (let* ((b (ed-buffer ed)) (wm (window-wm ed)))
+    (cond ((null wm) (ed-message* ed "No window system"))
+          ((null (buffer-file b)) (ed-message* ed "This buffer is not visiting a file: save it first"))
+          ((buffer-modified b) (ed-message* ed "Save the buffer first (C-x C-s): the notebook is read from the file"))
+          (t (open-notebook wm (buffer-file b))))))
+
 ;;; ---- keys --------------------------------------------------------------------------------------------------------
 
 (define-key *notebook-map* "S-RET" 'nb-eval-advance)
@@ -747,6 +777,9 @@ stop) is a query to run, everything else is consulted."
 (define-key *notebook-map* "C-c C-l" 'nb-clear-output)
 (define-key *notebook-map* "C-c C-o" 'nb-clear-all-output)
 (define-key *notebook-map* "C-x C-s" 'nb-save-notebook)
+(define-key *notebook-map* "C-x C-f" 'nb-find-file)
+(define-key *notebook-map* "C-x C-w" 'nb-write-file)
+(dolist (k '("C-x b" "C-x C-b" "C-x k" "C-x i")) (define-key *notebook-map* k 'nb-not-here))
 
 (defun %nb-at-edge-p (nb key)
   "True if KEY would move the point off the first or last line of the active cell."
@@ -757,6 +790,16 @@ stop) is a query to run, everything else is consulted."
           ((and up (= (point-line b) 0)) :up))))
 
 (defmethod window-key ((nb notebook-window) key)
+  (nb-handle-key nb key)
+  ;; the private editor must go on showing the active cell's buffer: an editor command that switched it (find-file, switch-to-buffer,
+  ;; kill-buffer ...) would put a file in the cell, so put the cell back
+  (let ((want (nbx-buffer (nb-active-cell nb))) (ned (nb-ned nb)))
+    (unless (eq (ed-buffer ned) want)
+      (ed-switch-to-buffer ned want)
+      (%nb-message nb "Cells are not buffers: C-x C-f opens a notebook in its own window")))
+  t)
+
+(defun nb-handle-key (nb key)
   (let ((ned (nb-ned nb)))
     (setf (nb-follow nb) t)
     (cond
@@ -775,8 +818,7 @@ stop) is a query to run, everything else is consulted."
                 (if (< (+ 1 (nb-active nb)) (length (nb-cells nb))) (nb-select nb (+ 1 (nb-active nb))) (window-key ned key)))
                ((eq (%nb-at-edge-p nb key) :up)
                 (if (> (nb-active nb) 0) (nb-select nb (- (nb-active nb) 1)) (window-key ned key)))
-               (t (window-key ned key)))))))
-  t)
+               (t (window-key ned key))))))))
 
 (defmethod window-paste ((nb notebook-window) text) (window-paste (nb-ned nb) text))
 

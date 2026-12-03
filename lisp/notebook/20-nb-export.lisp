@@ -113,8 +113,11 @@ pre.cell,pre.output{padding:.6em .8em;overflow-x:auto}.lang{font:75% sans-serif;
 ;;; ---- in a notebook window --------------------------------------------------------------------------------------
 
 (defun nb-export (nb format)
-  "Export notebook window NB in FORMAT (see EXPORT-NOTEBOOK), next to its file; the notebook must have been saved once."
-  (cond ((null (nb-path nb)) (%nb-message nb "Save the notebook first (C-x C-s): the file is written next to it"))
+  "Export notebook window NB in FORMAT (see EXPORT-NOTEBOOK), next to its file.  A notebook never saved is first saved: the name is asked."
+  (cond ((null (nb-path nb))
+         (ed-read-string (nb-ned nb) "Save the notebook first, to: "
+                         (lambda (path) (when (> (length path) 0) (nb-save nb path) (nb-export nb format)))
+                         :completer #'file-completions :initial "./"))
         (t (handler-case (%nb-message nb "Wrote ~A" (export-notebook (nb-cell-list nb) (nb-path nb) format))
              (error (e) (%nb-message nb "~A" e))))))
 

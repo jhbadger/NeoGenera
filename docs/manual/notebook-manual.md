@@ -112,8 +112,9 @@ with it. The same holds for links in commentary cells. Pointing at one shows wha
 | `C-c <up>`, `C-c <down>` | Move the cell up, down |
 | `C-c C-d`, `C-c C-y` | Delete the cell; bring the last deleted one back |
 | `C-c C-l`, `C-c C-o` | Clear this cell's result; clear all results |
-| `C-x C-s` | Save the notebook |
-| `C-c C-w` | Export (see below) |
+| `C-x C-s`, `C-x C-w` | Save the notebook; save it under another name |
+| `C-x C-f` | Open a notebook file in a new notebook window |
+| `C-c C-w` | Export as html or pdf, or tangle one language's code (see below) |
 | `C-c ?` | Show this list of keys |
 
 When nothing else is being said, the bottom line of the window shows a short reminder of the main keys. The keys are in one
@@ -139,6 +140,13 @@ three apart:
 This works in kitty, Ghostty, WezTerm, iTerm2 and foot, and asks the terminal to report modified keys distinctly; it is switched
 off again when NeoGenera exits. Without it, `C-c C-c` runs a cell without moving on, and works everywhere.
 
+## Opening notebooks
+
+`:notebook FILE` opens a notebook, and so does `C-x C-f` inside a notebook window: it asks for a file and opens it in a new
+notebook window, or raises the window that already shows it. The editor's other buffer commands (`C-x b`, `C-x k`) do not apply to
+cells, which are not buffers; they are refused. In the plain editor, `C-x C-f` on a notebook file opens it as Markdown text, which is
+useful for editing it by hand; `M-x open-as-notebook` then opens that file (saved first) as a notebook.
+
 ## The file
 
 A notebook file is Markdown. A **code cell** is a fenced block whose first word is a notebook language (`lisp`, `c`, `pascal`,
@@ -155,8 +163,9 @@ same cells back. The functions are `read-notebook`, `write-notebook`, `parse-not
 
 ## Tangling and exporting
 
-`C-c C-w` asks for a format and writes the file next to the notebook's own (so the notebook must have been saved once). From
-the Listener, `:export-notebook demo.md html` does the same.
+`C-c C-w` asks for a format (`html`, `pdf`, or a language) and writes the file next to the notebook's own, so `demo.md` gives
+`demo.html`, `demo.pdf` or `demo.lisp`. A notebook that has never been saved asks for a file name first. From the Listener,
+`:export-notebook demo.md html` does the same.
 
 * **`html`** writes a standalone page with the commentary rendered, the code in boxes labelled with their language, and the
   results below them.

@@ -17,6 +17,11 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Notebook files and export.** `C-x C-f` in a notebook opens a notebook file in its own window (before, the editor's find-file
+  put the whole file in the current cell); `C-x C-w` saves under another name, and the editor commands that would swap a cell's
+  buffer (`C-x b`, `C-x k`, ...) are refused. `M-x open-as-notebook` opens the file of a plain editor buffer as a notebook. Export
+  (`C-c C-w`) is in the key hint line and `C-c ?`, and a never-saved notebook asks for a file name instead of refusing.
+
 * **C and Pascal notebook cells work like Lisp cells.** No whole program is needed. A C cell is taken apart
   (`lisp/notebook/05-nb-source.lisp`): definitions are compiled, other statements run in order through `c-eval`, and the value
   of a final expression is shown (`int addtwo(int x) { return x + 2; }` then `addtwo(5);` gives `=> 7`; variables and functions

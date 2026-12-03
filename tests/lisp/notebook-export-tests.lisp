@@ -72,10 +72,14 @@
     (%make-directory dir)
     (let ((nb (open-notebook wm nil)))
       (nb-set-cells nb (parse-notebook *nbe-sample*))
-      ;; an unsaved notebook cannot be exported: it says so
+      ;; a notebook that was never saved asks where to save it first
       (window-key nb (make-key 99 4)) (window-key nb (make-key 119 4))   ; C-c C-w
       (dolist (ch '(104 116 109 108)) (window-key nb (make-key ch 0)))     ; "html"
       (window-key nb (make-key :return 0))
+      (is (ed-minibuf (nb-ned nb)))
+      (is (search "Save the notebook first" (mb-prompt (ed-minibuf (nb-ned nb)))))
+      (window-key nb (make-key 103 4))                                      ; C-g: never mind
+      (is (not (ed-minibuf (nb-ned nb))))
       (is (not (probe-file (%string-concat dir "/win.html"))))
       (nb-save nb path)
       (window-key nb (make-key 99 4)) (window-key nb (make-key 119 4))
@@ -115,3 +119,57 @@
     (let* ((pos (screen-find-text (wm-screen wm) "the guide")) (n (length (wm-windows wm))))
       (wm-mouse wm :press (+ 2 (cdr pos)) (car pos) 0 0) (wm-mouse wm :release (+ 2 (cdr pos)) (car pos) 0 0)
       (is-equal (+ n 1) (length (wm-windows wm))))))              ; a click on a link opens the documentation
+
+(deftest notebook-window-export-is-discoverable
+  (is (some (lambda (l) (search "C-c C-w" l)) *notebook-help*))
+  (is (some (lambda (l) (and (search "C-c C-w" l) (search "html" l) (search "pdf" l))) *notebook-help*))
+  (multiple-value-bind (wm nb) (%nbw-open (join-lines (list "```lisp" "1" "```")))
+    (declare (ignore wm))
+    (is (search "export" (nb-hint-line nb)))
+    (nb-select nb 0)))
+
+(deftest notebook-window-opening-files
+  (let* ((dir "/tmp/ng-nb-open-test") (a (%string-concat dir "/a.md")) (b (%string-concat dir "/b.md")) (wm (make-wm 24 90)))
+    (%make-directory dir)
+    (write-notebook a (parse-notebook (join-lines (list "# A" "" "```lisp" "(+ 1 1)" "```"))))
+    (write-notebook b (parse-notebook (join-lines (list "# B" "" "```lisp" "(+ 2 2)" "```" "" "```c" "int f(void) { return 1; }" "```"))))
+    (let* ((nb (open-notebook wm a)) (n (length (wm-windows wm))))
+      (is-equal 2 (length (nb-cells nb)))
+      ;; C-x C-f opens the file as a notebook in its own window; this notebook and its cell are left alone
+      (window-key nb (make-key 120 4)) (window-key nb (make-key 102 4))    ; C-x C-f
+      (is (search "Open notebook" (mb-prompt (ed-minibuf (nb-ned nb)))))
+      (dolist (ch (coerce "b.md" 'list)) (window-key nb (make-key (char-code ch) 0)))
+      (window-key nb (make-key :return 0))
+      (is-equal (+ n 1) (length (wm-windows wm)))
+      (let ((new (wm-focus wm)))
+        (is (typep new 'notebook-window)) (is (not (eq new nb)))
+        (is-equal b (nb-path new)) (is-equal 3 (length (nb-cells new))))
+      (is-equal 2 (length (nb-cells nb)))
+      (is-equal (join-lines (list "# A")) (buffer-string (nbx-buffer (first (nb-cells nb)))))
+      ;; the same file again raises the window it is already in
+      (wm-raise wm nb)
+      (window-key nb (make-key 120 4)) (window-key nb (make-key 102 4))
+      (dolist (ch (coerce "b.md" 'list)) (window-key nb (make-key (char-code ch) 0)))
+      (window-key nb (make-key :return 0))
+      (is-equal (+ n 1) (length (wm-windows wm)))
+      ;; editor commands that would put another buffer in the cell are refused, and the cell is put back
+      (wm-raise wm nb) (nb-select nb 1)
+      (let ((cell (buffer-string (nbx-buffer (nb-active-cell nb)))))
+        (window-key nb (make-key 120 4)) (window-key nb (make-key 98 0))   ; C-x b
+        (is (not (ed-minibuf (nb-ned nb))))
+        (is (search "Cells are not buffers" (ed-message (nb-ned nb))))
+        (ed-switch-to-buffer (nb-ned nb) (ed-get-buffer (nb-ned nb) "*scratch*" t))   ; as a stray command might
+        (window-key nb (make-key 97 0))                                    ; the next key notices and restores the cell
+        (is (eq (ed-buffer (nb-ned nb)) (nbx-buffer (nb-active-cell nb))))
+        (is (search cell (buffer-string (nbx-buffer (nb-active-cell nb))))))
+      ;; C-x C-w saves under another name
+      (window-key nb (make-key 120 4)) (window-key nb (make-key 119 4))
+      (is (search "Write notebook to" (mb-prompt (ed-minibuf (nb-ned nb)))))
+      (window-key nb (make-key 103 4)))
+    ;; from the plain editor: M-x open-as-notebook
+    (let* ((ed (open-editor wm :file a)) (n (length (wm-windows wm))))
+      (run-editor-command ed 'open-as-notebook nil)
+      (is-equal (+ n 1) (length (wm-windows wm)))
+      (is (typep (wm-focus wm) 'notebook-window))
+      (is-equal a (nb-path (wm-focus wm))))
+    (dolist (f '("a.md" "b.md")) (ignore-errors (delete-file (%string-concat dir "/" f))))))

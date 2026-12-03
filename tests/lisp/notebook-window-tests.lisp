@@ -141,7 +141,7 @@
     (is (%nbw-has wm "Some bold and code text."))
     (is (%nbw-has wm "* first"))
     ;; the hint line names the keys
-    (is (%nbw-has wm "C-c C-e text")) (is (%nbw-has wm "C-c ? help"))
+    (is (%nbw-has wm "C-c C-b/e new cell")) (is (%nbw-has wm "C-c ? help")) (is (%nbw-has wm "C-c C-w export"))
     (nb-select nb 0) (wm-draw wm)
     (is (%nbw-has wm "C-c C-t make it code"))
     ;; C-c C-e adds a commentary cell below and edits it
