@@ -41,6 +41,40 @@
       (when (funcall predicate (lambda (name) (aref (df-col d name) i))) (setq keep (cons i keep))))
     (df-take-rows d (reverse keep))))
 
+(defun %df-column-name (d name)
+  "The name of the column of data frame D that NAME (a string, symbol or keyword) stands for: exact match first, then ignoring case."
+  (let ((s (if (stringp name) name (symbol-name name))))
+    (or (find s (dframe-names d) :test #'string=)
+        (find s (dframe-names d) :test #'string-equal)
+        (error "No column named ~A" s))))
+
+(defun df-levels (d column)
+  "The different values of the column COLUMN of D (missing values left out), in order of first appearance."
+  (let ((seen nil))
+    (loop for v across (df-col d (%df-column-name d column))
+          do (when (and v (not (member v seen :test #'equal))) (setq seen (cons v seen))))
+    (reverse seen)))
+
+(defun %df-value-match (cell value) (if (and (realp cell) (realp value)) (= cell value) (equal cell value)))
+
+(defun df-subsetter (d column)
+  "A function that picks rows of the data frame D by the value of COLUMN.  Called with a value it returns the rows that have it, with
+several values the rows that have any of them, and with no argument the list of the different values of COLUMN in order of first
+appearance (see DF-LEVELS).  Numbers match by value, anything else by EQUAL, and NIL stands for a missing value."
+  (let ((name (%df-column-name d column)))
+    (lambda (&rest values)
+      (if (null values)
+          (df-levels d name)
+          (df-filter d (lambda (row) (let ((cell (funcall row name))) (some (lambda (v) (%df-value-match cell v)) values))))))))
+
+(defmacro define-df-subset (name data column)
+  "Define the function NAME that picks rows of the data frame DATA by the value of COLUMN: (name \"setosa\") is the rows with that
+value, (name \"a\" \"b\") those with either, and (name) lists the values of the column.  DATA is evaluated once, when the function is
+defined, so NAME keeps working on that frame.  For instance (define-df-subset species iris \"Species\")."
+  (let ((sub (gensym "SUBSETTER")))
+    `(let ((,sub (df-subsetter ,data ,column)))
+       (defun ,name (&rest values) (apply ,sub values)))))
+
 (defun df-add-column (d name values)
   "D with the extra column NAME; VALUES is a sequence or a function of a row accessor."
   (let ((vals (if (functionp values)

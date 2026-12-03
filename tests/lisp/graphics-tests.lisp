@@ -141,7 +141,7 @@
           (is-equal bg (image-pixel img (round (- cx 8)) (round (yat 20)))))))))                           ; nothing above the box but the outlier
 
 (deftest graph-boxplot-groups-and-labels
-  (let ((g (graph-boxplot (list '(1 2 3 4 5) '(2 3 4 5 6) '(3 4 5 6 7)) :labels '("alpha" "beta" "gamma") :title "T" :xlabel "x" :ylabel "y" :width 30 :height 8)))
+  (let ((g (graph-boxplot (list '(1 2 3 4 5) '(2 3 4 5 6) '(3 4 5 6 7)) :labels '("alpha" "beta" "gamma") :title "T" :xlabel "x" :ylabel "y" :width 30 :height 8 :p-value nil)))
     (is-equal 3 (round (- (graph-xmax g) 0.5)))
     (is-equal (+ 8 1 2) (graph-rows g))                                          ; title, plot, names under the boxes, label line
     (let* ((img (graph-image g)) (cw (/ (image-width img) (graph-cols g))) (ch (/ (image-height img) (graph-rows g)))

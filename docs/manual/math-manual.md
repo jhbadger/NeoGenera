@@ -65,7 +65,8 @@ Tests return an `htest` object that prints like R's output and has accessors `ht
 `htest-estimate` and `htest-conf-int`. Available: [t-test](fn:t-test) (one sample, Welch, pooled, paired), [var-test](fn:var-test), [chisq-gof](fn:chisq-gof), [chisq-independence](fn:chisq-independence),
 [anova-oneway](fn:anova-oneway), [kruskal-wallis](fn:kruskal-wallis), [mann-whitney](fn:mann-whitney) and [wilcoxon-signed-rank](fn:wilcoxon-signed-rank) (exact for small samples),
 [fisher-exact](fn:fisher-exact), [binom-test](fn:binom-test), [cor-test](fn:cor-test) and [ks-test](fn:ks-test). [p-adjust](fn:p-adjust) corrects a list of p-values (Bonferroni, Holm, Hochberg, Benjamini-Hochberg,
-Benjamini-Yekutieli). [bootstrap](fn:bootstrap), [bootstrap-ci](fn:bootstrap-ci) and [permutation-test](fn:permutation-test) resample.
+Benjamini-Yekutieli). [bootstrap](fn:bootstrap), [bootstrap-ci](fn:bootstrap-ci) and [permutation-test](fn:permutation-test) resample. [permanova](fn:permanova) tests
+whether groups differ in several variables at once.
 
 ```
 (t-test '(0.7 -1.6 -0.2 -1.2 -0.1 3.4 3.7 0.8 0.0 2.0)
@@ -82,7 +83,7 @@ Benjamini-Yekutieli). [bootstrap](fn:bootstrap), [bootstrap-ci](fn:bootstrap-ci)
 ## Data frames
 
 A data frame ([make-dframe](fn:make-dframe)) holds named columns. [read-csv](fn:read-csv) and [read-tsv](fn:read-tsv) infer integer, float and string columns and treat empty cells and `NA` as missing.
-[df-filter](fn:df-filter), [df-select](fn:df-select), [df-sort](fn:df-sort), [df-add-column](fn:df-add-column), [df-group-by](fn:df-group-by), [df-summarize](fn:df-summarize), [df-join](fn:df-join) and [write-csv](fn:write-csv) cover everyday work.
+[df-filter](fn:df-filter), [df-select](fn:df-select), [df-sort](fn:df-sort), [df-add-column](fn:df-add-column), [df-group-by](fn:df-group-by), [df-summarize](fn:df-summarize), [df-join](fn:df-join), [define-df-subset](fn:define-df-subset) and [write-csv](fn:write-csv) cover everyday work.
 `(inspect df)`, or a click on a printed data frame, opens the **Data Frame Inspector**, a scrollable spreadsheet view with
 sorting and column summaries ([inspect-dframe](fn:inspect-dframe)).
 
@@ -218,13 +219,18 @@ will do, including one you write:
 ### Choosing rows and adding columns
 
 [df-filter](fn:df-filter) keeps the rows for which a predicate is true. The predicate receives a function that maps a column name
-to the row's value. A small function of our own makes the species easy to pick out, and is used for the rest of the walkthrough:
+to the row's value. Picking rows by the value of one column is so common that [define-df-subset](fn:define-df-subset) writes the
+function for you: `(define-df-subset species iris "Species")` defines `species`, which, given a value, returns the rows that have it, given
+several the rows that have any of them, and given none lists the values of the column in order of appearance. It is used for the rest
+of the walkthrough. ([df-subsetter](fn:df-subsetter) makes such a function without naming it, and [df-levels](fn:df-levels) is the list of values.)
+`df-filter` stays for anything less simple.
 
 ```
-(defun species (name)
-  (df-filter iris (lambda (row) (string= (funcall row "Species") name))))
+(define-df-subset species iris "Species")
 
+(species)                                                         ; => ("setosa" "versicolor" "virginica")
 (df-nrow (species "virginica"))                                   ; => 50
+(df-nrow (species "setosa" "virginica"))                          ; => 100
 (df-head (df-sort (species "setosa") "Sepal.Width" :descending t) 3)
 ; Sepal.Length Sepal.Width Petal.Length Petal.Width Species
 ;      5.70000     4.40000      1.50000     0.40000  setosa
@@ -254,24 +260,27 @@ it in pixels, and [svg-scatter](fn:svg-scatter) with [write-svg](fn:write-svg) m
 another small function collects one column for each species:
 
 ```
-(defparameter *species* '("setosa" "versicolor" "virginica"))
 (defun by-species (column)
-  (mapcar (lambda (s) (df-col (species s) column)) *species*))
+  (mapcar (lambda (s) (df-col (species s) column)) (species)))
 
-(plot-boxplot (by-species "Sepal.Width") :labels *species* :title "Sepal width (cm)")
+(plot-boxplot (by-species "Sepal.Width") :labels (species) :title "Sepal width (cm)")
 ; Sepal width (cm)
 ; setosa           |-----------------=====#=====--------------|
 ; versicolor |----------=====#====--------|
 ; virginica      |-----------====#====------------|
 ;            2.00                                          4.40
+; ANOVA F(2, 147) = 49.16, p < 0.001
 ```
 
-Each line runs from the minimum to the maximum (`|`), the `=` box covers the middle half of the data and `#` marks the median.
+Each line runs from the minimum to the maximum (`|`), the `=` box covers the middle half of the data and `#` marks the median. With
+two or more groups the last line is the p-value of a test that they differ: [mann-whitney](fn:mann-whitney) for two groups,
+[anova-oneway](fn:anova-oneway) for more. `:p-value nil` leaves it out.
 
 In a window on a terminal that shows images, [graph-boxplot](fn:graph-boxplot) draws the same data as upright boxes, side by side,
-the usual way round: `(graph-boxplot (by-species "Sepal.Width") :labels *species* :title "Sepal width (cm)" :ylabel "cm")`. Each box
+the usual way round: `(graph-boxplot (by-species "Sepal.Width") :labels (species) :title "Sepal width (cm)" :ylabel "cm")`. Each box
 spans the quartiles with a line at the median; the whiskers reach the furthest value within 1.5 times the interquartile range
 (`:whisker` changes the 1.5, and `:whisker nil` runs them to the extremes, as the text plot does) and values beyond them are dots.
+The p-value of the same test is written at the top right (`:p-value nil` leaves it out, and `graph-test` returns the test result).
 Elsewhere it prints as the horizontal text plot above.
 
 ### Comparing groups
@@ -526,6 +535,12 @@ the variance each holds. `:color-by` names a categorical column, or is a sequenc
 of each group: with a character of its own in the text plot, with a colour of its own, and a legend, in the picture. `:x` and `:y`
 choose the components (counted from 1), and `:columns` and `:scale` are those of `pca`; the first argument may also be the result of
 `pca`, which saves repeating the analysis.
+
+With groups, the plot also shows the p-value of a [permanova](fn:permanova): a permutational multivariate analysis of variance, which asks
+whether the groups differ in where their observations lie, using the distances between the observations in the space of *all* the
+components, not just the two drawn. It is the line `PERMANOVA F = 191.30, R2 = 0.72, p = 0.001` under the text plot and at the top right
+of the picture; R2 is the share of the variation that lies between the groups. The p-value comes from shuffling the group labels
+(`:permutations`, 999 by default, so it cannot be below 0.001; `:seed` makes it repeatable) and `:p-value nil` leaves it out.
 
 ```
 (plot-pca iris :color-by "Species" :title "Iris")

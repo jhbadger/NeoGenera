@@ -121,6 +121,58 @@ correction to 2x2 tables."
     (setq h (/ h (- 1.0 (/ (%tie-term all) (- (* n n n) n)))))
     (let ((df (- (length gs) 1))) (%make-htest :name "groups" :statistic h :df df :p-value (pchisq h df :lower nil) :method "Kruskal-Wallis rank sum test"))))
 
+;;; ---- PERMANOVA ------------------------------------------------------------------------------------------------------
+
+(defun %permanova-index (groups)
+  "(values vector-of-group-numbers number-of-groups sizes) for the group labels GROUPS (a sequence); labels are compared with EQUAL."
+  (let* ((labels (coerce groups 'list)) (names (remove-duplicates labels :test #'equal :from-end t)) (g (length names))
+         (gi (map 'vector (lambda (l) (position l names :test #'equal)) labels)) (sizes (make-array g :initial-element 0)))
+    (loop for k across gi do (incf (aref sizes k)))
+    (values gi g sizes)))
+
+(defun permanova (data groups &key (permutations 999) (rng (make-rng 1)) distances)
+  "Permutational multivariate analysis of variance (PERMANOVA, Anderson 2001): do the GROUPS (a sequence of labels, one per
+observation) differ in where their observations lie?  DATA is a matrix with a row per observation, compared by Euclidean distance;
+with DISTANCES true it is instead a square matrix of distances between the observations.  The pseudo-F statistic compares the
+distances between groups with those within them, and its p-value is the share of PERMUTATIONS random re-assignments of the labels
+(plus the observed one) that give an F at least as large, so it cannot be below 1/(PERMUTATIONS + 1).  RNG, a generator from
+MAKE-RNG, makes the p-value repeatable.  Details hold :r-squared (the share of the variation between groups) and the sums of squares."
+  (multiple-value-bind (gi g sizes) (%permanova-index groups)
+    (let* ((n (length gi)) (p (if distances n (matrix-cols data))) (xs (matrix-data data)) (sst 0.0) (sumsq 0.0))
+      (unless (= n (matrix-rows data)) (error "PERMANOVA: ~D group labels for ~D observations" n (matrix-rows data)))
+      (when (and distances (/= (matrix-rows data) (matrix-cols data))) (error "PERMANOVA: a matrix of distances must be square"))
+      (when (< g 2) (error "PERMANOVA needs at least two groups"))
+      (when (<= n g) (error "PERMANOVA needs more observations (~D) than groups (~D)" n g))
+      (flet ((ss-within (gv)
+               (if distances
+                   (let ((acc (make-array g :initial-element 0.0)))
+                     (dotimes (i n)
+                       (loop for j from (+ i 1) below n
+                             do (when (= (aref gv i) (aref gv j))
+                                  (let ((d (aref xs (+ (* i n) j)))) (incf (aref acc (aref gv i)) (* d d))))))
+                     (let ((ssw 0.0)) (dotimes (k g) (incf ssw (/ (aref acc k) (aref sizes k)))) ssw))
+                   (let ((sums (make-array (* g p) :initial-element 0.0)))
+                     (dotimes (i n)
+                       (let ((base (* (aref gv i) p)))
+                         (dotimes (j p) (incf (aref sums (+ base j)) (aref xs (+ (* i p) j))))))
+                     (let ((between 0.0))
+                       (dotimes (k g)
+                         (let ((s 0.0)) (dotimes (j p) (incf s (square (aref sums (+ (* k p) j))))) (incf between (/ s (aref sizes k)))))
+                       (- sumsq between))))))
+        (if distances
+            (progn (dotimes (i n) (loop for j from (+ i 1) below n do (incf sst (square (aref xs (+ (* i n) j)))))) (setq sst (/ sst n)))
+            (let ((colsum (make-array p :initial-element 0.0)))
+              (dotimes (i n) (dotimes (j p) (let ((x (aref xs (+ (* i p) j)))) (incf sumsq (* x x)) (incf (aref colsum j) x))))
+              (setq sst (- sumsq (/ (loop for j below p sum (square (aref colsum j))) n)))))
+        (flet ((pseudo-f (ssw) (if (<= ssw 0.0) +infinity+ (/ (/ (- sst ssw) (- g 1)) (/ ssw (- n g))))))
+          (let* ((ssw (ss-within gi)) (f (pseudo-f ssw)) (extreme 1))
+            (dotimes (k permutations)
+              (when (>= (pseudo-f (ss-within (shuffle gi rng))) (- f (* 1e-10 (abs f)))) (incf extreme)))
+            (%make-htest :name "groups" :statistic f :df (list (- g 1) (- n g)) :p-value (/ extreme (+ permutations 1.0))
+                         :method "Permutational multivariate analysis of variance (PERMANOVA)"
+                         :details (list :r-squared (if (> sst 0.0) (/ (- sst ssw) sst) 0.0) :permutations permutations
+                                        :ss-total sst :ss-within ssw :ss-between (- sst ssw)))))))))
+
 ;;; ---- rank tests -----------------------------------------------------------------------------------------------------------
 
 (defun %rank-sum-distribution (n1 n2)

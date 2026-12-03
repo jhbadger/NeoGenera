@@ -17,6 +17,21 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **p-values on box plots and PCA plots.** `plot-boxplot` and `graph-boxplot` with two or more groups show the p-value of a test that
+  the groups differ: Mann-Whitney for two, one-way ANOVA for more (`Mann-Whitney U = 2312, p < 0.001`, `ANOVA F(2, 147) = 49.16, p < 0.001`),
+  as a last line of the text plot and written at the top right of the picture. `plot-pca` and `graph-pca` with `:color-by` show the p-value
+  of a PERMANOVA of the groups (`PERMANOVA F = 191.30, R2 = 0.72, p = 0.001`). `:p-value nil` leaves it out, a test result can be given
+  to show that one, `graph-test` returns the test a picture shows, and the PCA plots take `:permutations` (999) and `:seed` (1, so the
+  p-value is the same every time). New `permanova` (`lisp/math/40-tests.lisp`): a permutational multivariate analysis of variance of
+  groups in a data matrix (Euclidean distances) or in a matrix of distances, returning an `htest` with the pseudo-F, R2 and the
+  permutation p-value; with one variable and two groups its F is that of a one-way ANOVA. The graph canvas gained a note at the top
+  right. `plot-boxplot` now leaves missing values out, as `graph-boxplot` does.
+
+* **`df-subsetter`, `define-df-subset`, `df-levels`.** `(define-df-subset species iris "Species")` defines a function `species` that, given a
+  value, returns the rows of the data frame that have it, given several the rows with any of them, and given none the list of the values
+  of the column; `df-subsetter` makes such a function without naming it and `df-levels` lists a column's different values. The manual's
+  walkthrough uses it instead of a hand-written `species` and `*species*`.
+
 * **Principal component analysis: `pca`, `plot-pca`, `graph-pca`.** `(pca data)` standardises (or with `:scale nil` only centres) the
   numeric columns of a data frame, or the columns of a matrix, and returns a structure with the variance of each component
   (`pca-eigenvalues`, `pca-explained`), the loadings (`pca-loadings`) and the scores (`pca-scores`); it prints as a summary table.

@@ -10,13 +10,6 @@
 (defstruct (pca (:constructor %make-pca) (:copier nil))
   names means scales eigenvalues loadings scores rows nobs total scale)
 
-(defun %df-column-name (d name)
-  "The name of the column of data frame D that NAME (a string, symbol or keyword) stands for: exact match first, then ignoring case."
-  (let ((s (if (stringp name) name (symbol-name name))))
-    (or (find s (dframe-names d) :test #'string=)
-        (find s (dframe-names d) :test #'string-equal)
-        (error "No column named ~A" s))))
-
 (defun %pca-numeric-columns (d)
   "The names of the columns of D whose values are all numbers or missing, and not all missing."
   (remove-if-not (lambda (n) (let ((c (remove nil (coerce (df-col d n) 'list)))) (and c (every #'realp c)))) (dframe-names d)))
@@ -109,3 +102,11 @@ of the data frame, or a sequence with a value for every row of the data (or for 
         (setq labels (mapcar (lambda (v) (if (null v) "NA" (format nil "~A" v))) vals))
         (dolist (l labels) (unless (member l groups :test #'string=) (setq groups (append groups (list l)))))))
     (values p labels groups)))
+
+(defun %pca-test (p labels groups p-value permutations seed)
+  "The PERMANOVA the PCA plots show: of the groups LABELS (one per analysed row) in the space of all the components of P; NIL
+when there are no groups, fewer than two, as many as observations, or P-VALUE is NIL.  P-VALUE may itself be a test result, which
+is then used as it is."
+  (cond ((htest-p p-value) p-value)
+        ((and p-value labels (>= (length groups) 2) (> (pca-nobs p) (length groups)))
+         (ignore-errors (permanova (pca-scores p) labels :permutations permutations :rng (make-rng seed))))))

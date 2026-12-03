@@ -98,3 +98,34 @@
     (let ((ev (eigen-symmetric (correlation-matrix (mapcar (lambda (n) (df-col iris n)) '("Sepal.Length" "Sepal.Width" "Petal.Length" "Petal.Width"))))))
       (is (vnear (coerce ev 'list) '(2.91849782 0.91403047 0.14675688 0.02071484) 1e-6)))
     (is (vnear (%ds-col (df-summarize iris '("Species") (list "r" #'median "Petal.Width")) "r") '(0.2 1.3 2.0)))))
+
+
+(deftest df-subsetter
+  (let* ((iris (load-dataset "iris")) (by (df-subsetter iris "Species")))
+    ;; no argument: the values of the column, in order of appearance
+    (is-equal '("setosa" "versicolor" "virginica") (funcall by))
+    (is-equal '("setosa" "versicolor" "virginica") (df-levels iris "Species"))
+    ;; a value: its rows; several: the rows of any of them
+    (is-equal 50 (df-nrow (funcall by "virginica")))
+    (is-equal '("virginica") (df-levels (funcall by "virginica") "Species"))
+    (is-equal 100 (df-nrow (funcall by "setosa" "virginica")))
+    (is-equal 0 (df-nrow (funcall by "nosuch")))
+    (is-equal (df-names iris) (df-names (funcall by "setosa")))
+    ;; the column may be named in any case, or as a keyword
+    (is-equal 50 (df-nrow (funcall (df-subsetter iris "species") "setosa")))
+    (is-equal 50 (df-nrow (funcall (df-subsetter iris :species) "setosa")))
+    (is-equal :error (handler-case (df-subsetter iris "Nosuch") (error () :error))))
+  ;; numbers match by value, and NIL is a missing value that is not a level
+  (let* ((d (make-dframe '("n" "g") (list (vector 4 6 4 nil 8.0) (vector "a" "b" "c" "d" "e")))) (n (df-subsetter d "n")))
+    (is-equal '(4 6 8.0) (funcall n))
+    (is-equal 2 (df-nrow (funcall n 4.0)))
+    (is-equal 1 (df-nrow (funcall n 8)))
+    (is-equal 1 (df-nrow (funcall n nil)))
+    (is-equal 3 (df-nrow (funcall n 4 6))))
+  ;; the macro defines a function that keeps the frame it was given
+  (let ((iris (load-dataset "iris")))
+    (is-equal 'nb-test-species (define-df-subset nb-test-species iris "Species"))
+    (is (fboundp 'nb-test-species))
+    (is-equal '("setosa" "versicolor" "virginica") (nb-test-species))
+    (is-equal 50 (df-nrow (nb-test-species "versicolor")))
+    (is-equal 100 (df-nrow (nb-test-species "versicolor" "virginica")))))

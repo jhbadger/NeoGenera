@@ -114,9 +114,30 @@
           do (push (%string-concat (%pad-right l lw) " " (%repeat-string (%cp-string 9608) (if (zerop mx) 0 (max 0 (round (* width (/ v (float mx))))))) " " (%short-num v)) out))
     (join-lines (reverse out))))
 
-(defun plot-boxplot (groups &key labels (width 50) title)
-  "Horizontal text box plots of GROUPS (a list of data sequences) on a common axis."
-  (let* ((gs (mapcar #'%seq->list groups)) (all (apply #'append gs)) (lo (minimum all)) (hi (maximum all)) (span (if (= lo hi) 1.0 (- hi lo)))
+(defun %format-p (p) (if (< p 0.001) "p < 0.001" (format nil "p = ~,3F" p)))
+
+(defun %test-note (h)
+  "A short line for the result H of a test, as the plots show it: Mann-Whitney U = 120, p = 0.032."
+  (let ((method (htest-method h)) (ps (%format-p (htest-p-value h))) (f (htest-statistic h)))
+    (cond ((search "PERMANOVA" method)
+           (format nil "PERMANOVA F = ~A, R2 = ~,2F, ~A" (if (> f 1e12) "inf" (format nil "~,2F" f)) (getf (htest-details h) :r-squared) ps))
+          ((search "analysis of variance" method)
+           (format nil "ANOVA F(~D, ~D) = ~,2F, ~A" (first (htest-df h)) (second (htest-df h)) f ps))
+          ((search "Wilcoxon rank sum" method) (format nil "Mann-Whitney U = ~D, ~A" (round f) ps))
+          (t (format nil "~A: ~A" method ps)))))
+
+(defun %boxplot-test (groups)
+  "The test a box plot of GROUPS (lists of numbers) shows: Mann-Whitney for two groups, one-way ANOVA for more; NIL for one group
+or when the data do not allow a test."
+  (cond ((< (length groups) 2) nil)
+        ((= (length groups) 2) (ignore-errors (mann-whitney (first groups) (second groups))))
+        (t (ignore-errors (anova-oneway groups)))))
+
+(defun plot-boxplot (groups &key labels (width 50) title (p-value t))
+  "Horizontal text box plots of GROUPS (a list of data sequences) on a common axis.  With several groups a last line gives the
+p-value of a test that they differ: Mann-Whitney for two groups, one-way ANOVA for more.  P-VALUE NIL leaves it out; it may also
+be the result of such a test, to show that one."
+  (let* ((gs (mapcar (lambda (g) (remove nil (%seq->list g))) groups)) (all (apply #'append gs)) (lo (minimum all)) (hi (maximum all)) (span (if (= lo hi) 1.0 (- hi lo)))
          (names (or labels (loop for i from 1 to (length gs) collect (format nil "~D" i)))) (lw (reduce #'max (mapcar (lambda (n) (length (format nil "~A" n))) names))) (out nil))
     (flet ((pos (v) (round (* (- width 1) (/ (- v lo) span)))))
       (when title (push title out))
@@ -127,46 +148,56 @@
                  (setf (char line (pos (first f))) #\|) (setf (char line (pos (fifth f))) #\|) (setf (char line (pos (third f))) #\#)
                  (push (%string-concat (%pad-right (format nil "~A" nm) lw) " " line) out)))
       (push (%string-concat (%repeat-string " " (+ lw 1)) (%short-num lo) (%repeat-string " " (max 1 (- width (length (%short-num lo)) (length (%short-num hi))))) (%short-num hi)) out))
+    (let ((h (cond ((htest-p p-value) p-value) (p-value (%boxplot-test (mapcar (lambda (g) (remove nil g)) gs))))))
+      (when h (push (%string-concat (%repeat-string " " (+ lw 1)) (%test-note h)) out)))
     (join-lines (reverse out))))
 
 (defvar *plot-markers* '(#\o #\+ #\x #\* #\@ #\% #\& #\$ #\=)
   "The characters that mark the groups of a text scatter plot with groups, in order; # marks places where several groups meet.")
 
-(defun plot-pca (data &key color-by columns (scale t) (x 1) (y 2) title (width 60) (height 16))
+(defun plot-pca (data &key color-by columns (scale t) (x 1) (y 2) title (width 60) (height 16) (p-value t) (permutations 999) (seed 1))
   "A text scatter plot of the scores of principal components X and Y (counted from 1) of DATA, a data frame, a matrix or the result of
 PCA.  The axes say how much of the variance each component holds.  COLOR-BY, the name of a column of the data frame (such as
 \"Species\") or a sequence with a value for every row, marks the points of each group with a character of its own, listed under the
-plot.  COLUMNS and SCALE are those of PCA."
+plot.  Then a last line gives the p-value of a PERMANOVA of the groups (see PERMANOVA; all the components are used, not just the
+two shown, and PERMUTATIONS and SEED make it repeatable); P-VALUE NIL leaves it out.  COLUMNS and SCALE are those of PCA."
   (multiple-value-bind (p labels groups) (%pca-resolve data columns scale color-by)
     (let* ((sc (pca-scores p)) (xs (coerce (matrix-col sc (%pca-index p x)) 'list)) (ys (coerce (matrix-col sc (%pca-index p y)) 'list))
            (xlabel (%pca-label p x)) (ylabel (%pca-label p y)))
       (if (null labels)
           (plot-scatter xs ys :width width :height height :title title :xlabel xlabel :ylabel ylabel)
-          (multiple-value-bind (xmin xmax) (%data-range xs)
-            (multiple-value-bind (ymin ymax) (%data-range ys)
-              (let ((grid (make-array (* width height) :initial-element nil)) (mixed nil))
-                (loop for a in xs for b in ys for l in labels
-                      do (let* ((col (round (* (/ (- a xmin) (- xmax xmin)) (- width 1))))
-                                (row (- height 1 (round (* (/ (- b ymin) (- ymax ymin)) (- height 1)))))
-                                (gi (position l groups :test #'string=)) (cell (+ (* row width) col)) (old (aref grid cell)))
-                           (cond ((null old) (setf (aref grid cell) gi))
-                                 ((eql old gi) nil)
-                                 (t (setf (aref grid cell) :mixed mixed t)))))
-                (let* ((lines (loop for r from 0 below height
-                                    collect (let ((line (make-string width :initial-element #\Space)))
-                                              (dotimes (c width)
-                                                (let ((g (aref grid (+ (* r width) c))))
-                                                  (when g (setf (char line c) (if (eq g :mixed) #\# (nth (mod g (length *plot-markers*)) *plot-markers*))))))
-                                              line)))
-                       (key (loop for g in groups for i from 0 collect (format nil "~A ~A" (nth (mod i (length *plot-markers*)) *plot-markers*) g)))
-                       (key (if mixed (append key (list "# several groups")) key)))
-                  (join-lines (cons (%frame-plot-fixed lines width ymin ymax xmin xmax title xlabel ylabel)
-                                    (let ((out nil) (cur "")) ; the key, wrapped to the width of the plot
-                                      (dolist (k key)
-                                        (if (and (> (length cur) 0) (> (+ (length cur) 3 (length k)) (+ width 8)))
-                                            (setq out (cons cur out) cur k)
-                                            (setq cur (if (string= cur "") k (%string-concat cur "   " k)))))
-                                      (reverse (cons cur out)))))))))))))
+          (%plot-pca-groups p labels groups xs ys xlabel ylabel width height title
+                            (%pca-test p labels groups p-value permutations seed))))))
+
+(defun %plot-pca-groups (p labels groups xs ys xlabel ylabel width height title test)
+  "The text scatter plot of the scores XS, YS of PCA P with a mark per group, the key of the marks and the line for TEST (or none)."
+  (declare (ignorable p))
+  (multiple-value-bind (xmin xmax) (%data-range xs)
+    (multiple-value-bind (ymin ymax) (%data-range ys)
+      (let ((grid (make-array (* width height) :initial-element nil)) (mixed nil) (markers (length *plot-markers*)))
+        (loop for a in xs for b in ys for l in labels
+              do (let* ((col (round (* (/ (- a xmin) (- xmax xmin)) (- width 1))))
+                        (row (- height 1 (round (* (/ (- b ymin) (- ymax ymin)) (- height 1)))))
+                        (gi (position l groups :test #'string=)) (cell (+ (* row width) col)) (old (aref grid cell)))
+                   (cond ((null old) (setf (aref grid cell) gi))
+                         ((eql old gi) nil)
+                         (t (setf (aref grid cell) :mixed mixed t)))))
+        (let* ((lines (loop for r from 0 below height
+                            collect (let ((line (make-string width :initial-element #\Space)))
+                                      (dotimes (c width)
+                                        (let ((g (aref grid (+ (* r width) c))))
+                                          (when g (setf (char line c) (if (eq g :mixed) #\# (nth (mod g markers) *plot-markers*))))))
+                                      line)))
+               (key (loop for g in groups for i from 0 collect (format nil "~A ~A" (nth (mod i markers) *plot-markers*) g)))
+               (key (if mixed (append key (list "# several groups")) key))
+               (key-lines (let ((out nil) (cur ""))             ; the key, wrapped to the width of the plot
+                            (dolist (k key)
+                              (if (and (> (length cur) 0) (> (+ (length cur) 3 (length k)) (+ width 8)))
+                                  (setq out (cons cur out) cur k)
+                                  (setq cur (if (string= cur "") k (%string-concat cur "   " k)))))
+                            (reverse (cons cur out)))))
+          (join-lines (cons (%frame-plot-fixed lines width ymin ymax xmin xmax title xlabel ylabel)
+                            (append key-lines (when test (list (%test-note test)))))))))))
 
 (defun plot-heatmap (m &key title)
   "A shaded text heatmap of the matrix M (two characters per cell)."
