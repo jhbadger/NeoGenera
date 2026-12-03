@@ -220,6 +220,11 @@ other entries of an existing file are kept.  Returns PATH."
   :get (lambda () (if (and *wm* (not (eq (wm-layout *wm*) :overlap))) (wm-layout *wm*) *tile-mode*))
   :set (lambda (v) (setq *tile-mode* v) (when *wm* (wm-tile *wm* v))))
 
+(define-setting :kitty-keys :choice "Ask the terminal for the kitty keyboard protocol, so Shift-, Ctrl- and Meta-Return are distinct keys (kitty, Ghostty, WezTerm, iTerm2)."
+  :default :off :choices '(:off :on)
+  :get (lambda () *kitty-keys-preference*)
+  :set (lambda (v) (setq *kitty-keys-preference* v) (apply-kitty-keys)))
+
 (define-setting :graphics :choice "Show images and graphs with the terminal's graphics: auto (kitty, Ghostty), on, off."
   :default :auto :choices '(:auto :on :off)
   :get (lambda () *graphics-preference*)

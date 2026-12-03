@@ -25,6 +25,7 @@ static volatile sig_atomic_t winch_flag;
 static unsigned char ibuf[8192];
 static size_t ilen;
 static int in_paste;                      /* between ESC [ 200 ~ and ESC [ 201 ~ */
+static int kitty_keys_on;                 /* we pushed the kitty keyboard mode (ESC [ > 1 u) and must pop it */
 static char *pbuf; static size_t plen, pcap;
 
 static void paste_append(const unsigned char *p, size_t n) {
@@ -48,6 +49,7 @@ static void write_all(const char *p, size_t n) {
 void term_cleanup(void) {
   if (!term_active) return;
   const char *s = "\033[?2004l" MOUSE_OFF "\033[0m\033[?25h\033[?1049l";
+  if (kitty_keys_on) { write_all("\033[<u", 4); kitty_keys_on = 0; }      /* pop the keyboard mode we pushed */
   write_all(s, strlen(s));
   tcsetattr(0, TCSAFLUSH, &saved_tio);
   term_active = 0;
@@ -76,6 +78,17 @@ PRIM(p_term_init) {
 }
 
 PRIM(p_term_restore) { UNUSED_ARGS; term_cleanup(); return NIL; }
+
+PRIM(p_term_kitty_keys) {
+  /* (%term-kitty-keys on): ask the terminal for the kitty keyboard protocol's "disambiguate" level, in which modified
+     keys such as Shift-Return, Ctrl-Return and Meta-Return arrive as distinct ESC [ code ; mods u sequences, or give
+     it back.  Terminals that do not know the sequence ignore it.  Returns whether the mode is now on. */
+  UNUSED_ARGS;
+  if (!term_active) return NIL;
+  if (argv[0] != NIL && !kitty_keys_on) { write_all("\033[>1u", 5); kitty_keys_on = 1; }
+  else if (argv[0] == NIL && kitty_keys_on) { write_all("\033[<u", 4); kitty_keys_on = 0; }
+  return BOOL(kitty_keys_on);
+}
 
 PRIM(p_term_mouse) {
   /* (%term-mouse on): turn mouse reporting on or off.  Off, the terminal's own selection, copy and paste work. */
@@ -189,10 +202,35 @@ static int parse_one(Obj *out) {
       }
       return 1;
     }
-    int p1 = 0, p2 = 0, np = 0;
-    { const char *p = params; while (*p && np < 2) { int v = 0, have = 0; while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; have = 1; } if (np == 0) p1 = have ? v : 0; else p2 = have ? v : 0; np++; if (*p == ';') p++; else break; } }
-    int mods = p2 > 1 ? p2 - 1 : 0;
+    /* parameters: up to four numbers separated by ';'.  A ':' starts sub-parameters (kitty's alternate keys, event
+       types), which are skipped. */
+    int pv[4] = {0, 0, 0, 0}, np = 0;
+    { const char *p = params;
+      while (*p && np < 4) {
+        int v = 0;
+        while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+        pv[np++] = v;
+        while (*p && *p != ';') p++;                  /* skip ':' sub-parameters (or anything else) */
+        if (*p == ';') p++; else break;
+      } }
+    int p1 = pv[0], p2 = pv[1];
+    int mods = p2 > 1 ? (p2 - 1) & 7 : 0;             /* xterm: 1 + (shift 1, alt 2, ctrl 4); kitty adds super 8 ... */
     const char *name = NULL;
+    if (params[0] == '?') return 1;                   /* a reply to a query (kitty keyboard flags, DA1 ...): not a key */
+    if (fin == 'u') {
+      /* the kitty keyboard protocol (ESC [ code ; mods u) as a terminal sends it once asked with %TERM-KITTY-KEYS.
+         Super/hyper/meta-modified keys belong to the terminal or the OS: dropped.  Lock bits are ignored. */
+      if (p2 > 1 && (((p2 - 1) & 0x38) != 0)) return 1;
+      if (p1 <= 0 || p1 >= 57344) return 1;           /* private-use code points: caps lock, media keys, ... */
+      if (p1 == 47 && mods == 4) p1 = 95;             /* Ctrl-/ is what a legacy terminal sends as Ctrl-_ (undo) */
+      *out = mk_key(p1, mods);
+      return 1;
+    }
+    if (fin == '~' && p1 == 27 && np >= 3 && pv[2] > 0) {
+      /* xterm's modifyOtherKeys form ESC [ 27 ; mods ; code ~ (Ghostty sends it for modified Return) */
+      *out = mk_key(pv[2], mods);
+      return 1;
+    }
     switch (fin) {
     case 'A': name = "UP"; break; case 'B': name = "DOWN"; break; case 'C': name = "RIGHT"; break; case 'D': name = "LEFT"; break;
     case 'H': name = "HOME"; break; case 'F': name = "END"; break;
@@ -443,6 +481,7 @@ PRIM(p_term_image_delete) {
 void init_prims_term(void) {
   defprim("%TERM-ISATTY", p_term_isatty, 0, 0); defprim("%TERM-INIT", p_term_init, 0, 0);
   defprim("%TERM-RESTORE", p_term_restore, 0, 0); defprim("%TERM-MOUSE", p_term_mouse, 1, 1);
+  defprim("%TERM-KITTY-KEYS", p_term_kitty_keys, 1, 1);
   defprim("%TERM-CLIPBOARD-SET", p_term_clipboard_set, 1, 1); defprim_mv("%TERM-SIZE", p_term_size, 0, 0);
   defprim("%TERM-WRITE-CODES", p_term_write_codes, 1, 1); defprim("%TERM-PARSE", p_term_parse, 1, 1);
   defprim("%TERM-READ-EVENT", p_term_read_event, 1, 1);

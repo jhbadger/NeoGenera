@@ -424,6 +424,13 @@ window's text and nothing else (no borders, no neighbouring windows).  Its own s
 ;;; off until the next key.
 
 (defvar *wm-live* nil "True in the process running WM-RUN on a terminal.")
+(defvar *kitty-keys-preference* :off
+  "Whether to ask the terminal for the kitty keyboard protocol: :ON makes Shift-, Ctrl- and Meta-Return (and other modified
+keys) arrive as distinct keys on terminals that support it (kitty, Ghostty, WezTerm, iTerm2, foot).")
+
+(defun apply-kitty-keys ()
+  "Turn the terminal's kitty keyboard mode on or off per *KITTY-KEYS-PREFERENCE* (does nothing off a terminal)."
+  (when *wm-live* (%term-kitty-keys (eq *kitty-keys-preference* :on))))
 
 (defun wm-set-text-select (wm on)
   (setf (wm-text-select wm) on (wm-dirty wm) t)
@@ -705,6 +712,7 @@ animated window's next frame) and handle it."
          (screen-invalidate (wm-screen wm))
          (when on-start (funcall on-start))
          (let ((*wm-live* t))
+           (apply-kitty-keys)
            (loop (wm-serve wm) (when (wm-quit wm) (return)))))
     (when (eq *graphics* :kitty) (%term-image-delete 0) (graphics-reset))
     (%term-write-codes (map 'vector #'char-code (format nil "~C[0 q" (code-char 27))))   ; the terminal's own cursor style

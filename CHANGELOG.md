@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Modified keys.** The terminal layer now decodes xterm's modifyOtherKeys form (`ESC [ 27 ; mods ; code ~`, which Ghostty
+  sends for Shift-, Ctrl- and Meta-Return) and the kitty keyboard protocol (`ESC [ code ; mods u`) into keys with their
+  modifiers; replies to key-mode queries are no longer mistaken for keys. A new `kitty-keys` setting (`:set kitty-keys on`,
+  off by default) asks terminals that support the protocol (kitty, Ghostty, WezTerm, iTerm2, foot) to report modified keys
+  distinctly, so Shift-Return, Ctrl-Return and Meta-Return can differ; the mode is popped again on exit. Tests
+  `terminal-modified-keys`.
+
 * **Grognard.** A strategy battle game in the `:Games` menu, after the Python hex-and-counter engine Grognard but on squares:
   zones of control, stacking, roads, a combat results table with column shifts, artillery and defensive fire, retreats and
   advances, supply, reinforcements, fog of war and victory points. A computer player for either side (or both), two

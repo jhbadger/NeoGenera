@@ -19,6 +19,36 @@
 (defun type-line (wm text) (wm-feed wm text) (wm-feed wm (string (code-char 13))))
 (defun screen-has (wm text) (screen-find-text (wm-screen wm) text))
 
+(deftest terminal-modified-keys
+  ;; xterm modifyOtherKeys, as Ghostty sends modified Return: ESC [ 27 ; mods ; code ~   (mods = 1 + shift 1, alt 2, ctrl 4)
+  (is-equal '((:key 13 1)) (%term-parse (esc "[27;2;13~")))
+  (is-equal '((:key 13 2)) (%term-parse (esc "[27;3;13~")))
+  (is-equal '((:key 13 4)) (%term-parse (esc "[27;5;13~")))
+  (is-equal '((:key 9 4)) (%term-parse (esc "[27;5;9~")))
+  ;; the kitty keyboard protocol: ESC [ code ; mods u
+  (is-equal '((:key 13 1)) (%term-parse (esc "[13;2u")))
+  (is-equal '((:key 13 4)) (%term-parse (esc "[13;5u")))
+  (is-equal '((:key 13 2)) (%term-parse (esc "[13;3u")))
+  (is-equal '((:key 13 0)) (%term-parse (esc "[13u")))
+  (is-equal '((:key 27 0)) (%term-parse (esc "[27u")))
+  (is-equal '((:key 99 4)) (%term-parse (esc "[99;5u")))                 ; Ctrl-C, as the legacy byte 3 gives
+  (is-equal '((:key 102 2)) (%term-parse (esc "[102;3u")))               ; Meta-f, as ESC f gives
+  (is-equal '((:key 95 4)) (%term-parse (esc "[47;5u")))                 ; Ctrl-/ is Ctrl-_
+  (is-equal '((:key 13 1)) (%term-parse (esc "[13;66u")))                ; shift with caps lock on: the lock bit is ignored
+  (is-equal '((:key 97 1)) (%term-parse (esc "[97:65;2u")))              ; sub-parameters are skipped
+  ;; keys that belong to the OS or have no code, and replies to queries, are not keys
+  (is-equal nil (%term-parse (esc "[97;9u")))                            ; Super-a
+  (is-equal nil (%term-parse (esc "[57358u")))                           ; Caps Lock
+  (is-equal '((:key 97 0)) (%term-parse (%string-concat (esc "[?0u") "a")))
+  ;; what the key means to the editor
+  (is-equal '(:return 1) (normalize-key 13 1))
+  (is-equal '(:return 4) (normalize-key 13 4))
+  (is-equal '(:return 2) (normalize-key 13 2))
+  ;; the setting that asks for the protocol is off until chosen
+  (is-equal :off (setting-value :kitty-keys))
+  (set-setting :kitty-keys :on) (is-equal :on (setting-value :kitty-keys))
+  (set-setting :kitty-keys :off) (is-equal :off (setting-value :kitty-keys)))
+
 (deftest terminal-input-parsing
   (is-equal '((:key 97 0)) (%term-parse "a"))
   (is-equal '((:key 97 0) (:key 98 0)) (%term-parse "ab"))
