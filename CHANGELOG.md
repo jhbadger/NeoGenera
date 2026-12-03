@@ -9,6 +9,11 @@
   distinctly, so Shift-Return, Ctrl-Return and Meta-Return can differ; the mode is popped again on exit. Tests
   `terminal-modified-keys`.
 
+* **Notebook file format.** `lisp/notebook/00-nb-format.lisp` reads and writes notebooks as ordinary Markdown: fenced blocks
+  in a notebook language (`lisp`, `c`, `pascal`, `prolog`, `forth`, `fortran`, `oberon`, `asm`) are code cells, an `output`
+  fence after one holds its saved result, and everything else is commentary. `parse-notebook`, `notebook-string`,
+  `read-notebook`, `write-notebook`. Tests `notebook-*`.
+
 * **Grognard.** A strategy battle game in the `:Games` menu, after the Python hex-and-counter engine Grognard but on squares:
   zones of control, stacking, roads, a combat results table with column shifts, artillery and defensive fire, retreats and
   advances, supply, reinforcements, fog of war and victory points. A computer player for either side (or both), two

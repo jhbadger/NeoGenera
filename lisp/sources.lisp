@@ -176,4 +176,5 @@
     "lisp/bio/30-phylo.lisp"
     "lisp/bio/40-external.lisp"
     "lisp/bio/50-present.lisp"
-    "lisp/bio/60-workflows.lisp"))
+    "lisp/bio/60-workflows.lisp"
+    "lisp/notebook/00-nb-format.lisp"))
