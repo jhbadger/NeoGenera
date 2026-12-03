@@ -10,7 +10,7 @@ A notebook mixes commentary, code and results. Press **Shift-Return** to run a c
 => FIB
 ```
 
-```lisp
+```lisp name=fibs
 (mapcar #'fib '(1 2 3 4 5 6 7 8 9 10))
 ```
 
@@ -18,10 +18,10 @@ A notebook mixes commentary, code and results. Press **Shift-Return** to run a c
 => (1 1 2 3 5 8 13 21 34 55)
 ```
 
-A later cell can use an earlier result: `(cell-value 2)` is the first value of the cell headed `[2]`, here the list above.
+A later cell can use an earlier result. Give a cell a name with `C-c C-s` (the one above is named `fibs`) and `(cell-value :fibs)` is its value, wherever the cell moves and even before you have run it. The number in the header works too: `(cell-value 2)`.
 
 ```lisp
-(reduce #'+ (cell-value 2))
+(reduce #'+ (cell-value :fibs))
 ```
 
 ```output

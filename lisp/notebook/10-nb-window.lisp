@@ -11,7 +11,7 @@
 ;;;;   C-n / C-p at the last / first line of a cell, and C-c C-n / C-c C-p, move between cells
 ;;;;   C-c C-a / C-c C-b add a code cell above / below, C-c C-e a commentary cell below   C-c ? lists the keys
 ;;;;   C-c C-d delete it (C-c C-y brings it back)
-;;;;   C-c C-t make it code or commentary              C-c C-g set the language of a code cell
+;;;;   C-c C-t make it code or commentary              C-c C-g set the language   C-c C-s name the cell
 ;;;;   C-c <up> / C-c <down> move the cell             C-c C-l clear its result, C-c C-o clear all results
 ;;;;   C-x C-s save
 ;;;; Shift-, Ctrl- and Meta-Return are told apart by terminals that report modified keys (:set kitty-keys on); Ghostty sends
@@ -123,16 +123,49 @@
     (loop (if (and lines (= (length (car lines)) 0)) (setq lines (cdr lines)) (return)))
     (join-lines (reverse lines))))
 
+(defun nb-cell-name (cell)
+  "The name given to notebook cell CELL (the attribute name=... on its fence), or NIL."
+  (dolist (w (%split-string (or (nbc-attrs cell) "") #\Space) nil)
+    (when (and (> (length w) 5) (string= (subseq w 0 5) "name=")) (return (subseq w 5)))))
+
+(defun nb-set-cell-name (cell name)
+  "Give CELL the name NAME (a string without spaces), or remove its name when NAME is NIL or empty."
+  (let* ((words (remove-if (lambda (w) (or (= (length w) 0) (and (> (length w) 4) (string= (subseq w 0 5) "name="))))
+                           (%split-string (or (nbc-attrs cell) "") #\Space)))
+         (all (if (and name (> (length name) 0)) (cons (%string-concat "name=" name) words) words)))
+    (setf (nbc-attrs cell) (if all (%join-strings all " ") nil))
+    name))
+
+(defun %nb-name-valid-p (name)
+  (and (> (length name) 0) (every (lambda (c) (or (alpha-char-p c) (digit-char-p c) (member c '(#\- #\_ #\. #\+ #\*)))) name)))
+
+(defun %nb-wrapper-index (nb x) (position x (nb-cells nb)))
+
 (defun cell-values (n)
-  "The values of the notebook cell whose header shows [N], as a list.  Works inside a running notebook cell."
+  "The values of a notebook cell, as a list.  N is the number in the cell's header ([3]) or the cell's name (a keyword, symbol or
+string, as in the fence attribute name=totals).  A cell named but not yet run in this session is run first.  Works inside a running
+notebook cell."
   (let ((nb *current-notebook*))
     (unless nb (error "CELL-VALUES works only inside a notebook cell"))
-    (let ((x (find-if (lambda (x) (and (eql (nbx-count x) n) (member (nbx-state x) '(:ok :stale)))) (nb-cells nb))))
-      (unless x (error "No cell [~A] has been run in this session (run it first)" n))
-      (nbx-values x))))
+    (if (integerp n)
+        (let ((x (find-if (lambda (x) (and (eql (nbx-count x) n) (member (nbx-state x) '(:ok :stale)))) (nb-cells nb))))
+          (unless x (error "No cell [~A] has been run in this session (run it first)" n))
+          (nbx-values x))
+        (let* ((name (string-downcase (if (symbolp n) (symbol-name n) (princ-to-string n))))
+               (found (remove-if-not (lambda (x) (let ((nm (nb-cell-name (nbx-cell x)))) (and nm (string= (string-downcase nm) name))))
+                                     (nb-cells nb))))
+          (cond ((null found) (error "No cell is named ~A (name a cell with C-c C-s, or with name=~A on its fence)" name name))
+                ((cdr found) (error "More than one cell is named ~A" name)))
+          (let ((x (car found)))
+            (cond ((member (nbx-state x) '(:ok :stale)) (nbx-values x))
+                  ((eq (nbx-state x) :running) (error "The cell named ~A refers to itself, directly or through other cells" name))
+                  (t (let ((state (nb-run-cell nb (%nb-wrapper-index nb x))))
+                       (unless (eq state :ok) (error "The cell named ~A did not run successfully (its own result says why)" name))
+                       (nbx-values x)))))))))
 
 (defun cell-value (n)
-  "The first value of the notebook cell whose header shows [N]: (+ (cell-value 1) 1) uses the result of cell [1]."
+  "The first value of a notebook cell, named by the number in its header or by its name: (+ (cell-value 1) 1), (cell-value :totals).
+A named cell is run first if it has not run in this session."
   (car (cell-values n)))
 
 (defparameter *notebook-runnable* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm")
@@ -367,7 +400,10 @@ stop) is a query to run, everything else is consulted."
                (cond ((not (%nb-runnable-p (nbc-lang c)))
                       (%nb-message nb "No evaluator for ~A cells yet (they can be written and saved)" (nbc-lang c)) nil)
                      (t (let ((changed (and (nbx-ran-source x) (string/= (nbx-ran-source x) (nbc-source c)))))
-                          (let ((state (%nb-eval nb x)))
+                          (let ((state (let ((prior (nbx-state x)))
+                                         (setf (nbx-state x) :running)
+                                         (unwind-protect (%nb-eval nb x)
+                                           (when (eq (nbx-state x) :running) (setf (nbx-state x) prior))))))
                             (setf (nbx-state x) state (nbx-count x) (setf (nb-counter nb) (+ 1 (nb-counter nb)))
                                   (nbx-ran-source x) (nbc-source c)
                                   (nbc-output c) (let ((s (%nb-obuf-text (nbx-obuf x)))) (if (string= s "") nil s))
@@ -450,7 +486,8 @@ stop) is a query to run, everything else is consulted."
   (let ((c (nbx-cell x)))
     (if (eq (nbc-kind c) :markdown)
         (format nil "text")
-        (format nil "[~A] ~A~A" (if (nbx-count x) (nbx-count x) " ") (nbc-lang c)
+        (format nil "[~A] ~A~A~A" (if (nbx-count x) (nbx-count x) " ") (nbc-lang c)
+                (let ((nm (nb-cell-name c))) (if nm (format nil "  name: ~A" nm) ""))
                 (case (nbx-state x) (:stale "   (stale)") (:error "   (error)") (:saved "   (saved)") (t ""))))))
 
 (defun %nb-result-rows (x width)
@@ -631,6 +668,7 @@ stop) is a query to run, everything else is consulted."
     "  C-c C-e               new commentary (Markdown) cell below"
     "  C-c C-t               turn this cell into commentary, or back into code"
     "  C-c C-g               set the language: lisp, c, pascal, prolog, forth, fortran, oberon or asm"
+    "  C-c C-s               name the cell, so a later cell can use its result as (cell-value :name)"
     "  C-c C-n / C-c C-p     next / previous cell (C-n on the last line and C-p on the first do too)"
     "  C-c <up> / C-c <down> move the cell"
     "  C-c C-d, C-c C-y      delete the cell, bring it back"
@@ -642,7 +680,8 @@ stop) is a query to run, everything else is consulted."
     "  Click a value: its default action (a data frame opens as a table); right button: a menu."
     "" "In a cell"
     "  Every editor key works.  Results of earlier cells: (cell-value 3) is the first value of the cell"
-    "  headed [3]; (cell-values 3) is the list of its values.  * ** *** are the latest values."
+    "  headed [3], (cell-value :totals) that of the cell named totals (it is run first if need be);"
+    "  (cell-values ...) gives the list of values.  * ** *** are the latest values."
     "" "q closes this window."))
 
 (defnbcmd nb-help (nb)
@@ -686,6 +725,25 @@ stop) is a query to run, everything else is consulted."
     (let ((new (if (eq (nbc-kind c) :code) (make-markdown-cell (nbc-source c)) (make-code-cell (nbc-source c) "lisp"))))
       (setf (nth (nb-active nb) (nb-cells nb)) (%nb-wrap-cell new) (nb-dirty nb) t)
       (nb-select nb (nb-active nb)))))
+(defnbcmd nb-name-cell (nb)
+  (let ((x (nb-active-cell nb)))
+    (if (eq (nbc-kind (nbx-cell x)) :markdown)
+        (%nb-message nb "Only code cells have names")
+        (ed-read-string (nb-ned nb) "Name this cell (empty: no name): "
+                        (lambda (s)
+                          (let ((name (string-trim " " s)))
+                            (cond ((and (> (length name) 0) (not (%nb-name-valid-p name)))
+                                   (%nb-message nb "A name is letters, digits and - _ . + * only"))
+                                  ((and (> (length name) 0)
+                                        (find-if (lambda (y) (and (not (eq y x)) (nb-cell-name (nbx-cell y))
+                                                                  (string-equal (nb-cell-name (nbx-cell y)) name)))
+                                                 (nb-cells nb)))
+                                   (%nb-message nb "Another cell is already named ~A" name))
+                                  (t (nb-set-cell-name (nbx-cell x) name) (setf (nb-dirty nb) t)
+                                     (if (string= name "")
+                                         (%nb-message nb "Name removed")
+                                         (%nb-message nb "Named ~A: use (cell-value :~A) in a later cell" name name))))))
+                        :initial (or (nb-cell-name (nbx-cell x)) "")))))
 (defnbcmd nb-set-language (nb)
   (let ((x (nb-active-cell nb)))
     (if (eq (nbc-kind (nbx-cell x)) :markdown)
@@ -776,6 +834,7 @@ stop) is a query to run, everything else is consulted."
 (define-key *notebook-map* "C-c C-y" 'nb-undelete-cell)
 (define-key *notebook-map* "C-c C-t" 'nb-toggle-kind)
 (define-key *notebook-map* "C-c C-g" 'nb-set-language)
+(define-key *notebook-map* "C-c C-s" 'nb-name-cell)
 (define-key *notebook-map* "C-c <up>" 'nb-move-up)
 (define-key *notebook-map* "C-c <down>" 'nb-move-down)
 (define-key *notebook-map* "C-c C-l" 'nb-clear-output)

@@ -99,17 +99,27 @@ Cells have no keyboard input: a program that reads its standard input sees an em
 ## Using an earlier result
 
 Names carry over between cells of one language as described above. To use the *value* of a particular earlier cell, call
-`cell-value` with the number in its header:
+`cell-value`. There are two ways to say which cell.
+
+**By name.** Give a code cell a name with `C-c C-s` (the header then shows `name: totals`) and ask for it by that name:
 
 ```
-(reduce #'+ (cell-value 2))
+(reduce #'+ (cell-value :totals))
 ```
 
-`cell-value` returns the first value of the cell headed `[2]`, and `cell-values` the list of all its values. It works for C cells
-too (the value of their last expression). The values are live
-objects, so they work for anything a cell can return (a data frame, a matrix, a hash table) and are not copies. They are not
-saved in the file: after you reopen a notebook, run the cell again before using its value. A cell that has not run in this
-session is an error.
+The name is saved in the file, as an attribute of the cell's fence (` ```lisp name=totals `), so it stays with the cell however you
+move, edit or re-run it. Letters are not case-sensitive, and `:totals`, `totals` and `"totals"` all work. If the named cell has not
+run in this session, which is the case after you open a notebook, it is run first, and the cells it uses are run in turn, so a
+reloaded notebook works from any cell without running things in order. A cell that refers to itself, directly or through others,
+is an error, as is a name that no cell or more than one cell has.
+
+**By number.** `(cell-value 2)` is the cell whose header shows `[2]`. Numbers count runs, so running a cell again gives it a new
+number, and a cell must already have run; use names for anything you want to rely on.
+
+Either way `cell-value` returns the first value of the cell and `cell-values` the list of all of them; it works for C cells too (the
+value of their last expression) and for Forth cells (the stack). The values are live objects, so they work for anything a cell can
+return (a data frame, a matrix, a hash table) and are not copies. They are not saved in the file, which is why a named cell is run
+again when it is needed after a reload.
 
 ## Results you can click
 
@@ -125,6 +135,7 @@ with it. The same holds for links in commentary cells. Pointing at one shows wha
 | `C-c C-e` | New commentary cell below |
 | `C-c C-t` | Turn the cell into commentary, or back into code |
 | `C-c C-g` | Set the language of the cell |
+| `C-c C-s` | Name the cell, so later cells can use `(cell-value :name)` |
 | `C-c C-n`, `C-c C-p` | Next, previous cell |
 | `C-c <up>`, `C-c <down>` | Move the cell up, down |
 | `C-c C-d`, `C-c C-y` | Delete the cell; bring the last deleted one back |

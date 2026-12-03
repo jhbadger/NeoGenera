@@ -391,3 +391,88 @@
     (is (search "whole module" (%nbw-cell-text nb 6)))
     (is-equal :error (nb-run-cell nb 7))
     (is (search "Error:" (%nbw-cell-text nb 7)))))
+
+(deftest notebook-window-named-cells
+  ;; the name is an attribute of the fence: saved in the file, read back, changed and removed
+  (let* ((cells (parse-notebook (join-lines (list "```lisp name=Totals hidden" "(+ 1 2)" "```" "" "```lisp" "1" "```")))) (c (first cells)))
+    (is-equal "Totals" (nb-cell-name c)) (is-equal nil (nb-cell-name (second cells)))
+    (nb-set-cell-name c "sum") (is-equal "name=sum hidden" (nbc-attrs c))
+    (nb-set-cell-name c nil) (is-equal "hidden" (nbc-attrs c))
+    (nb-set-cell-name c "again") (is (search "```lisp name=again hidden" (notebook-string cells)))
+    (nb-set-cell-name (second cells) "x") (is-equal "name=x" (nbc-attrs (second cells)))
+    (nb-set-cell-name (second cells) "") (is-equal nil (nbc-attrs (second cells))))
+  (is (%nb-name-valid-p "totals-2.x")) (is (not (%nb-name-valid-p ""))) (is (not (%nb-name-valid-p "a b"))) (is (not (%nb-name-valid-p "a=b")))
+  ;; a name finds the cell, however it is written, and survives re-running and re-ordering (numbers do not)
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```lisp name=nums" "(list 10 20)" "```" ""
+                                   "```lisp" "(+ (car (cell-value :nums)) (cadr (cell-value \"NUMS\")))" "```" ""
+                                   "```c name=cval" "int twice(int x) { return 2 * x; }" "twice(21);" "```" ""
+                                   "```lisp" "(* 2 (cell-value 'cval))" "```")))
+    (nb-run-cell nb 0) (nb-run-cell nb 1)
+    (is-equal "=> 30" (%nbw-cell-text nb 1))
+    (nb-run-cell nb 0) (nb-run-cell nb 0)                               ; the number of cell 0 is now 4, the name is still nums
+    (is-equal :ok (nb-run-cell nb 1))
+    (is-equal "=> 30" (%nbw-cell-text nb 1))
+    (nb-select nb 0) (nb-insert-cell nb 0 :code)                        ; a new first cell: everything moves down
+    (is-equal :ok (nb-run-cell nb 2))
+    (is-equal "=> 30" (%nbw-cell-text nb 2))
+    (is-equal :ok (nb-run-cell nb 3))
+    (is-equal :ok (nb-run-cell nb 4))                                   ; a C cell's value, by name, from Lisp: 2 * 42
+    (is-equal "=> 84" (%nbw-cell-text nb 4))
+    (wm-draw wm) (is (%nbw-has wm "name: nums")) (is (%nbw-has wm "name: cval")))
+  ;; a named cell that has not run is run when it is asked for: a reloaded notebook works from any cell
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```lisp name=base" "(+ 40 2)" "```" "" "```lisp name=derived" "(* 2 (cell-value :base))" "```" ""
+                                   "```lisp" "(list (cell-value :derived) (cell-value :base))" "```")))
+    (declare (ignore wm))
+    (is-equal nil (nbx-state (nth 0 (nb-cells nb)))) (is-equal nil (nbx-state (nth 1 (nb-cells nb))))
+    (is-equal :ok (nb-run-cell nb 2))                                   ; runs derived, which runs base
+    (is-equal "=> (84 42)" (%nbw-cell-text nb 2))
+    (is-equal :ok (nbx-state (nth 0 (nb-cells nb)))) (is-equal :ok (nbx-state (nth 1 (nb-cells nb))))
+    (is-equal "=> 42" (%nbw-cell-text nb 0)))
+  ;; the errors
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```lisp name=a" "(cell-value :b)" "```" "" "```lisp name=b" "(cell-value :a)" "```" ""
+                                   "```lisp" "(cell-value :nosuch)" "```" "" "```lisp name=dup" "1" "```" "" "```lisp name=dup" "2" "```" ""
+                                   "```lisp" "(cell-value :dup)" "```" "" "```lisp name=bad" "(car 5)" "```" "" "```lisp" "(cell-value :bad)" "```"
+                                   "" "```lisp name=self" "(cell-value :self)" "```")))
+    (declare (ignore wm))
+    (is-equal :error (nb-run-cell nb 0))                                ; a refers to b, which refers to a
+    (is (search "did not run successfully" (%nbw-cell-text nb 0)))        ; a is told b failed ...
+    (is (search "refers to itself" (%nbw-cell-text nb 1)))                ; ... and b's own result says why
+    (is-equal :error (nb-run-cell nb 2))
+    (is (search "No cell is named nosuch" (%nbw-cell-text nb 2)))
+    (is-equal :error (nb-run-cell nb 5))
+    (is (search "More than one cell is named dup" (%nbw-cell-text nb 5)))
+    (is-equal :error (nb-run-cell nb 7))
+    (is (search "did not run successfully" (%nbw-cell-text nb 7)))
+    (is-equal :error (nb-run-cell nb 8))
+    (is (search "refers to itself" (%nbw-cell-text nb 8))))
+  ;; C-c C-s names the active cell
+  (multiple-value-bind (wm nb) (%nbw-open (join-lines (list "```lisp" "1" "```" "" "```lisp name=taken" "2" "```" "" "# text")))
+    (declare (ignore wm))
+    (nb-select nb 0)
+    (window-key nb (make-key 99 4)) (window-key nb (make-key 115 4))    ; C-c C-s
+    (is (search "Name this cell" (mb-prompt (ed-minibuf (nb-ned nb)))))
+    (dolist (ch (coerce "totals" 'list)) (window-key nb (make-key (char-code ch) 0)))
+    (window-key nb (make-key :return 0))
+    (is-equal "totals" (nb-cell-name (nbx-cell (nth 0 (nb-cells nb)))))
+    (is (search "name=totals" (notebook-string (nb-cell-list nb))))
+    ;; a name already used, and one with bad characters, are refused
+    (nb-select nb 0)
+    (window-key nb (make-key 99 4)) (window-key nb (make-key 115 4))
+    (dotimes (i 6) (window-key nb (make-key :backspace 0)))
+    (dolist (ch (coerce "taken" 'list)) (window-key nb (make-key (char-code ch) 0)))
+    (window-key nb (make-key :return 0))
+    (is-equal "totals" (nb-cell-name (nbx-cell (nth 0 (nb-cells nb)))))
+    (is (search "already named" (ed-message (nb-ned nb))))
+    ;; empty removes it
+    (window-key nb (make-key 99 4)) (window-key nb (make-key 115 4))
+    (dotimes (i 6) (window-key nb (make-key :backspace 0)))
+    (window-key nb (make-key :return 0))
+    (is-equal nil (nb-cell-name (nbx-cell (nth 0 (nb-cells nb)))))
+    ;; commentary cells cannot be named
+    (nb-select nb 2)
+    (window-key nb (make-key 99 4)) (window-key nb (make-key 115 4))
+    (is-equal nil (ed-minibuf (nb-ned nb)))
+    (is (search "Only code cells" (ed-message (nb-ned nb))))))

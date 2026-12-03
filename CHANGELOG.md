@@ -17,6 +17,11 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Named notebook cells.** `C-c C-s` names a code cell (the header shows `name: totals`); the name is saved as an attribute of the
+  cell's fence (`name=totals`). `(cell-value :totals)` (or `"totals"`) gives a later cell the value of the named cell however the
+  cells are moved or re-run, and a named cell that has not run in this session is run first, with the cells it uses, so a reloaded
+  notebook works from any cell. A self-reference or a cycle, an unknown name and a duplicated name are errors in the cell.
+
 * **Forth, FORTRAN, Oberon and assembler notebook cells run.** All eight notebook languages now work like Lisp cells, with no whole
   program needed. A Forth cell is interpreted in the Forth world (its words and stack persist; the stack is shown). A FORTRAN cell
   has its program units compiled and its remaining statements run as a program, a final expression printed, and statements from
