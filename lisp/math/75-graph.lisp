@@ -31,16 +31,18 @@
 
 (defstruct (gbox (:constructor %make-gbox (x y w h)) (:copier nil)) x y w h)   ; the plot's rectangle in pixels
 
-(defun %graph-canvas (cols rows title xlabel ylabel xmin xmax ymin ymax &key xticks)
+(defun %graph-canvas (cols rows title xlabel ylabel xmin xmax ymin ymax &key xticks legend)
   "A blank graph image for a plot of COLS x ROWS cells, at the terminal's cell resolution (at most 1600 x 1000 pixels), with
 margins around the plot that already hold the TITLE, the numbers of the axes (the ranges XMIN to XMAX and YMIN to YMAX) and the
 labels XLABEL and YLABEL.  XTICKS, a list of (position . text) with the position a fraction of the plot's width, replaces the x range
-by texts centred under those places (the names of the groups of a box plot).  Returns (values image plot-box total-cols total-rows)."
+by texts centred under those places (the names of the groups of a box plot).  LEGEND, a list of (name . colour), is
+drawn to the right of the plot, a coloured dot and the name on each row.  Returns (values image plot-box total-cols total-rows)."
   (let* ((lo (%short-num ymin)) (hi (%short-num ymax)) (labw (max (length lo) (length hi)))
          (ml (+ labw 2)) (mt (if title 1 0)) (mb (if (or xlabel ylabel) 2 1))
          (xline (format nil "~A~A" (or xlabel "") (if ylabel (format nil "   (y: ~A)" ylabel) "")))
          ;; the picture is at least as wide as its plot and as the text that goes under or over it
-         (tcols (max (+ ml cols) (+ ml (length (or title ""))) (+ ml (length xline)))) (trows (+ mt rows mb))
+         (mr (if legend (+ 3 (min 24 (reduce #'max (mapcar (lambda (e) (length (car e))) legend)))) 0))
+         (tcols (max (+ ml cols mr) (+ ml (length (or title ""))) (+ ml (length xline)))) (trows (+ mt rows mb))
          (w (* tcols *cell-pixel-width*)) (h (* trows *cell-pixel-height*)) (k (min 1 (/ 1600 w) (/ 1000 h)))
          (bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20))) (dim (%mix bg ink 0.75))
          (img (make-image (max 8 (round (* w k))) (max 8 (round (* h k))) bg))
@@ -55,7 +57,17 @@ by texts centred under those places (the names of the groups of a box plot).  Re
               (text (max 0 (min (- (image-width img) (* (length str) cw)) (- centre (* 0.5 (length str) cw)))) (+ mt rows) str dim)))
           (progn (text (* ml cw) (+ mt rows) xlo dim)
                  (text (* (+ ml (- cols (length xhi))) cw) (+ mt rows) xhi dim)))
-      (when (or xlabel ylabel) (text (* ml cw) (+ mt rows 1) xline dim)))
+      (when (or xlabel ylabel) (text (* ml cw) (+ mt rows 1) xline dim))
+      (when legend
+        (let ((shown (min (length legend) (max 1 rows))) (r 0))
+          (dolist (e legend)
+            (when (< r shown)
+              (if (and (= r (- shown 1)) (> (length legend) shown))
+                  (text (* (+ ml cols 2.25) cw) (+ mt r) "..." dim)
+                  (let ((name (let ((n (car e))) (if (> (length n) 24) (subseq n 0 24) n))))
+                    (image-disc img (* (+ ml cols 1.5) cw) (* (+ mt r 0.5) ch) (* 0.23 ch) (cdr e))
+                    (text (* (+ ml cols 2.25) cw) (+ mt r) name ink))))
+            (setq r (+ r 1))))))
     (values img (%make-gbox (* ml cw) (* mt ch) (* cols cw) (* rows ch)) tcols trows)))
 
 (defun %graph-frame (img box)
@@ -167,6 +179,39 @@ which lies the boxes on their side)."
               (%make-graph :kind :boxplot :title title :image img :cols tcols :rows trows :pcols width :prows height
                            :xmin 0.5 :xmax (+ n 0.5) :ymin ymin :ymax ymax :xlabel xlabel :ylabel ylabel
                            :text (plot-boxplot gs :labels labels :title title)))))))))
+
+(defparameter *graph-category-colors*
+  (list (rgb 31 119 180) (rgb 255 127 14) (rgb 44 160 44) (rgb 214 39 40) (rgb 148 103 189)
+        (rgb 140 86 75) (rgb 227 119 194) (rgb 127 127 127) (rgb 188 189 34) (rgb 23 190 207))
+  "Colours of the groups of a graph that tells groups apart by colour, in order (they repeat after ten).")
+
+(defun graph-pca (data &key color-by columns (scale t) (x 1) (y 2) title (width 60) (height 16) (colors *graph-category-colors*))
+  "A scatter graph of the scores of principal components X and Y (counted from 1) of DATA, a data frame, a matrix or the result of
+PCA, with lines through zero and the share of the variance each component holds on the axes.  COLOR-BY, the name of a column of
+the data frame (such as \"Species\") or a sequence with a value for every row, colours the points of each group, with a legend
+to the right of the plot.  COLUMNS and SCALE are those of PCA.  Drawn in pixels where the terminal can, else it prints as PLOT-PCA."
+  (multiple-value-bind (p labels groups) (%pca-resolve data columns scale color-by)
+    (let* ((sc (pca-scores p)) (xs (coerce (matrix-col sc (%pca-index p x)) 'list)) (ys (coerce (matrix-col sc (%pca-index p y)) 'list))
+           (xlabel (%pca-label p x)) (ylabel (%pca-label p y))
+           (legend (when labels (loop for gname in groups for i from 0 collect (cons gname (nth (mod i (length colors)) colors))))))
+      (multiple-value-bind (xmin xmax) (%data-range xs)
+        (multiple-value-bind (ymin ymax) (%data-range ys)
+          (multiple-value-bind (img box tcols trows) (%graph-canvas width height title xlabel ylabel xmin xmax ymin ymax :legend legend)
+            (%graph-frame img box)
+            (let* ((map (%graph-mapper box xmin xmax ymin ymax)) (dot (max 3 (/ (min *cell-pixel-width* *cell-pixel-height*) 3.2)))
+                   (bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20))) (zero (%mix bg ink 0.3)))
+              (when (< xmin 0 xmax)
+                (multiple-value-bind (px py0) (funcall map 0 ymin) (declare (ignore py0))
+                  (image-line img px (gbox-y box) px (+ (gbox-y box) (gbox-h box) -1) zero 1)))
+              (when (< ymin 0 ymax)
+                (multiple-value-bind (px0 py) (funcall map xmin 0) (declare (ignore px0))
+                  (image-line img (gbox-x box) py (+ (gbox-x box) (gbox-w box) -1) py zero 1)))
+              (loop for a in xs for b in ys for i from 0
+                    do (let ((color (if labels (cdr (assoc (nth i labels) legend :test #'string=)) (first colors))))
+                         (multiple-value-bind (px py) (funcall map a b) (image-disc img px py dot color)))))
+            (%make-graph :kind :pca :title title :image img :cols tcols :rows trows :pcols width :prows height
+                         :xmin xmin :xmax xmax :ymin ymin :ymax ymax :xlabel xlabel :ylabel ylabel
+                         :text (plot-pca p :color-by labels :x x :y y :title title :width width :height height))))))))
 
 (defun %viridis (f)
   "A colour from dark blue (0) through green to yellow (1)."

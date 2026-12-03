@@ -17,6 +17,15 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Principal component analysis: `pca`, `plot-pca`, `graph-pca`.** `(pca data)` standardises (or with `:scale nil` only centres) the
+  numeric columns of a data frame, or the columns of a matrix, and returns a structure with the variance of each component
+  (`pca-eigenvalues`, `pca-explained`), the loadings (`pca-loadings`) and the scores (`pca-scores`); it prints as a summary table.
+  Rows with missing values are left out; the sign of a component makes its largest loading positive. `plot-pca` (text, a mark per
+  group and a key) and `graph-pca` (a picture, a colour per group and a legend drawn into it, lines through zero) plot two components
+  against each other with the share of the variance on the axes; `:color-by` is a column name (such as `"Species"`, matched ignoring
+  case) or a sequence with a value for every row, and the data may be a frame, a matrix or the result of `pca`. The graph
+  canvas gained a legend. `lisp/math/68-pca.lisp`, tests `pca-*`, `plot-pca-text`, `graph-pca-picture`.
+
 * **`graph-boxplot`.** Box plots drawn as pictures, upright and side by side as box plots usually are (the text `plot-boxplot` keeps its
   horizontal layout and is what `graph-boxplot` prints as where images are not shown): a box from the first to the third quartile with
   a line at the median, whiskers to the furthest data within 1.5 times the interquartile range, the points beyond as dots, and the names

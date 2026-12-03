@@ -167,6 +167,7 @@
     "lisp/math/60-dataframe.lisp"
     "lisp/math/65-datasets.lisp"
     "lisp/math/66-dframe-inspector.lisp"
+    "lisp/math/68-pca.lisp"
     "lisp/math/70-plot.lisp"
     "lisp/math/75-graph.lisp"
     "lisp/math/80-symbolic.lisp"

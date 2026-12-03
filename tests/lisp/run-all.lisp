@@ -35,6 +35,7 @@
 (load "tests/lisp/math-tests.lisp")
 (load "tests/lisp/dataset-tests.lisp")
 (load "tests/lisp/dframe-inspector-tests.lisp")
+(load "tests/lisp/pca-tests.lisp")
 (load "tests/lisp/notebook-tests.lisp")
 (load "tests/lisp/notebook-source-tests.lisp")
 (load "tests/lisp/notebook-window-tests.lisp")

@@ -129,6 +129,45 @@
       (push (%string-concat (%repeat-string " " (+ lw 1)) (%short-num lo) (%repeat-string " " (max 1 (- width (length (%short-num lo)) (length (%short-num hi))))) (%short-num hi)) out))
     (join-lines (reverse out))))
 
+(defvar *plot-markers* '(#\o #\+ #\x #\* #\@ #\% #\& #\$ #\=)
+  "The characters that mark the groups of a text scatter plot with groups, in order; # marks places where several groups meet.")
+
+(defun plot-pca (data &key color-by columns (scale t) (x 1) (y 2) title (width 60) (height 16))
+  "A text scatter plot of the scores of principal components X and Y (counted from 1) of DATA, a data frame, a matrix or the result of
+PCA.  The axes say how much of the variance each component holds.  COLOR-BY, the name of a column of the data frame (such as
+\"Species\") or a sequence with a value for every row, marks the points of each group with a character of its own, listed under the
+plot.  COLUMNS and SCALE are those of PCA."
+  (multiple-value-bind (p labels groups) (%pca-resolve data columns scale color-by)
+    (let* ((sc (pca-scores p)) (xs (coerce (matrix-col sc (%pca-index p x)) 'list)) (ys (coerce (matrix-col sc (%pca-index p y)) 'list))
+           (xlabel (%pca-label p x)) (ylabel (%pca-label p y)))
+      (if (null labels)
+          (plot-scatter xs ys :width width :height height :title title :xlabel xlabel :ylabel ylabel)
+          (multiple-value-bind (xmin xmax) (%data-range xs)
+            (multiple-value-bind (ymin ymax) (%data-range ys)
+              (let ((grid (make-array (* width height) :initial-element nil)) (mixed nil))
+                (loop for a in xs for b in ys for l in labels
+                      do (let* ((col (round (* (/ (- a xmin) (- xmax xmin)) (- width 1))))
+                                (row (- height 1 (round (* (/ (- b ymin) (- ymax ymin)) (- height 1)))))
+                                (gi (position l groups :test #'string=)) (cell (+ (* row width) col)) (old (aref grid cell)))
+                           (cond ((null old) (setf (aref grid cell) gi))
+                                 ((eql old gi) nil)
+                                 (t (setf (aref grid cell) :mixed mixed t)))))
+                (let* ((lines (loop for r from 0 below height
+                                    collect (let ((line (make-string width :initial-element #\Space)))
+                                              (dotimes (c width)
+                                                (let ((g (aref grid (+ (* r width) c))))
+                                                  (when g (setf (char line c) (if (eq g :mixed) #\# (nth (mod g (length *plot-markers*)) *plot-markers*))))))
+                                              line)))
+                       (key (loop for g in groups for i from 0 collect (format nil "~A ~A" (nth (mod i (length *plot-markers*)) *plot-markers*) g)))
+                       (key (if mixed (append key (list "# several groups")) key)))
+                  (join-lines (cons (%frame-plot-fixed lines width ymin ymax xmin xmax title xlabel ylabel)
+                                    (let ((out nil) (cur "")) ; the key, wrapped to the width of the plot
+                                      (dolist (k key)
+                                        (if (and (> (length cur) 0) (> (+ (length cur) 3 (length k)) (+ width 8)))
+                                            (setq out (cons cur out) cur k)
+                                            (setq cur (if (string= cur "") k (%string-concat cur "   " k)))))
+                                      (reverse (cons cur out)))))))))))))
+
 (defun plot-heatmap (m &key title)
   "A shaded text heatmap of the matrix M (two characters per cell)."
   (let* ((lo (reduce #'min (coerce (matrix-data m) 'list))) (hi (reduce #'max (coerce (matrix-data m) 'list))) (span (if (= lo hi) 1.0 (- hi lo)))

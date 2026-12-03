@@ -101,11 +101,11 @@ of R's `datasets` package. The walkthrough below uses all four.
 ## Plots
 
 Text plots use Unicode braille and block characters: [plot-scatter](fn:plot-scatter), [plot-line](fn:plot-line), [plot-function](fn:plot-function), [plot-histogram](fn:plot-histogram), [plot-bars](fn:plot-bars),
-[plot-boxplot](fn:plot-boxplot) and [plot-heatmap](fn:plot-heatmap) return strings; [show-plot](fn:show-plot) puts one in a window and `:histogram expr` plots a histogram from the Listener.
+[plot-boxplot](fn:plot-boxplot), [plot-pca](fn:plot-pca) and [plot-heatmap](fn:plot-heatmap) return strings; [show-plot](fn:show-plot) puts one in a window and `:histogram expr` plots a histogram from the Listener.
 [svg-scatter](fn:svg-scatter), [svg-line](fn:svg-line), [svg-histogram](fn:svg-histogram) and [svg-heatmap](fn:svg-heatmap) produce SVG documents that [write-svg](fn:write-svg) saves.
 
 **Graphs in pixels.** [graph-scatter](fn:graph-scatter), [graph-line](fn:graph-line), [graph-function](fn:graph-function),
-[graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
+[graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot), [graph-pca](fn:graph-pca) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
 lines and points, filled bars, colour scales) and return a graph. In the window system on a terminal that shows images (kitty or
 Ghostty) a graph returned to the Listener, or given to [show-plot](fn:show-plot), appears as one picture: the title, the numbers
 of the axes and their labels are drawn into its margins, so it stays whole when it is saved in a notebook or exported to HTML or PDF.
@@ -503,6 +503,35 @@ weighted by that eigenvector:
 ```
 
 The plot shows setosa well apart from the other two species along the first component.
+
+**The same in one call.** [pca](fn:pca) does all of that: it standardises the numeric columns (or the ones you name with `:columns`),
+finds the components and returns a structure that prints as a table of the variance each component holds and the loadings of
+the variables on it. `(pca-scores p)` is the matrix of scores (a row per flower), `(pca-loadings p)` the loadings (a column per
+component), `(pca-eigenvalues p)` the variances and `(pca-explained p)` their shares. Rows with a missing value are left out, and the
+sign of each component is the one that makes its largest loading positive (so PC1 of the iris data runs from small flowers to large).
+`:scale nil` only centres the columns, for data in common units.
+
+```
+(defparameter p (pca iris))
+p
+; PCA of 150 observations of 4 variables (standardised)
+;                   PC1     PC2     PC3     PC4
+; Std.dev         1.708   0.956   0.383   0.144
+; Proportion      0.730   0.229   0.037   0.005
+; Cumulative      0.730   0.958   0.995   1.000
+```
+
+[plot-pca](fn:plot-pca) and [graph-pca](fn:graph-pca) draw the scores of two components against each other, the axes saying how much of
+the variance each holds. `:color-by` names a categorical column, or is a sequence with a value for every row, and marks the points
+of each group: with a character of its own in the text plot, with a colour of its own, and a legend, in the picture. `:x` and `:y`
+choose the components (counted from 1), and `:columns` and `:scale` are those of `pca`; the first argument may also be the result of
+`pca`, which saves repeating the analysis.
+
+```
+(plot-pca iris :color-by "Species" :title "Iris")
+(graph-pca iris :color-by "Species" :title "Iris: first two principal components")
+(graph-pca p :x 3 :y 4)                 ; the minor components, from the analysis above
+```
 
 **k-means clustering.** Lloyd's algorithm alternates two steps — give each point to its nearest centre, then move each
 centre to the mean of its points — and fits in a dozen lines of ordinary Lisp:
