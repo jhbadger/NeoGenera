@@ -366,9 +366,45 @@ exits.
 
 Mines is drawn in text rather than an image, so its numbers are sharp in every terminal.
 
+**Grognard.** Battles of squares and counters, after the hex-and-counter wargames played on paper: zones of control,
+stacking, a combat results table, supply, fog of war and victory points for the places that matter. Play either side
+against the computer, two players at one screen, or watch the computer play itself. The first battle is **Cowpens**
+(South Carolina, 17 January 1781): Morgan's riflemen and militia fire their two volleys and fall back behind the
+Continentals on the rise while Tarleton's tired men attack, and Washington's horse waits out of sight. In kitty and
+Ghostty the map is a picture with NATO symbols on the counters; elsewhere it is drawn in coloured text, each square four
+cells by two (three by one when space is short), a counter showing its symbol, name and attack-defence.
+
+Each turn every side moves, then fights. A square has eight neighbours; a diagonal step costs half as much again (not
+along a road), and entering an enemy unit's zone of control stops a unit. To attack, click an enemy square next to your
+units: every unit that can join in is chosen and the odds are shown; click your units to leave them out, then click the
+target again. Odds and terrain pick a column, one die the result (`A1` attacker loses a step, `D1R` defender loses a step
+and retreats, `EX` both, `DE` eliminated...). Artillery and skirmishers fire from a distance into attacks and against
+them.
+
+| Key | Mouse | Does |
+|---|---|---|
+| `1` - `4` | the buttons | on the first page: play one side or the other, two players, or watch |
+| Arrows, Enter | left button | choose a unit, move it, plan an attack, add or remove an attacker, attack |
+| Tab | | the next unit with something to do |
+| `E` | `[End phase]` | end movement, or combat (combat ends by itself when there is nothing to attack) |
+| `A` | `[Attack]` | make the attack planned |
+| Escape | right button, `[Cancel]` | drop the chosen unit or the attack |
+| Enter / Escape | `[Advance]` / `[Stay]` | take the square the defenders left, or not |
+| `+` `-` | `[Faster]` `[Slower]` | how fast the computer plays |
+| `H` | `[Help]` | the rules and the battle's own page |
+| `N` | `[New]` | back to the choice of battle |
+
+Grognard is a framework for more battles. A scenario is one `define-grognard-scenario` form (see
+`lisp/ui/87-grognard-cowpens.lisp`): the map as rows of characters (`.` clear, `f` woods, `h` hills, `m` marsh, `t` town,
+`~` water, and any a battle adds with `:legend` and `:terrain`), roads by waypoints, objectives, the sides and their supply
+edges, the units (attack, defence, movement, steps, where they start or when they arrive), and its own rules as hook
+functions: `:on-turn`, `:combat-shifts`, `:can-support`, `:victory`, `:ai-score` for the computer player and more (listed
+in `lisp/ui/87-grognard.lisp`). The engine (`gg-new-engine`, `gg-move`, `gg-resolve`...) and the computer player
+(`gg-make-ai`, `gg-play-out`) need no window, so a battle can be balanced by playing it against itself.
+
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`
 draws a view, `game-draw-text` writes the text around them (`game-button` makes buttons the mouse can press),
 `game-key` and `game-click` handle input, and `game-interval` and `game-tick` move it along by itself. It calls
 `game-changed` when its views must be drawn again; `define-game` adds it to the menu. A game drawn in text has no views
 and gets mouse clicks outside its buttons through `game-cell-click`; a `game-tick` that returns `:text` redraws only the
-text (a clock). `game-fit-window` resizes the window when the game's size changes.
+text (a clock). `game-fit-window` resizes the window when the game's size changes. `game-pixel-budget` says how many pixels a view may have in kitty and Ghostty (160,000 unless a game asks for more).

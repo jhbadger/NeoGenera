@@ -364,3 +364,118 @@
           (is (screen-has wm "Expert: 30x16")))
         (wm-feed wm "q")
         (is (null (find-game-window wm)))))))
+
+;;; ---- Grognard -------------------------------------------------------------------------------------------------
+
+(defparameter *gg-drill*
+  ;; a small field for the rules: woods at 0402, a road along row 5, Blue at 0203 and Red at 0403
+  (make-gg-scenario :id 'drill :title "Drill" :subtitle "a test"
+                    :sides '((:id :blue :name "Blue" :colour "#2040a0") (:id :red :name "Red" :colour "#a02020"))
+                    :turns 2 :stack 2 :step-vp 1
+                    :map '("......" "...f.." "......" "......" "......")
+                    :roads '((:road "0105" "0605"))
+                    :objectives '(("0603" :name "Hill" :vp 5 :owner :red))
+                    :units '((:id :b1 :side :blue :a 4 :d 4 :m 3 :sq "0203")
+                             (:id :r1 :side :red :a 2 :d 2 :m 3 :sq "0403"))))
+
+(deftest grognard-engine
+  ;; squares
+  (is-equal 705 (gg-parse "0705"))
+  (is-equal "0705" (gg-square-name 705))
+  (is-equal 8 (length (gg-neighbours 303)))
+  (is-equal 2 (gg-distance 101 303))
+  (let ((l (gg-line 101 503)))
+    (is-equal 5 (length l))
+    (is-equal 503 (car (last l)))
+    (is (loop for (a b) on l while b always (= 1 (gg-distance a b)))))
+  ;; combat results
+  (let ((r (gg-parse-result "D1R"))) (is-equal '(0 1 1) (list (getf r :a) (getf r :d) (getf r :retreat))))
+  (is-equal '(1 1) (let ((r (gg-parse-result "EX"))) (list (getf r :a) (getf r :d))))
+  (is-equal 2 (getf (gg-parse-result "A2") :a))
+  (is (getf (gg-parse-result "DE") :de))
+  ;; the drill: moving, zones of control, terrain and roads
+  (let* ((e (gg-new-engine *gg-drill*)) (b (gg-unit e :b1)) (r (gg-unit e :r1)) (reach (gg-reachable e b)))
+    (is (eq :blue (gg-side e)))
+    (is-equal 1 (car (gethash 303 reach)))                ; into Red's zone of control...
+    (is (null (gethash 503 reach)))                       ; ...but not through it, nor next to Red again beyond
+    (is-equal 1.5 (car (gethash 102 reach)))              ; a diagonal step costs half again
+    (is-equal 2 (car (gethash 201 reach)))
+    (is (null (gethash 403 reach)))                       ; Red's own square
+    (is (= 1/2 (gg-enter-cost e b 105 205)))              ; along the road
+    (is-equal 2 (gg-enter-cost e b 401 402))              ; into the woods
+    (is (eq :all (gg-visible e :blue)))                   ; no fog of war here
+    (is (gg-move e b 303))
+    (is-equal 0 (gg-unit-mp b))                           ; stopped by the zone of control
+    (gg-end-phase e)
+    (is (eq :combat (gg-engine-phase e)))
+    (is-equal '(403) (gg-targets e))
+    (let ((o (gg-odds e 403 (list b))))
+      (is-equal "2:1" (getf o :label))
+      (is-equal 4 (getf o :att)))
+    ;; a 6 on 2:1 is D2R: Red is destroyed, and Blue may advance
+    (let ((f (gg-resolve e 403 (list b) nil 6)))
+      (is-equal 2 (gg-fight-dlost f))
+      (is (not (gg-alive-p r)))
+      (is (gg-fight-vacated f))
+      (is-equal (list b) (gg-advance e (gg-fight-advance f) 403))
+      (is-equal 403 (gg-unit-square b))
+      (is-equal 2 (gg-vp e :blue)))                       ; a point for each of Red's lost steps
+    (gg-end-phase e)
+    (is (eq :red (gg-side e)))
+    (gg-end-phase e) (gg-end-phase e)                     ; Red has nothing left
+    (is-equal 2 (gg-engine-turn e))
+    (is (gg-move e b 503))
+    (is (gg-move e b 603))                                ; the hill
+    (is (eq :blue (gg-control e 603)))
+    (dotimes (i 4) (gg-end-phase e))
+    (is (gg-engine-over e))
+    (is (eq :blue (gg-engine-winner e))))
+  ;; Cowpens, computer against computer, to the end
+  (let* ((e (gg-new-engine 'cowpens)) (ais (list (gg-make-ai e :am) (gg-make-ai e :br))))
+    (is (member (gg-play-out e ais) '(:am :br)))
+    (is (gg-engine-over e))
+    (is (search "victory" (gg-engine-result e)))))
+
+(deftest grognard-window
+  (multiple-value-bind (wm lw) (make-test-wm 40 130)
+    (declare (ignore lw))
+    (let ((*graphics* nil))
+      (type-line wm ":games grognard")
+      (let ((w (find-game-window wm 'grognard)))
+        (is w)
+        (wm-draw wm)
+        (is (screen-has wm "Grognard: battles on squares"))
+        (is (screen-has wm "[Cowpens]"))
+        (is (screen-has wm "Play the Americans"))
+        (wm-feed wm "2")                                  ; the Americans, who move first
+        (let ((e (gw-engine w)))
+          (wm-draw wm)
+          (is (screen-has wm "Americans: movement (you)"))
+          (flet ((click (square)
+                   (destructuring-bind (x0 y0 sw sh vx vy nc nr) (gw-origin w)
+                     (declare (ignore nc nr))
+                     (wm-handle-event wm (list :mouse :press
+                                               (+ (window-x w) 1 x0 (* sw (- (gg-col square) 1 vx)))
+                                               (+ (window-y w) 1 y0 (* sh (- (gg-row square) 1 vy))) 0 0)))))
+            (click (gg-parse "0706"))
+            (is (eq :md (gg-unit-id (gw-selected w))))
+            (wm-draw wm)
+            (is (screen-has wm "The Maryland Continentals"))
+            (click (gg-parse "0707"))
+            (is-equal (gg-parse "0707") (gg-unit-square (gg-unit e :md))))
+          (wm-feed wm "e")
+          (when (eq (gg-side e) :am) (wm-feed wm "e"))    ; combat (if there was anything to shoot at)
+          (is (eq :br (gg-side e)))
+          (%frames wm 200)                                ; the computer plays the British
+          (is (eq :am (gg-side e)))
+          (is-equal 2 (gg-engine-turn e))
+          (wm-feed wm "h")
+          (wm-draw wm)
+          (is (screen-has wm "HOW TO PLAY"))
+          (wm-feed wm "h")
+          (is (eq :play (gw-state w))))
+        (wm-feed wm "n")
+        (wm-draw wm)
+        (is (screen-has wm "Choose a battle"))
+        (wm-feed wm "q")
+        (is (null (find-game-window wm)))))))

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Grognard.** A strategy battle game in the `:Games` menu, after the Python hex-and-counter engine Grognard but on squares:
+  zones of control, stacking, roads, a combat results table with column shifts, artillery and defensive fire, retreats and
+  advances, supply, reinforcements, fog of war and victory points. A computer player for either side (or both), two
+  players at one screen, terrain and NATO counters drawn as a picture in kitty and Ghostty and in coloured text elsewhere.
+  Battles are `define-grognard-scenario` forms with hook functions for their own rules; the first is Cowpens (1781).
+  Files `lisp/ui/87-grognard*.lisp`, tests `grognard-engine` and `grognard-window`. The game framework gains
+  `game-pixel-budget`.
+
 * **Forth benchmarks.** `bench/compare/forth/` has the five kernels (fib, sieve, nbody, mandel, matmul) in ANS Forth, run with
   `run-all.sh neogenera forth`; results agree with the other languages at equal sizes. Forth uses its own smaller sizes (16 MB world). Two
   Forth loops are also in `bench/bench.lisp`. `F@`/`F!` now convert IEEE doubles with integer arithmetic instead of exact rationals (about 2x faster float code).

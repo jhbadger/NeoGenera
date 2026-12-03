@@ -233,7 +233,7 @@ def games_session():
     s = Session(30, 100, env_extra={"TERM": "xterm-kitty"}, kitty=True)
     s.wait_for("CL-USER>")
     s.send(":games\r")
-    check("the games menu pops up", s.wait_for("Blockfall") and s.wait_for("Minichess") and s.wait_for("Reversi") and s.wait_for("Mines"))
+    check("the games menu pops up", s.wait_for("Blockfall") and s.wait_for("Minichess") and s.wait_for("Reversi") and s.wait_for("Mines") and s.wait_for("Grognard"))
     s.send("\x1b[B\r")
     check("choosing Minichess opens it", s.wait_for("Gardner's Minichess") and s.wait_for("Your move."))
     s.pump(0.5)
@@ -252,6 +252,14 @@ def games_session():
         check("found the [Hint] button", False)
     s.send("q")
     check("q closes the game", s.wait_for("CL-USER>") and not s.term.has("Minichess"))
+    s.send(":games grognard\r")
+    check("Grognard opens on its choice of battle", s.wait_for("Grognard: battles on squares") and s.wait_for("[Cowpens]"))
+    sent = len([a for a in s.term.apcs if a.startswith("Ga=T")])
+    s.send("1")                                       # play the British: the computer moves the Americans first
+    check("the computer plays the Americans, then it's the British turn", s.wait_for("British: movement (you)", 30))
+    check("the map is sent as an image", len([a for a in s.term.apcs if a.startswith("Ga=T")]) > sent)
+    s.send("q")
+    check("q closes Grognard", s.wait_for("CL-USER>") and not s.term.has("Grognard: battles"))
     check("games session exits cleanly", clean_exit(quit_session(s)))
 
     s = Session(30, 100)

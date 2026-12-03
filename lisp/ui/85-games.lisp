@@ -63,6 +63,8 @@
 (defgeneric game-cell-click (window lx ly kind button)
   (:documentation "A mouse press or release at content cell LX, LY outside the views and buttons (for games drawn
 in text)."))
+(defgeneric game-pixel-budget (window)
+  (:documentation "How many pixels a view of the game may have in kitty and Ghostty (more for detailed pictures)."))
 (defgeneric game-cell-hover (window lx ly)
   (:documentation "Mouse documentation for content cell LX, LY outside the views and buttons, or NIL."))
 
@@ -79,16 +81,17 @@ in text)."))
 (defmethod game-size ((w game-window)) (values 60 24))
 (defmethod game-cell-click ((w game-window) lx ly kind button) (declare (ignore lx ly kind button)) nil)
 (defmethod game-cell-hover ((w game-window) lx ly) (declare (ignore lx ly)) nil)
+(defmethod game-pixel-budget ((w game-window)) 160000)
 
 (defun game-changed (w)
   "Note that the game's views must be drawn again."
   (setf (game-dirty w) t))
 
-(defun %game-pixel-size (cols rows)
-  "Pixel size of an image covering COLS x ROWS cells with (nearly) square pixels.  Games redraw only when they
-change, so they can afford more pixels than the demos."
+(defun %game-pixel-size (cols rows &optional (budget 160000))
+  "Pixel size of an image covering COLS x ROWS cells with (nearly) square pixels, at most BUDGET pixels.  Games
+redraw only when they change, so they can afford more pixels than the demos."
   (if (eq *graphics* :kitty)
-      (let* ((pw (* cols *cell-pixel-width*)) (ph (* rows *cell-pixel-height*)) (budget 160000))
+      (let* ((pw (* cols *cell-pixel-width*)) (ph (* rows *cell-pixel-height*)))
         (if (<= (* pw ph) budget)
             (values pw ph)
             (let ((f (sqrt (/ budget (* pw ph)))))
@@ -102,7 +105,7 @@ change, so they can afford more pixels than the demos."
 (defun %game-ensure-view (w id cols rows)
   "The image for view ID, made (and the game marked changed) when the view is new or its size changed."
   (let ((v (assoc id (game-views w))))
-    (multiple-value-bind (pw ph) (%game-pixel-size cols rows)
+    (multiple-value-bind (pw ph) (%game-pixel-size cols rows (game-pixel-budget w))
       (if (and v (= cols (caddr v)) (= rows (cadddr v))
                (= pw (image-width (cadr v))) (= ph (image-height (cadr v))))
           (cadr v)

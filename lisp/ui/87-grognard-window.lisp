@@ -1,0 +1,785 @@
+;;;; 87-grognard-window.lisp -- the Grognard window, in the :Games menu.
+;;;;
+;;;; The window first offers the scenarios and the sides: play either side against the computer, two players at one
+;;;; screen, or watch the computer play itself.  In kitty and Ghostty the map is a picture (terrain, roads and counters
+;;;; with NATO symbols); elsewhere it is drawn in coloured text, each square four cells by two (three by one when
+;;;; space is short).  Beside the map: the turn, the score, the objectives, the unit or square under the mouse, the
+;;;; odds of the attack being planned, the log and the buttons.
+;;;;
+;;;; Movement: click one of your units, then a marked square.  Combat: click an enemy unit next to yours; every unit
+;;;; that can join in is chosen; click your units to leave them out or put them back, then click the target again (or
+;;;; [Attack]).  E (or [End phase]) ends the phase.  The keyboard: arrows move the cursor, Enter clicks, Tab finds the
+;;;; next unit with something to do, Escape cancels.
+
+(in-package :cl)
+
+(defclass grognard (game-window)
+  ((engine :initform nil :accessor gw-engine)
+   (scenario :initform nil :accessor gw-scenario)        ; the scenario chosen on the opening page
+   (humans :initform nil :accessor gw-humans)            ; the sides people play
+   (ais :initform nil :accessor gw-ais)
+   (state :initform :choose :accessor gw-state)          ; :choose :play :help
+   (selected :initform nil :accessor gw-selected)        ; a unit
+   (reach :initform nil :accessor gw-reach)              ; where it can go
+   (target :initform nil :accessor gw-target)            ; the square to be attacked
+   (attackers :initform nil :accessor gw-attackers)
+   (guns :initform nil :accessor gw-support)
+   (advance :initform nil :accessor gw-advance)          ; a fight won: may advance
+   (last :initform nil :accessor gw-last)                ; the last move or fight, for the picture
+   (cursor :initform nil :accessor gw-cursor)
+   (show-cursor :initform nil :accessor gw-show-cursor)
+   (hover :initform nil :accessor gw-hover)              ; the square under the mouse
+   (view :initform (list 0 0) :accessor gw-view)         ; the first column and row shown in text
+   (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
+   (speed :initform 160 :accessor gw-speed)              ; milliseconds per computer action
+   (help-page :initform 0 :accessor gw-help-page)))
+
+(defmethod initialize-instance :after ((w grognard) &rest args)
+  (declare (ignore args))
+  (setf (gw-scenario w) (car *gg-scenarios*)))
+
+(defparameter *gw-panel-width* 34 "Columns for the panel beside the map.")
+
+(defun %gw-map-size (w)
+  (let ((sc (gw-scenario w)))
+    (if sc
+        (values (reduce #'max (mapcar #'length (gg-scenario-map sc))) (length (gg-scenario-map sc)))
+        (values 12 12))))
+
+(defmethod game-size ((w grognard))
+  (multiple-value-bind (c r) (%gw-map-size w)
+    (values (+ (* 4 c) 4 *gw-panel-width*) (max 26 (+ (* 2 r) 3)))))
+
+(defmethod game-pixel-budget ((w grognard)) 480000)
+
+;;; ---- starting and playing -------------------------------------------------------------------------------------
+
+(defun gw-start (w humans)
+  "Begin a game of the chosen scenario, people playing the sides HUMANS (a list)."
+  (let ((e (gg-new-engine (gw-scenario w))))
+    (setf (gw-engine w) e (gw-humans w) humans
+          (gw-ais w) (mapcar (lambda (s) (gg-make-ai e s)) (remove-if (lambda (s) (member s humans)) (gg-side-ids e)))
+          (gw-state w) :play (gw-last w) nil (gw-cursor w) nil (gw-view w) (list 0 0))
+    (gw-clear w)
+    (gw-after-change w)
+    (game-changed w)))
+
+(defun gw-clear (w)
+  (setf (gw-selected w) nil (gw-reach w) nil (gw-target w) nil (gw-attackers w) nil (gw-support w) nil))
+
+(defun gw-human-turn-p (w)
+  (let ((e (gw-engine w))) (and e (not (gg-engine-over e)) (member (gg-side e) (gw-humans w)) t)))
+
+(defun gw-viewer (w)
+  "Whose eyes the map is seen through: the person playing (in a two-player game, the side moving); everything
+when the computer plays both sides or the game is over."
+  (let ((e (gw-engine w)) (h (gw-humans w)))
+    (cond ((or (null e) (gg-engine-over e) (null h)) nil)
+          ((null (cdr h)) (car h))
+          ((member (gg-side e) h) (gg-side e))
+          (t (car h)))))
+
+(defun gw-shown-units (w square)
+  "The units at SQ the viewer can see."
+  (let ((e (gw-engine w)) (v (gw-viewer w)))
+    (remove-if-not (lambda (u) (gg-sees-p e v u)) (gg-at e square))))
+
+(defun gw-after-change (w)
+  "After a phase ends: a person's combat phase with nothing to attack ends by itself."
+  (let ((e (gw-engine w)))
+    (loop while (and (gw-human-turn-p w) (eq (gg-engine-phase e) :combat) (null (gg-targets e)) (null (gw-advance w)))
+          do (gg-say e "No attacks possible.")
+             (gg-end-phase e))
+    (when (gw-human-turn-p w) (setf (gw-last w) nil))))
+
+(defun gw-end-phase (w)
+  (when (and (gw-human-turn-p w) (null (gw-advance w)))
+    (gw-clear w)
+    (gg-end-phase (gw-engine w))
+    (gw-after-change w)
+    (game-changed w)))
+
+(defun gw-select (w u)
+  (setf (gw-selected w) u
+        (gw-reach w) (and u (gg-moving-p (gw-engine w)) (gg-reachable (gw-engine w) u)))
+  (game-changed w))
+
+(defun gw-set-target (w square)
+  (let ((e (gw-engine w)))
+    (setf (gw-target w) square (gw-selected w) nil (gw-reach w) nil
+          (gw-attackers w) (and square (gg-attackers-for e square)) (gw-support w) (and square (gg-supporters-for e square)))
+    (game-changed w)))
+
+(defun gw-attack (w)
+  "Fight it out at the target with the chosen units."
+  (let ((e (gw-engine w)) (square (gw-target w)))
+    (when (and square (or (gw-attackers w) (gw-support w)))
+      (let ((f (gg-resolve e square (gw-attackers w) (gw-support w))))
+        (setf (gw-last w) (list :fight square))
+        (gw-clear w)
+        (when (and (gg-fight-vacated f) (gg-fight-advance f)) (setf (gw-advance w) f))
+        (gw-after-change w)
+        (game-changed w)))))
+
+(defun gw-do-advance (w go)
+  "After a fight that cleared the square: advance into it (up to the stacking limit) or stay."
+  (let ((f (gw-advance w)) (e (gw-engine w)))
+    (when f
+      (when go
+        (let ((cands (sort (copy-list (remove-if-not #'gg-alive-p (gg-fight-advance f))) #'> :key #'gg-defense)))
+          (gg-advance e (subseq cands 0 (min (length cands) (gg-stack-at e (gg-fight-target f)))) (gg-fight-target f))))
+      (setf (gw-advance w) nil)
+      (gw-after-change w)
+      (game-changed w))))
+
+(defun gw-click-square (w square &optional (button 0))
+  "A click on map square SQ."
+  (let ((e (gw-engine w)))
+    (setf (gw-cursor w) square)
+    (cond ((or (not (gw-human-turn-p w)) (gw-advance w)) nil)
+          ((/= button 0) (gw-clear w) (game-changed w))
+          ((gg-moving-p e)
+           (let* ((side (gg-side e)) (mine (gg-at e square side)) (sel (gw-selected w)))
+             (cond ((and sel (gw-reach w) (gethash square (gw-reach w)))
+                    (let ((path (gg-move e sel square)))
+                      (setf (gw-last w) (list :move path))
+                      (gw-select w (and (> (gg-unit-mp sel) 0) sel))))
+                   (mine
+                    ;; a second click on a stack picks the next unit in it
+                    (let ((next (if (and sel (member sel mine)) (or (cadr (member sel mine)) (car mine)) (car mine))))
+                      (gw-select w next)))
+                   (t (gw-select w nil)))))
+          (t
+           (let ((tg (gw-target w)))
+             (cond ((and tg (eql square tg)) (gw-attack w))
+                   ((and tg (find square (append (gg-attackers-for e tg) (gg-supporters-for e tg)) :key #'gg-unit-square))
+                    ;; take the units there out of the attack, or put them back
+                    (let* ((all-a (remove-if-not (lambda (u) (eql (gg-unit-square u) square)) (gg-attackers-for e tg)))
+                           (all-s (remove-if-not (lambda (u) (eql (gg-unit-square u) square)) (gg-supporters-for e tg)))
+                           (in (or (intersection all-a (gw-attackers w)) (intersection all-s (gw-support w)))))
+                      (if in
+                          (setf (gw-attackers w) (set-difference (gw-attackers w) all-a)
+                                (gw-support w) (set-difference (gw-support w) all-s))
+                          (setf (gw-attackers w) (append (gw-attackers w) all-a) (gw-support w) (append (gw-support w) all-s)))
+                      (game-changed w)))
+                   ((member square (gg-targets e)) (gw-set-target w square))
+                   (t (gw-set-target w nil))))))))
+
+(defun gw-next-unit (w)
+  "Put the cursor on the next unit that can still move (or attack)."
+  (let* ((e (gw-engine w))
+         (ready (if (gg-moving-p e)
+                    (remove-if-not (lambda (u) (> (gg-unit-mp u) 0)) (gg-alive e (gg-side e)))
+                    (remove-if-not (lambda (u) (gg-attackers-for e u)) (gg-targets e))))
+         (keys (if (gg-moving-p e) (mapcar #'gg-unit-square ready) ready))
+         (cur (gw-cursor w)) (next (or (cadr (member cur keys)) (car keys))))
+    (when next
+      (setf (gw-cursor w) next (gw-show-cursor w) t)
+      (when (gg-moving-p e) (gw-select w (find next ready :key #'gg-unit-square)))
+      (game-changed w))))
+
+(defun gw-computer-step (w)
+  "The computer side whose turn it is does one thing."
+  (let* ((e (gw-engine w)) (ai (find (gg-side e) (gw-ais w) :key #'gg-ai-side)))
+    (when ai
+      (let ((a (gg-ai-act ai)))
+        (setf (gw-last w) (case (car a)
+                            (:move (list :move (%gw-last-path e (second a))))
+                            (:attack (list :fight (second a)))
+                            (t (gw-last w))))
+        (gw-after-change w)))))
+
+(defun %gw-last-path (e u)
+  "The path of U's last move, from the events."
+  (third (find-if (lambda (ev) (and (eq (car ev) :move) (eq (second ev) (gg-unit-id u)))) (gg-engine-events e))))
+
+(defmethod game-interval ((w grognard))
+  (let ((e (gw-engine w)))
+    (and (eq (gw-state w) :play) e (not (gg-engine-over e)) (not (gw-human-turn-p w)) (gw-speed w))))
+
+(defmethod game-tick ((w grognard))
+  (when (and (gw-engine w) (not (gw-human-turn-p w))) (gw-computer-step w) t))
+
+;;; ---- input ----------------------------------------------------------------------------------------------------
+
+(defun %gw-move-cursor (w dc dr)
+  (let ((e (gw-engine w)))
+    (multiple-value-bind (cols rows) (%gw-map-size w)
+      (let ((c (if (gw-cursor w) (gg-col (gw-cursor w)) (floor (+ cols 1) 2)))
+            (r (if (gw-cursor w) (gg-row (gw-cursor w)) (floor (+ rows 1) 2))))
+        (declare (ignore e))
+        (setf (gw-cursor w) (gg-sq (max 1 (min cols (+ c dc))) (max 1 (min rows (+ r dr)))) (gw-show-cursor w) t)
+        (game-changed w)
+        t))))
+
+(defmethod game-key ((w grognard) key)
+  (let ((c (key-code key)) (ch (%key-char key)))
+    (case (gw-state w)
+      (:choose
+       (cond ((and ch (char<= #\1 ch #\4)) (game-action w (nth (- (char-code ch) 49) '(:play-first :play-second :two :watch))) t)
+             ((and ch (char= ch #\h)) (game-action w :help) t)
+             (t nil)))
+      (:help (cond ((eq c :escape) (game-action w :back) t)
+                   ((or (eq c :down) (eql ch #\Space)) (incf (gw-help-page w)) t)
+                   ((eq c :up) (setf (gw-help-page w) (max 0 (- (gw-help-page w) 1))) t)
+                   ((eql ch #\h) (game-action w :back) t)
+                   (t nil)))
+      (t
+       (cond ((gw-advance w)
+              (cond ((eq c :return) (gw-do-advance w t) t)
+                    ((eq c :escape) (gw-do-advance w nil) t)
+                    (t nil)))
+             ((eq c :up) (%gw-move-cursor w 0 -1))
+             ((eq c :down) (%gw-move-cursor w 0 1))
+             ((eq c :left) (%gw-move-cursor w -1 0))
+             ((eq c :right) (%gw-move-cursor w 1 0))
+             ((or (eq c :return) (eql ch #\Space))
+              (setf (gw-show-cursor w) t)
+              (when (gw-cursor w) (gw-click-square w (gw-cursor w)))
+              t)
+             ((or (eq c :tab) (eql c 9)) (when (gw-human-turn-p w) (gw-next-unit w)) t)
+             ((eq c :escape) (gw-clear w) (game-changed w) t)
+             ((eql ch #\e) (gw-end-phase w) t)
+             ((eql ch #\a) (gw-attack w) t)
+             ((eql ch #\h) (game-action w :help) t)
+             ((eql ch #\n) (game-action w :new) t)
+             ((eql ch #\+) (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))) t)
+             ((eql ch #\-) (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))) t)
+             (t nil))))))
+
+(defmethod game-action ((w grognard) action)
+  (let ((sides (and (gw-scenario w) (mapcar (lambda (s) (getf s :id)) (gg-scenario-sides (gw-scenario w))))))
+    (case action
+      (:play-first (gw-start w (list (first sides))))
+      (:play-second (gw-start w (list (second sides))))
+      (:two (gw-start w sides))
+      (:watch (gw-start w nil))
+      (:new (setf (gw-state w) :choose (gw-engine w) nil) (gw-clear w) (setf (gw-advance w) nil) (game-changed w))
+      (:help (setf (gw-state w) (if (eq (gw-state w) :help) (if (gw-engine w) :play :choose) :help) (gw-help-page w) 0)
+             (game-changed w))
+      (:back (setf (gw-state w) (if (gw-engine w) :play :choose)) (game-changed w))
+      (:end-phase (gw-end-phase w))
+      (:attack (gw-attack w))
+      (:cancel (gw-clear w) (game-changed w))
+      (:advance (gw-do-advance w t))
+      (:stay (gw-do-advance w nil))
+      (:faster (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))))
+      (:slower (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))))
+      (t (when (and (consp action) (eq (car action) :scenario))
+           (setf (gw-scenario w) (cdr action))
+           (game-fit-window w)
+           (game-changed w))))))
+
+(defun %gw-square-at-pixel (w px py)
+  (let ((img (game-view-image w :map)) (e (gw-engine w)))
+    (when (and img e)
+      (let ((c (+ 1 (floor (* px (gg-engine-cols e)) (image-width img))))
+            (r (+ 1 (floor (* py (gg-engine-rows e)) (image-height img)))))
+        (gg-sq (max 1 (min (gg-engine-cols e) c)) (max 1 (min (gg-engine-rows e) r)))))))
+
+(defun %gw-square-at-cell (w lx ly)
+  (let ((o (gw-origin w)))
+    (when o
+      (destructuring-bind (x0 y0 sw sh vx vy ncols nrows) o
+        (let ((dx (- lx x0)) (dy (- ly y0)))
+          (when (and (>= dx 0) (>= dy 0) (< (floor dx sw) ncols) (< (floor dy sh) nrows))
+            (let ((square (gg-sq (+ 1 vx (floor dx sw)) (+ 1 vy (floor dy sh)))))
+              (and (gg-on-map-p (gw-engine w) square) square))))))))
+
+(defmethod game-click ((w grognard) id px py kind button)
+  (when (and (eq id :map) (eq kind :press) (eq (gw-state w) :play))
+    (let ((square (%gw-square-at-pixel w px py)))
+      (when square (setf (gw-show-cursor w) nil) (gw-click-square w square button))))
+  t)
+
+(defmethod game-cell-click ((w grognard) lx ly kind button)
+  (when (and (eq kind :press) (eq (gw-state w) :play) (gw-engine w))
+    (let ((square (%gw-square-at-cell w lx ly)))
+      (when square (setf (gw-show-cursor w) nil) (gw-click-square w square button)))))
+
+(defun gw-square-doc (w square)
+  "What the mouse line says about square SQ."
+  (let* ((e (gw-engine w)) (tr (gg-terrain e square)) (o (gg-objective e square))
+         (units (gw-shown-units w square))
+         (text (format nil "~A~@[ ~A~]: ~A~@[; ~A~]~{, ~A~}" (gg-square-name square)
+                       (let ((p (gg-place e square))) (and (string/= p (gg-square-name square)) p))
+                       (getf tr :name)
+                       (and o (format nil "~A ~D VP" (gg-side-name e (gg-control e square)) (getf o :vp)))
+                       (mapcar (lambda (u) (format nil "~A ~A" (gg-unit-name u) (gg-values u))) units))))
+    (cond ((not (gw-human-turn-p w)) text)
+          ((and (gw-reach w) (gethash square (gw-reach w))) (format nil "L: move here   ~A" text))
+          ((and (gw-target w) (eql square (gw-target w))) (format nil "L: attack   ~A" text))
+          ((and (not (gg-moving-p e)) (member square (gg-targets e))) (format nil "L: plan an attack here   ~A" text))
+          ((and (gg-moving-p e) (gg-at e square (gg-side e))) (format nil "L: choose this unit   ~A" text))
+          (t text))))
+
+(defmethod game-hover ((w grognard) id px py)
+  (when (and (eq id :map) (eq (gw-state w) :play))
+    (let ((square (%gw-square-at-pixel w px py)))
+      (unless (eql square (gw-hover w)) (setf (gw-hover w) square))
+      (and square (gw-square-doc w square)))))
+
+(defmethod game-cell-hover ((w grognard) lx ly)
+  (when (and (eq (gw-state w) :play) (gw-engine w))
+    (let ((square (%gw-square-at-cell w lx ly)))
+      (setf (gw-hover w) square)
+      (and square (gw-square-doc w square)))))
+
+(defmethod game-help ((w grognard))
+  (case (gw-state w)
+    (:choose "1-4 choose a game   H help   Q quit")
+    (:help "Up/Down page   H or Escape back")
+    (t (if (and (gw-engine w) (gg-moving-p (gw-engine w)))
+           "Click a unit, then a square   Arrows Enter Tab   E end phase  H help  +/- speed  N new"
+           "Click a target, your units to leave out, the target to attack   E end phase  H help  N new"))))
+
+;;; ---- the layout -----------------------------------------------------------------------------------------------
+
+(defmethod game-layout ((w grognard) iw ih)
+  (if (and (eq *graphics* :kitty) (eq (gw-state w) :play) (gw-engine w))
+      (multiple-value-bind (c r) (%gw-map-size w)
+        (let* ((asp (%cell-aspect)) (mw (max 8 (- iw *gw-panel-width* 2)))
+               (s (min (/ ih r) (/ mw (* c asp))))
+               (rows (max 4 (floor (* s r)))) (cols (max 4 (floor (* s c asp)))))
+          (list (list :map 0 0 cols rows))))
+      nil))
+
+;;; ---- the picture (kitty and Ghostty) --------------------------------------------------------------------------
+
+;;; a 3x5 font for the numbers on the counters: each glyph is fifteen bits, rows top to bottom
+(defparameter *gw-font*
+  (let ((h (make-hash-table)))
+    (loop for (ch bits) on '(#\0 "111101101101111" #\1 "010110010010111" #\2 "111001111100111" #\3 "111001111001111"
+                             #\4 "101101111001001" #\5 "111100111001111" #\6 "111100111101111" #\7 "111001010010010"
+                             #\8 "111101111101111" #\9 "111101111001111" #\- "000000111000000" #\( "010100100100010"
+                             #\) "010001001001010" #\  "000000000000000")
+          by #'cddr
+          do (setf (gethash ch h) bits))
+    h))
+
+(defun gw-draw-text (img x y text k color)
+  "Draw TEXT (digits, -, parentheses) at X, Y with pixels K wide."
+  (loop for ch across text for i from 0
+        do (let ((bits (gethash ch *gw-font*)))
+             (when bits
+               (dotimes (j 15)
+                 (when (char= (char bits j) #\1)
+                   (image-fill-rect img (+ x (* i 4 k) (* (mod j 3) k)) (+ y (* (floor j 3) k)) k k color)))))))
+
+(defun %gw-rand (square n) (mod (* (+ (* square 7919) (* n 104729)) 2654435761) 1000))
+
+(defun gw-draw-terrain (img e square x y sw sh)
+  (let* ((tr (gg-terrain e square)) (bg (gg-colour (getf tr :colour))) (ink (gg-colour (getf tr :ink)))
+         (m (min sw sh)))
+    (image-fill-rect img x y sw sh bg)
+    (flet ((rx (n) (+ x (floor (* sw (%gw-rand square n)) 1000))) (ry (n) (+ y (floor (* sh (%gw-rand square (+ n 50))) 1000))))
+      (case (getf tr :pattern)
+        (:grass (dotimes (i 4) (image-fill-rect img (rx i) (ry i) (max 1 (floor m 24)) (max 1 (floor m 12)) ink)))
+        (:fields (loop for i from 1 to 3 do (image-fill-rect img x (+ y (floor (* i sh) 4)) sw (max 1 (floor m 24)) ink)))
+        ((:trees :park)
+         (dotimes (i (if (eq (getf tr :pattern) :park) 3 6))
+           (let ((cx (+ x (floor sw 8) (floor (* (- sw (floor sw 4)) (%gw-rand square i)) 1000)))
+                 (cy (+ y (floor sh 8) (floor (* (- sh (floor sh 4)) (%gw-rand square (+ i 50))) 1000))))
+             (image-disc img cx cy (* m 0.12) ink))))
+        (:pines
+         (dotimes (i 5)
+           (let ((cx (+ x (floor sw 8) (floor (* (- sw (floor sw 4)) (%gw-rand square i)) 1000)))
+                 (cy (+ y (floor sh 6) (floor (* (- sh (floor sh 3)) (%gw-rand square (+ i 50))) 1000))) (r (* m 0.12)))
+             (image-fill-polygon img (list (cons cx (- cy r)) (cons (+ cx r) (+ cy r)) (cons (- cx r) (+ cy r))) ink))))
+        ((:hills :rough)
+         (dotimes (i 2)
+           (let ((cx (rx i)) (cy (ry i)) (r (* m 0.14)) (th (max 1 (floor m 20))))
+             (image-line img (- cx r) (+ cy (* 0.6 r)) cx (- cy (* 0.6 r)) ink th)
+             (image-line img cx (- cy (* 0.6 r)) (+ cx r) (+ cy (* 0.6 r)) ink th))))
+        (:marsh (dotimes (i 4) (image-fill-rect img (rx i) (ry i) (floor m 5) (max 1 (floor m 20)) ink)))
+        (:town (dotimes (i 4) (image-fill-rect img (+ x (floor (* sw (+ 1 (* 2 (mod i 2)))) 5)) (+ y (floor (* sh (+ 1 (* 2 (floor i 2)))) 5))
+                                               (floor sw 5) (floor sh 5) ink)))
+        (:water (dotimes (i 3) (image-fill-rect img (rx i) (+ y (floor (* sh (+ 1 i)) 4)) (floor m 3) (max 1 (floor m 16)) ink)))))))
+
+(defun gw-draw-symbol (img sym x y bw bh ink)
+  "A NATO symbol in the box X, Y, BW x BH."
+  (let ((th (max 1 (floor bh 8))) (x1 (+ x bw -1)) (y1 (+ y bh -1)))
+    (%frame-rect img x y bw bh ink th)
+    (case sym
+      ((:infantry :mech)
+       (image-line img x y x1 y1 ink th) (image-line img x y1 x1 y ink th)
+       (when (eq sym :mech) (%gw-oval img x y bw bh ink th)))
+      ((:horse :recon) (image-line img x y1 x1 y ink th))
+      (:armor (%gw-oval img x y bw bh ink th))
+      (:artillery (image-disc img (+ x (/ bw 2.0)) (+ y (/ bh 2.0)) (* bh 0.18) ink))
+      (:antitank (image-line img x y1 (+ x (floor bw 2)) y ink th) (image-line img (+ x (floor bw 2)) y x1 y1 ink th))
+      (:engineer (image-fill-rect img (+ x (floor bw 4)) (+ y (floor bh 2)) (floor bw 2) th ink)
+       (image-fill-rect img (+ x (floor bw 4)) (+ y (floor bh 3)) th (floor bh 3) ink)
+       (image-fill-rect img (+ x (floor (* 3 bw) 4)) (+ y (floor bh 3)) th (floor bh 3) ink))
+      (:hq (image-fill-rect img (+ x (floor bw 5)) (+ y (floor bh 4)) (floor bw 3) (floor bh 3) ink)))))
+
+(defun %gw-oval (img x y bw bh ink th)
+  (let ((ox (+ x (floor bw 4))) (oy (+ y (floor bh 3))) (ow (floor bw 2)) (oh (floor bh 3)))
+    (%frame-rect img ox oy ow (max th oh) ink th)))
+
+(defun gw-draw-counter (img e u x y size &optional stacked)
+  "Draw unit U's counter, SIZE pixels square, at X, Y."
+  (let* ((side (gg-side-spec e (gg-unit-side u)))
+         (bg (gg-colour (or (gg-unit-colour u) (getf side :colour))))
+         (ink (if (> (%gw-brightness bg) 150) (rgb 20 20 20) (rgb 245 240 225)))
+         (edge (%shade (gg-colour (getf side :colour)) 0.6))
+         (th (max 1 (floor size 16))))
+    (when stacked (image-fill-rect img (+ x (* 2 th)) (- y (* 2 th)) size size (%shade bg 0.7))
+          (%frame-rect img (+ x (* 2 th)) (- y (* 2 th)) size size edge th))
+    (image-fill-rect img x y size size bg)
+    (%frame-rect img x y size size edge th)
+    ;; the symbol, with its size above it
+    (let* ((bw (floor (* size 0.56))) (bh (floor (* size 0.34))) (bx (+ x (floor (- size bw) 2))) (by (+ y (floor size 5))))
+      (gw-draw-symbol img (gg-get u :symbol :infantry) bx by bw bh ink)
+      (let ((n (count #\I (gg-unit-size u))) (k (max 1 (floor size 24))))
+        (dotimes (i n)
+          (image-fill-rect img (+ x (floor size 2) (* (- (* 2 i) (- n 1)) k 2) (- (floor k 2))) (+ y (* 2 th)) k (* 2 k) ink))))
+    ;; the values along the bottom
+    (let* ((text (gg-values u)) (k (max 1 (floor (* size 0.86) (* 4 (length text))))) (tw (- (* 4 k (length text)) k)))
+      (gw-draw-text img (+ x (floor (- size tw) 2)) (- (+ y size) (* 5 k) (* 2 th)) text k ink))
+    ;; steps left: a pip each, down the left side, on units that can take more than one loss
+    (when (> (gg-unit-max-steps u) 1)
+      (dotimes (i (gg-unit-steps u))
+        (image-disc img (+ x (* 3 th)) (+ y (floor size 4) (* i (* 3 th))) th (if (< (gg-unit-steps u) (gg-unit-max-steps u)) (rgb 230 70 50) ink))))
+    ;; spent this phase (in its own side's turn)
+    (when (and (eq (gg-unit-side u) (gg-side e))
+               (if (gg-moving-p e) (<= (gg-unit-mp u) 0) (or (gg-unit-attacked u) (gg-unit-fired u))))
+      (image-disc img (- (+ x size) (* 3 th)) (+ y (* 3 th)) (* 1.5 th) (rgb 40 40 40)))))
+
+(defun %gw-brightness (c)
+  (let ((b (%color-bits c))) (floor (+ (* 3 (floor b 65536)) (* 6 (mod (floor b 256) 256)) (mod b 256)) 10)))
+
+(defmethod game-render ((w grognard) id img)
+  (declare (ignore id))
+  (let* ((e (gw-engine w)) (pw (image-width img)) (ph (image-height img)) (cols (gg-engine-cols e)) (rows (gg-engine-rows e))
+         (xs (make-array (+ cols 1))) (ys (make-array (+ rows 1))))
+    (dotimes (i (+ cols 1)) (setf (svref xs i) (floor (* i pw) cols)))
+    (dotimes (i (+ rows 1)) (setf (svref ys i) (floor (* i ph) rows)))
+    (image-fill-rect img 0 0 pw ph (rgb 20 18 14))
+    (let ((m (min (- (svref xs 1) (svref xs 0)) (- (svref ys 1) (svref ys 0)))))
+      (flet ((sx (square) (svref xs (- (gg-col square) 1))) (sy (square) (svref ys (- (gg-row square) 1)))
+             (sw (square) (- (svref xs (gg-col square)) (svref xs (- (gg-col square) 1))))
+             (sh (square) (- (svref ys (gg-row square)) (svref ys (- (gg-row square) 1)))))
+        (flet ((cx (square) (+ (sx square) (/ (sw square) 2.0))) (cy (square) (+ (sy square) (/ (sh square) 2.0))))
+          ;; the ground and the grid
+          (maphash (lambda (square tid) (declare (ignore tid))
+                     (gw-draw-terrain img e square (sx square) (sy square) (sw square) (sh square))
+                     (let ((g (%shade (gg-colour (getf (gg-terrain e square) :colour)) 0.78)))
+                       (image-fill-rect img (sx square) (sy square) (sw square) 1 g)
+                       (image-fill-rect img (sx square) (sy square) 1 (sh square) g)))
+                   (gg-engine-terrain e))
+          ;; roads
+          (maphash (lambda (k kind)
+                     (let* ((a (floor k 10000)) (b (mod k 10000)) (rt (cdr (assoc kind (gg-engine-road-types e))))
+                            (wd (max 2 (floor (* m 0.07 (getf rt :width 2))))))
+                       (image-line img (cx a) (cy a) (cx b) (cy b) (gg-colour (getf rt :edge)) (+ wd 2))
+                       (image-disc img (cx b) (cy b) (/ (+ wd 2) 2.0) (gg-colour (getf rt :edge)))))
+                   (gg-engine-roads e))
+          (maphash (lambda (k kind)
+                     (let* ((a (floor k 10000)) (b (mod k 10000)) (rt (cdr (assoc kind (gg-engine-road-types e))))
+                            (wd (max 2 (floor (* m 0.07 (getf rt :width 2))))))
+                       (image-line img (cx a) (cy a) (cx b) (cy b) (gg-colour (getf rt :colour)) wd)
+                       (image-disc img (cx a) (cy a) (/ wd 2.0) (gg-colour (getf rt :colour)))
+                       (image-disc img (cx b) (cy b) (/ wd 2.0) (gg-colour (getf rt :colour)))))
+                   (gg-engine-roads e))
+          ;; where the chosen unit can go
+          (when (gw-reach w)
+            (maphash (lambda (square v) (declare (ignore v))
+                       (%frame-rect img (+ (sx square) 2) (+ (sy square) 2) (- (sw square) 4) (- (sh square) 4) (rgb 250 220 90) (max 1 (floor m 18)))
+                       (image-disc img (cx square) (cy square) (* m 0.07) (rgb 250 220 90)))
+                     (gw-reach w)))
+          ;; the last move or fight
+          (let ((last (gw-last w)))
+            (case (car last)
+              (:move (let ((path (second last)))
+                       (loop for (a b) on path while b
+                             do (image-line img (cx a) (cy a) (cx b) (cy b) (rgb 255 255 255) (max 1 (floor m 20))))))
+              (:fight (let ((square (second last)))
+                        (%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 255 120 40) (max 2 (floor m 12)))))))
+          ;; the counters
+          (let ((done (make-hash-table)))
+            (dolist (u (gg-alive e))
+              (let ((square (gg-unit-square u)))
+                (unless (gethash square done)
+                  (setf (gethash square done) t)
+                  (let ((shown (gw-shown-units w square)))
+                    (when shown
+                      (let* ((top (if (member (gw-selected w) shown) (gw-selected w) (car shown)))
+                             (size (floor (* 0.74 (min (sw square) (sh square))))))
+                        (gw-draw-counter img e top (+ (sx square) (floor (- (sw square) size) 2)) (+ (sy square) (floor (- (sh square) size) 2) (floor size 12))
+                                         size (cdr shown)))))))))
+          ;; objectives: a disc in the colours of the side holding it
+          (maphash (lambda (square o) (declare (ignore o))
+                     (let* ((spec (gg-side-spec e (gg-control e square))) (r (* m 0.14)))
+                       (image-disc img (- (+ (sx square) (sw square)) r 1) (+ (sy square) r 1) (+ r 1) (rgb 20 20 20))
+                       (image-disc img (- (+ (sx square) (sw square)) r 1) (+ (sy square) r 1) r (gg-colour (getf spec :colour "#a0a0a0")))
+                       (image-disc img (- (+ (sx square) (sw square)) r 1) (+ (sy square) r 1) (* r 0.4) (gg-colour (getf spec :ink "#ffffff")))))
+                   (gg-engine-objectives e))
+          ;; the attack being planned
+          (when (eq (gg-engine-phase e) :combat)
+            (when (gw-human-turn-p w)
+              (dolist (square (gg-targets e))
+                (%frame-rect img (+ (sx square) 1) (+ (sy square) 1) (- (sw square) 2) (- (sh square) 2) (rgb 220 40 40) (max 1 (floor m 20)))))
+            (when (gw-target w)
+              (let ((square (gw-target w)))
+                (%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 255 40 30) (max 2 (floor m 9))))
+              (dolist (u (append (gw-attackers w) (gw-support w)))
+                (let ((square (gg-unit-square u)))
+                  (%frame-rect img (+ (sx square) 1) (+ (sy square) 1) (- (sw square) 2) (- (sh square) 2) (rgb 255 160 40) (max 2 (floor m 12)))))))
+          (when (gw-selected w)
+            (let ((square (gg-unit-square (gw-selected w))))
+              (when square (%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 255 255 255) (max 2 (floor m 10))))))
+          (when (and (gw-show-cursor w) (gw-cursor w) (gg-on-map-p e (gw-cursor w)))
+            (let ((square (gw-cursor w)))
+              (%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 60 140 255) (max 2 (floor m 12)))))))))
+  img)
+
+;;; ---- the map in text ------------------------------------------------------------------------------------------
+
+(defparameter *gw-text-symbols*
+  '((:infantry . "X") (:mech . "X") (:horse . "/") (:recon . "/") (:armor . "O") (:artillery . "o")
+    (:antitank . "^") (:engineer . "E") (:hq . "*")))
+
+(defun %gw-mix (a b f)
+  "Colour A moved fraction F of the way to B."
+  (let ((x (%color-bits a)) (y (%color-bits b)))
+    (flet ((ch (v s) (mod (floor v s) 256)))
+      (rgb (round (+ (ch x 65536) (* f (- (ch y 65536) (ch x 65536)))))
+           (round (+ (ch x 256) (* f (- (ch y 256) (ch x 256)))))
+           (round (+ (ch x 1) (* f (- (ch y 1) (ch x 1)))))))))
+
+(defun %gw-pad (s n) (if (>= (length s) n) (subseq s 0 n) (concatenate 'string s (make-string (- n (length s)) :initial-element #\Space))))
+
+(defun gw-square-text (w square sw sh)
+  "The text of square SQ (a list of SH strings, SW wide) and its colours and attributes: (values lines fg bg attr)."
+  (let* ((e (gw-engine w)) (tr (gg-terrain e square)) (bg (gg-colour (getf tr :colour))) (fg (gg-colour (getf tr :ink)))
+         (shown (gw-shown-units w square)) (attr 0) (o (gg-objective e square))
+         (glyph (getf tr :glyph " ")) (lines nil))
+    (if shown
+        (let* ((u (if (member (gw-selected w) shown) (gw-selected w) (car shown)))
+               (side (gg-side-spec e (gg-unit-side u)))
+               (sym (or (cdr (assoc (gg-get u :symbol :infantry) *gw-text-symbols*)) "X"))
+               (vals (format nil "~D-~D" (gg-attack u) (gg-defense u)))
+               (more (if (cdr shown) "+" " ")))
+          (setq bg (gg-colour (or (gg-unit-colour u) (getf side :colour)))
+                fg (if (> (%gw-brightness bg) 150) (rgb 10 10 10) (rgb 250 246 232)) attr +bold+)
+          (setq lines (if (= sh 1)
+                          (list (%gw-pad (format nil "~A~D~D" sym (min 9 (gg-attack u)) (min 9 (gg-defense u))) sw))
+                          (list (%gw-pad (format nil "~A~A" sym (gg-unit-name u)) sw)
+                                (%gw-pad (concatenate 'string (%gw-pad vals (- sw 1)) more) sw)))))
+        (let* ((g (if (string= glyph " ") " " glyph))
+               (row1 (cond ((= sw 3) (concatenate 'string " " g " "))
+                           ((evenp (+ (gg-col square) (gg-row square))) (concatenate 'string g "  " g))
+                           (t (concatenate 'string " " g "  "))))
+               (row2 (cond ((gg-has-road-p e square) (if (= sw 3) "===" "===="))
+                           ((= sw 3) "   ")
+                           ((evenp (+ (gg-col square) (gg-row square))) (concatenate 'string "  " g " "))
+                           (t (concatenate 'string g "   ")))))
+          (when o (setq row1 (concatenate 'string "★" (subseq row1 1))))
+          (when (and (gw-reach w) (gethash square (gw-reach w)))
+            (setq bg (%gw-mix bg (rgb 250 220 90) 0.55) fg (rgb 60 40 0)
+                  row1 (if (= sw 3) (concatenate 'string (subseq row1 0 1) "•" (subseq row1 2)) row1)
+                  row2 (if (= sw 3) row2 (concatenate 'string (subseq row2 0 1) "•" (subseq row2 2)))))
+          (setq lines (if (= sh 1) (list (%gw-pad row1 sw)) (list (%gw-pad row1 sw) (%gw-pad row2 sw))))
+          (when o
+            (let ((c (getf (gg-side-spec e (gg-control e square)) :colour)))
+              (when c (setq fg (gg-colour c) attr +bold+))))))
+    ;; highlights
+    (when (eq (gg-engine-phase e) :combat)
+      (when (and (gw-human-turn-p w) (member square (gg-targets e))) (setq bg (%gw-mix bg (rgb 220 40 40) 0.45)))
+      (when (eql square (gw-target w)) (setq bg (rgb 230 40 30) fg (rgb 255 255 255) attr +bold+))
+      (when (find square (append (gw-attackers w) (gw-support w)) :key #'gg-unit-square)
+        (setq bg (%gw-mix bg (rgb 255 160 40) 0.6))))
+    (let ((last (gw-last w)))
+      (when (and (eq (car last) :fight) (eql square (second last)) (not (gw-target w))) (setq bg (%gw-mix bg (rgb 255 120 40) 0.5)))
+      (when (and (eq (car last) :move) (member square (second last)) (null shown)) (setq bg (%gw-mix bg (rgb 255 255 255) 0.35))))
+    (when (and (gw-selected w) (eql square (gg-unit-square (gw-selected w)))) (setq attr (logior attr +reverse+)))
+    (when (and (gw-show-cursor w) (eql square (gw-cursor w))) (setq bg (rgb 70 140 255) fg (rgb 255 255 255)))
+    (values lines fg bg attr)))
+
+(defun gw-draw-text-map (w screen ix iy mw ih)
+  "Draw the map in text in the MW x IH cells at the top left of the content area; returns the width used."
+  (let* ((e (gw-engine w)) (cols (gg-engine-cols e)) (rows (gg-engine-rows e))
+         (big (and (<= (* 4 cols) mw) (<= (* 2 rows) ih)))
+         (sw (if big 4 3)) (sh (if big 2 1))
+         (ncols (min cols (max 1 (floor mw sw)))) (nrows (min rows (max 1 (floor ih sh))))
+         (vx (first (gw-view w))) (vy (second (gw-view w))))
+    ;; keep the cursor (or the chosen unit) in view
+    (let ((focus (or (and (gw-show-cursor w) (gw-cursor w)) (and (gw-selected w) (gg-unit-square (gw-selected w))) (gw-target w))))
+      (when focus
+        (setq vx (max (min vx (- (gg-col focus) 1)) (- (gg-col focus) ncols)))
+        (setq vy (max (min vy (- (gg-row focus) 1)) (- (gg-row focus) nrows)))))
+    (setq vx (max 0 (min vx (- cols ncols))) vy (max 0 (min vy (- rows nrows))))
+    (setf (gw-view w) (list vx vy) (gw-origin w) (list 0 0 sw sh vx vy ncols nrows))
+    (dotimes (r nrows)
+      (dotimes (c ncols)
+        (let ((square (gg-sq (+ 1 vx c) (+ 1 vy r))))
+          (if (gg-on-map-p e square)
+              (multiple-value-bind (lines fg bg attr) (gw-square-text w square sw sh)
+                (loop for line in lines for k from 0
+                      do (game-text screen (+ iy (* r sh) k) (+ ix (* c sw)) line fg bg attr (+ ix (* ncols sw)))))
+              (dotimes (k sh) (game-text screen (+ iy (* r sh) k) (+ ix (* c sw)) (make-string sw :initial-element #\Space)
+                                         (tc :fg) (tc :bg) 0 (+ ix (* ncols sw))))))))
+    (* ncols sw)))
+
+;;; ---- the panel ------------------------------------------------------------------------------------------------
+
+(defun %gw-wrap (text width)
+  "TEXT broken into lines at most WIDTH long."
+  (let ((lines nil) (line ""))
+    (dolist (word (let ((ws nil) (start 0))
+                    (loop for i from 0 to (length text)
+                          do (when (or (= i (length text)) (char= (char text i) #\Space))
+                               (when (> i start) (push (subseq text start i) ws))
+                               (setq start (+ i 1))))
+                    (nreverse ws)))
+      (cond ((string= line "") (setq line word))
+            ((<= (+ (length line) 1 (length word)) width) (setq line (concatenate 'string line " " word)))
+            (t (push line lines) (setq line word))))
+    (unless (string= line "") (push line lines))
+    (or (nreverse lines) (list ""))))
+
+(defun gw-unit-lines (w u width)
+  "What the panel says about unit U."
+  (let ((e (gw-engine w)))
+    (append (list (list (format nil "~A  ~A ~A" (gg-unit-name u) (gg-unit-type-name u) (gg-unit-size u)) +bold+))
+            (mapcar (lambda (l) (list l 0)) (%gw-wrap (gg-unit-long u) width))
+            (list (list (format nil "~A  steps ~D/~D~:[~;  MP ~A~]" (gg-values u) (gg-unit-steps u) (gg-unit-max-steps u)
+                                (and (eq (gg-unit-side u) (gg-side e)) (gg-moving-p e)) (let ((m (gg-unit-mp u))) (if (integerp m) m (format nil "~,1F" m))))
+                        0))
+            (let ((notes nil))
+              (when (gg-unit-oos u) (push "Out of supply: half strength." notes))
+              (when (gg-held-p e u) (push (format nil "In reserve until turn ~D." (getf (gg-unit-spec u) :release)) notes))
+              (let ((hook (gg-hook e :unit-notes))) (when hook (setq notes (append notes (funcall hook e u)))))
+              (mapcar (lambda (n) (list n +dim+)) notes)))))
+
+(defun gw-odds-lines (w width)
+  (let* ((e (gw-engine w)) (square (gw-target w)) (o (gg-odds e square (gw-attackers w) (gw-support w))))
+    (declare (ignore width))
+    (append (list (list (format nil "Attack on ~A" (gg-place e square)) +bold+)
+                  (list (format nil "~D to ~D: ~A~@[ (base ~A)~]" (getf o :att) (getf o :dfn) (getf o :label)
+                                (and (getf o :shifts) (>= (getf o :col) 0) (nth (getf o :col) (gg-columns e))))
+                        +bold+))
+            (mapcar (lambda (s) (list (format nil " ~@D ~A" (car s) (cdr s)) 0)) (getf o :shifts))
+            (when (getf o :backing)
+              (list (list (format nil " firing back: ~{~A~^, ~}" (mapcar #'gg-unit-name (getf o :backing))) 0)))
+            (list (list (format nil " with ~{~A~^, ~}" (mapcar #'gg-unit-name (append (gw-attackers w) (gw-support w)))) +dim+))
+            (when (>= (getf o :final) 0)
+              (list (list (format nil " die: ~{~A~^ ~}" (mapcar (lambda (r) (getf r :text)) (gg-outcomes e (getf o :final)))) +dim+))))))
+
+(defmethod game-draw-text ((w grognard) screen ix iy iw ih)
+  (case (gw-state w)
+    (:choose (gw-draw-choose w screen ix iy iw ih))
+    (:help (gw-draw-help w screen ix iy iw ih))
+    (t (gw-draw-play w screen ix iy iw ih))))
+
+(defun gw-draw-play (w screen ix iy iw ih)
+  (let* ((e (gw-engine w)) (fg (tc :fg)) (bg (tc :bg)) (limit (+ ix iw))
+         (layout (car (game-layout-cache w)))
+         (mapw (if layout (+ (nth 3 layout) 1) (+ 1 (gw-draw-text-map w screen ix iy (max 8 (- iw *gw-panel-width* 1)) ih))))
+         (tx (+ mapw 1)) (pw (max 10 (- iw tx 1))) (row 0) (sc (gg-engine-scenario e)))
+    (flet ((line (text &optional (attr 0) (color fg))
+             (when (< row ih) (game-text screen (+ iy row) (+ ix tx) text color bg attr limit))
+             (incf row)))
+      (line (gg-scenario-title sc) +bold+)
+      (multiple-value-bind (date time) (gg-date e)
+        (line (format nil "Turn ~D of ~D  ~A ~A" (gg-engine-turn e) (gg-turns e) date time)))
+      (let ((side (gg-side e)))
+        (line (cond ((gg-engine-over e) "The battle is over.")
+                    (t (format nil "~A: ~A~A" (gg-side-name e side) (if (gg-moving-p e) "movement" "combat")
+                               (cond ((null (gw-humans w)) "")
+                                     ((member side (gw-humans w)) (if (cdr (gw-humans w)) "" " (you)"))
+                                     (t " (computer)")))))
+              +bold+ (gg-colour (getf (gg-side-spec e side) :colour))))
+      (line (format nil "~{~A~^   ~}" (mapcar (lambda (s) (format nil "~A ~D VP" (gg-side-name e s) (gg-vp e s))) (gg-side-ids e))))
+      (incf row)
+      (let ((objs nil))
+        (maphash (lambda (s o) (push (cons s o) objs)) (gg-engine-objectives e))
+        (dolist (p (sort objs #'< :key #'car))
+          (line (%gw-pad (format nil "★ ~A ~D: ~A" (getf (cdr p) :name) (getf (cdr p) :vp) (gg-side-name e (gg-control e (car p)) :name)) pw)
+                0 (gg-colour (getf (gg-side-spec e (gg-control e (car p))) :colour "#a0a0a0")))))
+      (incf row)
+      ;; the result, the attack being planned, an advance to decide, or the unit in question
+      (let ((info (cond ((gg-engine-over e) (mapcar (lambda (l) (list l (logior +bold+ +reverse+))) (%gw-wrap (gg-engine-result e) pw)))
+                        ((gw-advance w) (list (list "The square is clear." +bold+)))
+                        ((gw-target w) (gw-odds-lines w pw))
+                        (t (let ((u (or (gw-selected w)
+                                        (let ((square (or (and (gw-show-cursor w) (gw-cursor w)) (gw-hover w))))
+                                          (and square (car (gw-shown-units w square)))))))
+                             (and u (gw-unit-lines w u pw)))))))
+        (dolist (l info) (line (%gw-pad (car l) pw) (cadr l)))
+        (cond ((gw-advance w)
+               (let ((col (game-button w screen ix iy row tx "Advance" :advance limit)))
+                 (game-button w screen ix iy row col "Stay" :stay limit))
+               (incf row))
+              ((and (gw-target w) (not (gg-engine-over e)))
+               (let ((col (game-button w screen ix iy row tx "Attack" :attack limit)))
+                 (game-button w screen ix iy row col "Cancel" :cancel limit))
+               (incf row))))
+      (incf row)
+      ;; the log, newest last, to fill what's left
+      (let* ((room (max 0 (- ih row 2))) (lines nil))
+        (dolist (msg (gg-engine-log e))
+          (when (>= (length lines) room) (return))
+          (setq lines (append (%gw-wrap msg pw) lines)))
+        (dolist (l (last lines room)) (line l +dim+)))
+      (let ((r (- ih 1)) (col tx))
+        (unless (gg-engine-over e)
+          (if (gw-human-turn-p w)
+              (setq col (game-button w screen ix iy r col "End phase" :end-phase limit))
+              (progn (setq col (game-button w screen ix iy r col "Faster" :faster limit))
+                     (setq col (game-button w screen ix iy r col "Slower" :slower limit)))))
+        (setq col (game-button w screen ix iy r col "Help" :help limit))
+        (game-button w screen ix iy r col "New" :new limit)))))
+
+(defun gw-draw-choose (w screen ix iy iw ih)
+  (let ((fg (tc :fg)) (bg (tc :bg)) (limit (+ ix iw)) (row 0) (width (min 76 (- iw 4))) (sc (gw-scenario w)))
+    (flet ((line (text &optional (attr 0))
+             (when (< row ih) (game-text screen (+ iy row) (+ ix 2) text fg bg attr limit))
+             (incf row)))
+      (line "Grognard: battles on squares" +bold+)
+      (line "Choose a battle and a side." +dim+)
+      (incf row)
+      (dolist (s *gg-scenarios*)
+        (when (< row ih)
+          (let ((col (game-button w screen ix iy row 2 (gg-scenario-title s) (cons :scenario s) limit (eq s sc))))
+            (game-text screen (+ iy row) (+ ix col) (gg-scenario-subtitle s) fg bg +dim+ limit)))
+        (incf row))
+      (incf row)
+      (when sc
+        (line (format nil "~A: ~A" (gg-scenario-title sc) (gg-scenario-subtitle sc)) +bold+)
+        (let ((budget (- ih row 6)))
+          (dolist (p (gg-scenario-intro sc))
+            (dolist (l (%gw-wrap p width)) (when (> budget 0) (line l)) (decf budget))
+            (when (> budget 0) (incf row) (decf budget))))
+        (let ((r (max row (- ih 4))) (sides (gg-scenario-sides sc)) (col 2) (k 1))
+          (dolist (s sides)
+            (setq col (game-button w screen ix iy r col (format nil "~D Play the ~A" k (getf s :name))
+                                   (if (= k 1) :play-first :play-second) limit))
+            (incf k))
+          (setq col (game-button w screen ix iy r col "3 Two players" :two limit))
+          (game-button w screen ix iy r col "4 Watch" :watch limit)
+          (when (< (+ r 2) ih) (game-button w screen ix iy (+ r 2) 2 "Help: how to play" :help limit)))))))
+
+(defparameter *gw-rules*
+  '("HOW TO PLAY. Each turn every side takes a turn: first it moves, then it fights. Click one of your units: the squares it can reach are marked; click one to move there. A second click on a stack picks the next unit in it. When you are done moving, press E or [End phase]."
+    "MOVING. Each unit has movement points (the last number on the counter). Terrain costs more to enter in woods, hills and marshes; a diagonal step costs half as much again, and roads cost half a point a square whichever way they run. A unit may always move one square. Entering a square next to an enemy unit (its zone of control) stops a unit, and it may not go from one such square straight to another, except where friends already stand. Only so many units may share a square."
+    "FIGHTING. Click an enemy square next to your units: every unit that can join in is chosen (orange), and the odds are shown. Click your units to leave them out or put them back, then click the target again, press A, or [Attack]. Each square can be attacked once a turn, and each unit attacks once. Artillery in range adds its strength without being hurt; so does the defender's, up to a limit, against an assault."
+    "THE ODDS. Attack strength against defence picks a column of the table (1:2 to 6:1), shifted for terrain and the battle's own rules; one die picks the result. A1, A2: the attacker loses steps. D1, D2: the defender does. DR: the defender retreats a square (if it can't, it loses a step instead). EX: both lose one. DE, AE: eliminated. A unit that loses a step is weaker (the pips on its counter); losing its last is destroyed. A cleared square may be taken: [Advance]."
+    "SUPPLY AND SIGHT. A unit that can't trace a path to its side's supply edge free of enemy units and their zones moves and fights at half strength. In fog of war you see enemy units only within two squares (one into woods), and next to your own."
+    "WINNING. Objectives (the stars, in the colours of whoever holds them) and losses score victory points; the battle's own page says what counts."))
+
+(defun gw-draw-help (w screen ix iy iw ih)
+  (let* ((fg (tc :fg)) (bg (tc :bg)) (limit (+ ix iw)) (width (min 90 (- iw 4))) (sc (or (and (gw-engine w) (gg-engine-scenario (gw-engine w))) (gw-scenario w)))
+         (lines nil))
+    (dolist (p (append *gw-rules* (and sc (cons (format nil "~A: ~A." (string-upcase (gg-scenario-title sc)) (gg-scenario-subtitle sc))
+                                                 (gg-scenario-help sc)))))
+      (setq lines (append lines (%gw-wrap p width) (list ""))))
+    (let* ((page (max 1 (- ih 2))) (pages (max 1 (ceiling (length lines) page))))
+      (setf (gw-help-page w) (min (gw-help-page w) (- pages 1)))
+      (loop for l in (nthcdr (* page (gw-help-page w)) lines) for r from 0 below page
+            do (game-text screen (+ iy r) (+ ix 2) l fg bg (if (and (> (length l) 0) (upper-case-p (char l 0)) (upper-case-p (char l (min 1 (- (length l) 1))))) +bold+ 0) limit))
+      (game-text screen (+ iy ih -1) (+ ix 2) (format nil "Page ~D of ~D" (+ 1 (gw-help-page w)) pages) fg bg +dim+ limit)
+      (game-button w screen ix iy (- ih 1) 20 "Back" :back limit))))
+
+(define-game :grognard "Grognard" 'grognard "battles of squares and counters against the computer")
