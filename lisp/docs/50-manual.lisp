@@ -62,5 +62,8 @@
 (import-markdown :bytecode-manual "docs/manual/bytecode-manual.md" :category :manual
                  :keywords (bytecode assembler assembly defasm vm instructions verifier asm-mode disassemble stack-machine))
 
+(import-markdown :notebook-manual "docs/manual/notebook-manual.md" :category :manual
+                 :keywords (notebook notebooks cells cell-value markdown literate tangle export html pdf commentary shift-return kitty-keys))
+
 ;;; Coverage is measured over what exists now; symbols defined later (user code, tests) are not counted.
 (snapshot-core-symbols)

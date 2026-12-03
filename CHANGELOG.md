@@ -24,6 +24,13 @@
   statements (or a `begin..end.` block) of a generated program, with the declarations of the Pascal cells above it in front, and
   a final expression shows its value. Prolog cells already worked this way.
 
+* **Notebook tangle, export and manual.** `C-c C-w` in a notebook (or `:export-notebook FILE FORMAT`) writes the notebook as a
+  standalone `html` page or a `pdf`, or *tangles* it: the code cells of one language (`lisp`, `c`, `pascal`, `prolog`, `forth`,
+  `fortran`, `oberon`, `asm`) become a source file with the commentary as comments; a cell fenced with `no-tangle` is left out.
+  `tangle-notebook`, `export-notebook`, `notebook->html`, `notebook->pdf`. New manual chapter `notebook-manual`
+  (`:doc notebook-manual`) and an example notebook `examples/notebooks/demo.md`. Files `lisp/notebook/20-nb-export.lisp`,
+  `docs/manual/notebook-manual.md`.
+
 * **Modified keys.** The terminal layer now decodes xterm's modifyOtherKeys form (`ESC [ 27 ; mods ; code ~`, which Ghostty
   sends for Shift-, Ctrl- and Meta-Return) and the kitty keyboard protocol (`ESC [ code ; mods u`) into keys with their
   modifiers; replies to key-mode queries are no longer mistaken for keys. A new `kitty-keys` setting (`:set kitty-keys on`,
