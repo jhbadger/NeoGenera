@@ -180,4 +180,5 @@
     "lisp/notebook/00-nb-format.lisp"
     "lisp/notebook/05-nb-source.lisp"
     "lisp/notebook/10-nb-window.lisp"
+    "lisp/notebook/15-nb-languages.lisp"
     "lisp/notebook/20-nb-export.lisp"))

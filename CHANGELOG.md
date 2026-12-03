@@ -17,6 +17,13 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Forth, FORTRAN, Oberon and assembler notebook cells run.** All eight notebook languages now work like Lisp cells, with no whole
+  program needed. A Forth cell is interpreted in the Forth world (its words and stack persist; the stack is shown). A FORTRAN cell
+  has its program units compiled and its remaining statements run as a program, a final expression printed, and statements from
+  the left margin are moved into fixed format. An Oberon cell that is not a whole `MODULE` becomes a generated module (a writer `W`
+  is ready, the declarations of the cells above are in front) and a final expression is written out whatever its type. An assembler
+  cell is `defasm` Lisp source, run as Lisp. `lisp/notebook/15-nb-languages.lisp`; the splitting is in `05-nb-source.lisp`.
+
 * **Notebook files and export.** `C-x C-f` in a notebook opens a notebook file in its own window (before, the editor's find-file
   put the whole file in the current cell); `C-x C-w` saves under another name, and the editor commands that would swap a cell's
   buffer (`C-x b`, `C-x k`, ...) are refused. `M-x open-as-notebook` opens the file of a plain editor buffer as a notebook. Export

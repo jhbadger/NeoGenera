@@ -127,7 +127,11 @@
 (deftest notebook-window-other-languages-and-keymap
   (multiple-value-bind (wm nb) (%nbw-open (join-lines (list "```forth" "1 2 + ." "```")))
     (declare (ignore wm))
-    (is-equal nil (nb-run-cell nb 0)))                                  ; no evaluator yet: says so, does not crash
+    (forth-reset)
+    (is-equal :ok (nb-run-cell nb 0))                                   ; every notebook language runs
+    (forth-reset))
+  (is-equal '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm") *notebook-runnable*)
+  (is-equal *notebook-languages* *notebook-runnable*)
   (is-equal 'nb-eval-advance (lookup-key (list *notebook-map*) (list (make-key :return 1))))
   (is-equal 'nb-eval-stay (lookup-key (list *notebook-map*) (list (make-key :return 4))))
   (is-equal 'nb-eval-stay (lookup-key (list *notebook-map*) (parse-key-sequence "C-c C-c")))
@@ -300,3 +304,90 @@
     (is-equal "=> TRUE" (%nbw-cell-text nb 8))
     (is-equal :ok (nb-run-cell nb 9))
     (is (search "whole program" (%nbw-cell-text nb 9)))))
+
+(deftest notebook-window-forth-cells
+  (forth-reset)
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```forth" ": sq dup * ;" "```" "" "```forth" "7 sq ." "```" "" "```forth" "3 4 +" "```" ""
+                                   "```forth" "nosuchword" "```" "" "```forth" "2 3 * 1 2" "```")))
+    (declare (ignore wm))
+    (is-equal :ok (nb-run-cell nb 0))
+    (is-equal :ok (nb-run-cell nb 1))
+    (is (search "49" (%nbw-cell-text nb 1)))                            ; a word defined in an earlier cell
+    (is-equal :ok (nb-run-cell nb 2))
+    (is-equal "; stack: 7" (%nbw-cell-text nb 2))
+    (is-equal '(7) (nbx-values (nth 2 (nb-cells nb))))
+    (is-equal :error (nb-run-cell nb 3))
+    (is (search "Error:" (%nbw-cell-text nb 3)))
+    (is-equal :ok (nb-run-cell nb 4))                                   ; the error cleared the stack: 6 1 2 remain
+    (is-equal "; stack: 6 1 2" (%nbw-cell-text nb 4)))
+  (forth-reset))
+
+(deftest notebook-window-asm-cells
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```asm" "(defasm nbfact (n)" "    (const 1) (:var acc)" "  top" "    (lref n) (const 1) (le)" "    (jnnil done)"
+                                   "    (lref acc) (lref n) (mul) (lset acc)" "    (lref n) (const 1) (sub) (lset n)" "    (jmp top)"
+                                   "  done" "    (lref acc)" "    (ret))" "```" ""
+                                   "```asm" "(nbfact 10)" "```" ""
+                                   "```asm" "(defasm broken (x) (nosuchinstruction))" "```")))
+    (declare (ignore wm))
+    (is-equal 'asm-mode (buffer-mode (nbx-buffer (nth 0 (nb-cells nb)))))
+    (is-equal :ok (nb-run-cell nb 0))
+    (is-equal :ok (nb-run-cell nb 1))
+    (is-equal "=> 3628800" (%nbw-cell-text nb 1))                       ; defined in one cell, called in the next
+    (is-equal :error (nb-run-cell nb 2))
+    (is (search "Error:" (%nbw-cell-text nb 2)))))
+
+(deftest notebook-window-fortran-cells
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```fortran" "REAL FUNCTION NBSQ(X)" "REAL X" "NBSQ = X * X" "END" "SUBROUTINE NBHI" "PRINT *, 'hello'" "END" "```" ""
+                                   "```fortran" "NBSQ(5.0)" "```" ""
+                                   "```fortran" "CALL NBHI" "```" ""
+                                   "```fortran" "INTEGER K" "K = 6" "K * 7" "```" ""
+                                   "```fortran" "PROGRAM NBWHOLE" "PRINT *, 'whole program'" "END" "```" ""
+                                   "```fortran" "      PRINT *, (" "```" ""
+                                   "```fortran" "DO 10 I = 1, 3" "PRINT *, I" "10 CONTINUE" "```")))
+    (declare (ignore wm))
+    (is-equal :ok (nb-run-cell nb 0))
+    (is (search "defined nbsq" (%nbw-cell-text nb 0)))                  ; units are compiled, nothing is run
+    (is-equal :ok (nb-run-cell nb 1))
+    (is (search "25.0" (%nbw-cell-text nb 1)))                          ; a bare expression is printed
+    (is-equal :ok (nb-run-cell nb 2))
+    (is (search "hello" (%nbw-cell-text nb 2)))
+    (is-equal :ok (nb-run-cell nb 3))
+    (is (search "42" (%nbw-cell-text nb 3)))                            ; declarations and assignments, then a value
+    (is-equal :ok (nb-run-cell nb 4))
+    (is (search "whole program" (%nbw-cell-text nb 4)))
+    (is-equal :error (nb-run-cell nb 5))
+    (is (search "Error:" (%nbw-cell-text nb 5)))
+    (is-equal :ok (nb-run-cell nb 6))                                   ; written from the left margin, with a label
+    (is (search "3" (%nbw-cell-text nb 6)))))
+
+(deftest notebook-window-oberon-cells
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```oberon" "PROCEDURE Sq(x: INTEGER): INTEGER;" "BEGIN RETURN x * x" "END Sq;" "```" ""
+                                   "```oberon" "Sq(7)" "```" ""
+                                   "```oberon" "2.5 * 2.0" "```" ""
+                                   "```oberon" "3 > 2" "```" ""
+                                   "```oberon" "\"abc\"" "```" ""
+                                   "```oberon" "VAR i, s: INTEGER;" "s := 0;" "FOR i := 1 TO 4 DO s := s + i END;" "Texts.WriteInt(W, s, 0); Texts.WriteLn(W)" "```" ""
+                                   "```oberon" "MODULE NbWhole;" "IMPORT Texts, Oberon;" "VAR W: Texts.Writer;" "BEGIN" "  Texts.OpenWriter(W);"
+                                   "  Texts.WriteString(W, \"whole module\"); Texts.WriteLn(W);" "  Texts.Append(Oberon.Log, W.buf)" "END NbWhole." "```" ""
+                                   "```oberon" "Sq(" "```")))
+    (declare (ignore wm))
+    (is-equal :ok (nb-run-cell nb 0))
+    (is (search "defined Sq" (%nbw-cell-text nb 0)))
+    (is-equal :ok (nb-run-cell nb 1))
+    (is-equal "=> 49" (%nbw-cell-text nb 1))                            ; Sq comes from the cell above
+    (is-equal :ok (nb-run-cell nb 2))
+    (is (search "5.0E+0" (%nbw-cell-text nb 2)))
+    (is-equal :ok (nb-run-cell nb 3))
+    (is-equal "=> TRUE" (%nbw-cell-text nb 3))
+    (is-equal :ok (nb-run-cell nb 4))
+    (is-equal "=> abc" (%nbw-cell-text nb 4))
+    (is-equal :ok (nb-run-cell nb 5))
+    (is (search "10" (%nbw-cell-text nb 5)))
+    (is-equal :ok (nb-run-cell nb 6))
+    (is (search "whole module" (%nbw-cell-text nb 6)))
+    (is-equal :error (nb-run-cell nb 7))
+    (is (search "Error:" (%nbw-cell-text nb 7)))))

@@ -48,8 +48,8 @@ are marked `(stale)` until you run them again. Results loaded from a file are ma
 
 ## Languages
 
-`C-c C-g` sets the language of a code cell. Four languages run, and in each of them a cell works like a Lisp cell: you can
-define things in one cell and use them in the next, and you do not need to write a whole program.
+`C-c C-g` sets the language of a code cell. All eight notebook languages run, and in each of them a cell works like a Lisp cell:
+you can define things in one cell and use them in the next, and you do not need to write a whole program.
 
 * **Lisp.** The forms in the cell are read and evaluated in order. All Lisp cells of a notebook share one package, so what an
   earlier cell defines (`defun`, `defvar`, `setq`) is there for the later ones. `*`, `**` and `***` hold the latest values.
@@ -76,8 +76,25 @@ shows `=> 7`. Variables persist from cell to cell (`int n = 5;` in one, `n = n +
 * **Prolog.** The clauses of the cell are consulted and stay in the database; every line starting `?-` is a query, run in order,
   and all its answers (up to 50) are listed. A query may run over several lines. See `topic:prolog-manual`.
 
-The other notebook languages (Forth, Fortran, Oberon, assembler) can be written and saved in cells but not run yet. Cells have no
-keyboard input: a program that reads its standard input sees an empty stream.
+* **Forth.** The cell is interpreted in the Forth world, the same one `:Forth` uses, which keeps its dictionary and its stack from
+  cell to cell: define `: square dup * ;` in one cell and use `12 square .` in the next. Output appears as it is printed; the data
+  stack left over is shown as `; stack: 3 4` and is the value `cell-value` returns. An error empties the stack, as `ABORT` does.
+  See `topic:forth-manual`.
+* **FORTRAN.** The program units in the cell (`SUBROUTINE`, `FUNCTION`, `BLOCK DATA`, `PROGRAM`, each ending with `END`) are
+  compiled into the world, so a later cell can `CALL` or use them; a `PROGRAM` is run. Any statements after the last `END` are run
+  as a program of their own, and if the last one is an expression, such as `CUBE(3.0)`, its value is printed (the `PRINT *, ...`
+  is added for you). The compiler wants fixed format, but you can write statements from the left margin: they are moved to
+  column 7 (labels, as in `10 CONTINUE`, to columns 1-5). Variables are not kept between cells. See `topic:fortran-manual`.
+* **Oberon.** A complete `MODULE` is compiled and loaded. Otherwise the cell holds an optional `IMPORT` clause, declarations
+  (`CONST`, `TYPE`, `VAR`, `PROCEDURE`) and statements; they become a generated module that has `Texts` and `Oberon` imported and a
+  writer `W` ready for `Texts.WriteInt(W, x, 0)`. A final expression, such as `Fact(10)`, is written as `=> 3628800`, whether it is
+  an integer, real, boolean, string or character. The declarations of the Oberon cells above are available to the cells below;
+  variables start afresh at each run. Oberon is case-sensitive, and `RETURN` must be the last statement of a procedure. See
+  `topic:oberon-manual`.
+* **Assembler.** An `asm` cell is Lisp source made of `defasm` forms, so it runs like a Lisp cell: define a routine in one form
+  and call it in the next, in the same cell or a later one, and the editor uses ASM mode. See `topic:bytecode-manual`.
+
+Cells have no keyboard input: a program that reads its standard input sees an empty stream.
 
 ## Using an earlier result
 
@@ -181,5 +198,5 @@ and `notebook->pdf` give the pieces. All take the list of cells that `read-noteb
 ## Limits
 
 * Results are saved to the file as text; what a value looked like as a presentation (and any image) is not kept.
-* Run All gives Lisp cells a fresh package; the definitions of C, Pascal and Prolog cells stay in the world between runs.
+* Run All gives Lisp cells a fresh package; the definitions of the other languages stay in the world between runs.
 * A cell runs to completion; a long computation cannot be interrupted from the notebook.

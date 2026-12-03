@@ -104,7 +104,7 @@
   (let ((cells (read-notebook "examples/notebooks/demo.md")))
     (is (> (length cells) 8))
     (is-equal "Notebook demo" (notebook-title cells))
-    (is-equal '("lisp" "c" "pascal" "prolog") (remove-duplicates (mapcar #'nbc-lang (remove :markdown cells :key #'nbc-kind)) :test #'string= :from-end t))
+    (is-equal '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm") (remove-duplicates (mapcar #'nbc-lang (remove :markdown cells :key #'nbc-kind)) :test #'string= :from-end t))
     (let* ((wm (make-wm 30 100)) (nb (open-notebook wm nil)))
       (nb-set-cells nb cells)
       (let ((saved (mapcar #'nbc-output (remove :markdown cells :key #'nbc-kind))))

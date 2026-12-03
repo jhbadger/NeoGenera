@@ -135,7 +135,7 @@
   "The first value of the notebook cell whose header shows [N]: (+ (cell-value 1) 1) uses the result of cell [1]."
   (car (cell-values n)))
 
-(defparameter *notebook-runnable* '("lisp" "c" "pascal" "prolog")
+(defparameter *notebook-runnable* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm")
   "The notebook languages whose cells can be run (the others can be written and saved).")
 
 (defun %nb-runnable-p (lang) (member lang *notebook-runnable* :test #'string=))
@@ -351,7 +351,11 @@ stop) is a query to run, everything else is consulted."
     (cond ((string= lang "lisp") (%nb-eval-lisp nb x))
           ((string= lang "c") (%nb-eval-c nb x))
           ((string= lang "pascal") (%nb-eval-pascal nb x))
-          ((string= lang "prolog") (%nb-eval-prolog nb x)))))
+          ((string= lang "prolog") (%nb-eval-prolog nb x))
+          ((string= lang "forth") (%nb-eval-forth nb x))
+          ((string= lang "fortran") (%nb-eval-fortran nb x))
+          ((string= lang "oberon") (%nb-eval-oberon nb x))
+          ((string= lang "asm") (%nb-eval-asm nb x)))))
 
 (defun nb-run-cell (nb &optional (n (nb-active nb)))
   "Run cell N (a code cell) and keep its result with it.  Returns the cell's state (:ok, :error) or NIL if it was not run."
@@ -626,7 +630,7 @@ stop) is a query to run, everything else is consulted."
     "  C-c C-b / C-c C-a     new code cell below / above"
     "  C-c C-e               new commentary (Markdown) cell below"
     "  C-c C-t               turn this cell into commentary, or back into code"
-    "  C-c C-g               set the language: lisp, c, pascal or prolog run; forth, fortran, oberon, asm are saved only"
+    "  C-c C-g               set the language: lisp, c, pascal, prolog, forth, fortran, oberon or asm"
     "  C-c C-n / C-c C-p     next / previous cell (C-n on the last line and C-p on the first do too)"
     "  C-c <up> / C-c <down> move the cell"
     "  C-c C-d, C-c C-y      delete the cell, bring it back"

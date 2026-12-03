@@ -91,4 +91,59 @@ Child = bob
 Child = liz
 ```
 
+More languages work the same way. A Forth cell is interpreted in the Forth world, which keeps its words and its stack from cell to cell:
+
+```forth
+: square dup * ;
+12 square .
+```
+
+```output
+144 
+```
+
+A FORTRAN cell may hold subprograms, which are compiled, and statements, which run; a final expression is printed:
+
+```fortran
+REAL FUNCTION CUBE(X)
+REAL X
+CUBE = X * X * X
+END
+CUBE(3.0)
+```
+
+```output
+ 27.0
+```
+
+An Oberon cell holds declarations and statements; a final expression is written out:
+
+```oberon
+PROCEDURE Fact(n: INTEGER): INTEGER;
+  VAR r: INTEGER;
+BEGIN
+  IF n <= 1 THEN r := 1 ELSE r := n * Fact(n - 1) END;
+  RETURN r
+END Fact;
+Fact(10)
+```
+
+```output
+=> 3628800
+```
+
+An assembler cell is Lisp source made of `defasm` forms, so a later form (or cell) can call the routine:
+
+```asm
+(defasm triple (x)
+    (lref x) (const 3) (mul)
+    (ret))
+(triple 14)
+```
+
+```output
+=> TRIPLE
+=> 42
+```
+
 Export this notebook with `C-c C-w`: as `html` or `pdf`, or tangle the code of one language into a source file (`lisp`, `c`, ...).

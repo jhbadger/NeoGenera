@@ -76,3 +76,70 @@
   (multiple-value-bind (before last) (%nb-pas-split-last "") (is-equal "" before) (is-equal "" last))
   (is-equal '("sq" "show") (%nb-pas-routine-names "function sq(x: integer): integer; begin end; procedure show; begin end;"))
   (is-equal nil (%nb-pas-routine-names "var f: procedure; type g = function(x: integer): integer;")))
+
+(deftest notebook-fortran-split
+  ;; lines are moved into fixed format
+  (is-equal "      PRINT *, 1" (%nb-f77-normalize-line "PRINT *, 1"))
+  (is-equal "      PRINT *, 1" (%nb-f77-normalize-line "  PRINT *, 1"))
+  (is-equal "      X = 1" (%nb-f77-normalize-line "      X = 1"))
+  (is-equal "   10 CONTINUE" (%nb-f77-normalize-line "10 CONTINUE"))
+  (is-equal "   10 CONTINUE" (%nb-f77-normalize-line "   10 CONTINUE"))
+  (is-equal "C a comment" (%nb-f77-normalize-line "C a comment"))
+  (is-equal "      CALL HI" (%nb-f77-normalize-line "CALL HI"))                           ; CALL is not a comment
+  (is-equal "     & + 2" (%nb-f77-normalize-line "     & + 2"))                             ; a continuation line stays
+  (is-equal "      PRINT *, 1" (%nb-f77-normalize-line (format nil "~CPRINT *, 1" #\Tab)))
+  (is-equal "" (%nb-f77-normalize-line "   "))
+  ;; units and statements
+  (multiple-value-bind (units bare) (%nb-f77-split (join-lines (list "SUBROUTINE HI" "PRINT *, 'hi'" "END" "REAL FUNCTION SQ(X)" "REAL X" "SQ = X * X" "END" "SQ(3.0)")))
+    (is (search "      SUBROUTINE HI" units)) (is (search "      SQ = X * X" units)) (is (not (search "SQ(3.0)" units)))
+    (is-equal "      SQ(3.0)" bare))
+  (multiple-value-bind (units bare) (%nb-f77-split (join-lines (list "PROGRAM P" "PRINT *, 1" "END")))
+    (is (search "PROGRAM P" units)) (is-equal "" bare))
+  (multiple-value-bind (units bare) (%nb-f77-split (join-lines (list "X = 2" "PRINT *, X")))
+    (is-equal "" units) (is-equal (join-lines (list "      X = 2" "      PRINT *, X")) bare))
+  (multiple-value-bind (units bare) (%nb-f77-split (join-lines (list "C only a comment" "")))
+    (is-equal "" units) (is-equal "" bare))
+  ;; the last statement, and whether it is an expression
+  (multiple-value-bind (before last) (%nb-f77-split-last (join-lines (list "      X = 1" "      SQ(2.0)")))
+    (is-equal "      X = 1" before) (is-equal "SQ(2.0)" (%nb-f77-expression last)))
+  (flet ((expr (&rest lines) (nth-value 1 (%nb-f77-split-last (join-lines lines)))))
+    (is-equal "K * 2" (%nb-f77-expression (expr "      K * 2")))
+    (is-equal "1 + 2 + 3" (%nb-f77-expression (expr "      1 + 2" "     & + 3")))        ; a continued expression
+    (is-equal nil (%nb-f77-expression (expr "      PRINT *, 1")))
+    (is-equal nil (%nb-f77-expression (expr "      X = 3")))
+    (is-equal nil (%nb-f77-expression (expr "      A(1) = 3")))
+    (is-equal nil (%nb-f77-expression (expr "      CALL HI")))
+    (is-equal nil (%nb-f77-expression (expr "      IF (X .GT. 1) PRINT *, X")))
+    (is-equal nil (%nb-f77-expression (expr "      REAL X")))
+    (is-equal "F(A, B)" (%nb-f77-expression (expr "      F(A, B)")))
+    (is-equal nil (%nb-f77-expression nil))))
+
+(defun %nbs-obn (&rest lines) (multiple-value-list (%nb-obn-split (join-lines lines))))
+
+(deftest notebook-oberon-split
+  (is-equal :module (first (%nbs-obn "MODULE M;" "BEGIN" "END M.")))
+  (is-equal :module (first (%nbs-obn "(* a comment *) MODULE M;" "END M.")))
+  ;; a procedure then an expression
+  (let ((r (%nbs-obn "PROCEDURE Sq(x: INTEGER): INTEGER;" "BEGIN RETURN x * x" "END Sq;" "Sq(7)")))
+    (is-equal :stmts (first r)) (is (search "END Sq;" (third r))) (is-equal "Sq(7)" (string-trim " " (fourth r))))
+  ;; declarations only
+  (let ((r (%nbs-obn "VAR a, b: INTEGER;" "PROCEDURE P;" "BEGIN a := 1 END P;")))
+    (is-equal :none (first r)) (is (search "VAR a, b" (third r))))
+  ;; imports, constants, types, a record, statements
+  (let ((r (%nbs-obn "IMPORT Math;" "CONST k = 3;" "TYPE R = RECORD x, y: REAL END;" "VAR v: R;" "v.x := 1.5;" "Math.sin(v.x)")))
+    (is-equal :stmts (first r)) (is-equal '("Math") (%nb-obn-import-names (second r)))
+    (is (search "RECORD" (third r))) (is (not (search "v.x := 1.5" (third r)))) (is (search "v.x := 1.5;" (fourth r))))
+  ;; nested constructs inside a procedure do not end it early
+  (let ((r (%nbs-obn "PROCEDURE F(n: INTEGER): INTEGER;" "VAR i, s: INTEGER;" "BEGIN" "  FOR i := 1 TO n DO IF i > 2 THEN s := s + i END END;" "  WHILE s > 100 DO s := s - 1 END;" "  RETURN s" "END F;" "F(5)")))
+    (is-equal :stmts (first r)) (is-equal "F(5)" (string-trim " " (fourth r))))
+  ;; a nested procedure, and statements that start with an assignment
+  (let ((r (%nbs-obn "PROCEDURE Outer;" "  PROCEDURE Inner; BEGIN END Inner;" "BEGIN Inner END Outer;" "x := 1")))
+    (is-equal :stmts (first r)) (is (search "Inner" (third r))) (is-equal "x := 1" (string-trim " " (fourth r))))
+  (is-equal :none (first (%nbs-obn "")))
+  (is-equal :stmts (first (%nbs-obn "Texts.WriteString(W, \"hi\")")))
+  (multiple-value-bind (before last) (%nb-obn-split-last "a := 1; IF a > 0 THEN b := 2; c := 3 END; a + 1")
+    (is (search "END;" before)) (is-equal "a + 1" last))
+  (multiple-value-bind (before last) (%nb-obn-split-last "Sq(7);") (is-equal "" before) (is-equal "Sq(7)" last))
+  (is (%nb-obn-expression-p "Sq(7)")) (is (not (%nb-obn-expression-p "x := 1"))) (is (not (%nb-obn-expression-p "IF a THEN b END")))
+  (is-equal '("Sq" "Cube") (%nb-obn-routine-names "PROCEDURE Sq(x: INTEGER): INTEGER; BEGIN RETURN x END Sq; PROCEDURE Cube; END Cube;"))
+  (is-equal '("Texts" "Math") (%nb-obn-import-names "IMPORT Texts, Math;")))

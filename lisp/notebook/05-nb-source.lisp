@@ -246,3 +246,224 @@ statements as REST) or :NONE (declarations only)."
                  (not (%nb-tok-sym-p tv (- j 1) "=")) (not (%nb-tok-sym-p tv (- j 1) ":")))
         (let ((name (second (aref tv (+ j 1))))) (unless (member name acc :test #'string=) (setq acc (cons name acc))))))
     (nreverse acc)))
+
+;;; ---- FORTRAN --------------------------------------------------------------------------------------------------------
+;;; The FORTRAN Tool Kit compiles fixed format: a statement starts in column 7, a label stands in columns 1-5, a character in
+;;; column 6 continues the line before.  In a notebook cell you may also write the statements from the left margin; they are
+;;; moved into place.
+
+(defparameter *nb-f77-keywords*
+  '("PRINT" "WRITE" "READ" "CALL" "IF" "ELSE" "ELSEIF" "ENDIF" "DO" "ENDDO" "CONTINUE" "GO" "GOTO" "STOP" "PAUSE" "RETURN" "END"
+    "INTEGER" "REAL" "DOUBLE" "LOGICAL" "CHARACTER" "COMPLEX" "DIMENSION" "COMMON" "EQUIVALENCE" "DATA" "PARAMETER" "IMPLICIT"
+    "EXTERNAL" "INTRINSIC" "SAVE" "FORMAT" "OPEN" "CLOSE" "REWIND" "BACKSPACE" "ENDFILE" "INQUIRE" "ASSIGN" "PROGRAM" "SUBROUTINE"
+    "FUNCTION" "BLOCK" "ENTRY" "INCLUDE")
+  "The words that begin a FORTRAN statement that is not an expression.")
+
+(defun %nb-f77-comment-line-p (line)
+  "True for a FORTRAN comment line: * or ! in column 1, or C followed by a space (or nothing)."
+  (and (> (length line) 0)
+       (let ((c (char line 0)))
+         (or (member c '(#\* #\!))
+             (and (member c '(#\C #\c)) (or (= (length line) 1) (member (char line 1) '(#\Space #\Tab))))))))
+
+(defun %nb-f77-blank-p (line) (= (length (string-trim '(#\Space #\Tab #\Return) line)) 0))
+
+(defun %nb-f77-normalize-line (line)
+  "LINE put into fixed format: statements start in column 7, labels are right-justified in columns 1-5."
+  (cond ((%nb-f77-blank-p line) "")
+        ((%nb-f77-comment-line-p line) line)
+        (t (let* ((l (if (char= (char line 0) #\Tab) (%string-concat "      " (subseq line 1)) line))
+                  (n (or (position-if-not (lambda (c) (char= c #\Space)) l) (length l))))
+             (cond ((>= n 6) l)
+                   ((and (= n 5) (< n (length l)) (char/= (char l n) #\0)) l)      ; a continuation line
+                   (t (let* ((s (string-trim '(#\Space #\Tab #\Return) l)) (d (position-if-not #'digit-char-p s)))
+                        (if (and d (> d 0) (<= d 5) (< d (length s)) (char= (char s d) #\Space))      ; a statement label
+                            (%string-concat (make-string (- 5 d) :initial-element #\Space) (subseq s 0 d) " "
+                                            (string-left-trim '(#\Space #\Tab) (subseq s d)))
+                            (%string-concat "      " s)))))))))
+
+(defun %nb-f77-field (line)
+  "The statement field (columns 7 on) of the fixed-format LINE, trimmed."
+  (string-trim '(#\Space #\Tab #\Return) (if (> (length line) 6) (subseq line 6) "")))
+
+(defun %nb-f77-continuation-p (line)
+  (and (>= (length line) 6) (not (%nb-f77-comment-line-p line))
+       (every (lambda (c) (char= c #\Space)) (subseq line 0 5)) (char/= (char line 5) #\Space) (char/= (char line 5) #\0)))
+
+(defun %nb-f77-end-line-p (line)
+  (and (not (%nb-f77-comment-line-p line)) (string-equal (%nb-f77-field line) "END")))
+
+(defun %nb-f77-drop-blank-ends (lines)
+  "LINES without the blank and comment lines at the end."
+  (let ((r (reverse lines)))
+    (loop (if (and r (or (%nb-f77-blank-p (car r)) (%nb-f77-comment-line-p (car r)))) (setq r (cdr r)) (return)))
+    (reverse r)))
+
+(defun %nb-f77-split (text)
+  "Take the FORTRAN cell TEXT apart: (values units statements), both fixed-format text.  UNITS holds the program units that
+are complete (each ends with an END line); STATEMENTS what follows the last one, to be run as the body of a program."
+  (let ((units nil) (cur nil))
+    (dolist (line (mapcar #'%nb-f77-normalize-line (split-lines text)))
+      (setq cur (cons line cur))
+      (when (%nb-f77-end-line-p line) (setq units (append units (reverse cur)) cur nil)))
+    (let ((bare (%nb-f77-drop-blank-ends (reverse cur))))
+      (loop (if (and bare (%nb-f77-blank-p (car bare))) (setq bare (cdr bare)) (return)))
+      (values (join-lines units)
+              (if (every (lambda (l) (or (%nb-f77-blank-p l) (%nb-f77-comment-line-p l))) bare) "" (join-lines bare))))))
+
+(defun %nb-f77-split-last (text)
+  "Split the FORTRAN statements TEXT into (values all-but-last last-statement-lines): the last logical statement with its
+continuation lines is a list of lines."
+  (let* ((lines (%nb-f77-drop-blank-ends (split-lines text))) (idx (- (length lines) 1)))
+    (loop (if (and (> idx 0) (%nb-f77-continuation-p (nth idx lines))) (setq idx (- idx 1)) (return)))
+    (values (if (> idx 0) (join-lines (subseq lines 0 idx)) "") (if lines (nthcdr (max 0 idx) lines) nil))))
+
+(defun %nb-f77-expression (last-lines)
+  "If the last statement (a list of lines) looks like an expression whose value can be printed, its text; otherwise NIL."
+  (let* ((s (string-trim '(#\Space #\Tab)
+                         (apply #'%string-concat (cons (%nb-f77-field (car last-lines))
+                                                       (mapcar (lambda (l) (if (> (length l) 6) (subseq l 6) "")) (cdr last-lines))))))
+         (n (length s)) (e (or (position-if-not #'alpha-char-p s) n)) (depth 0) (in-str nil))
+    (when (or (= n 0) (member (string-upcase (subseq s 0 e)) *nb-f77-keywords* :test #'string=)) (return-from %nb-f77-expression nil))
+    (dotimes (i n)
+      (let ((c (char s i)))
+        (cond ((char= c #\') (setq in-str (not in-str)))
+              (in-str nil)
+              ((char= c #\() (setq depth (+ depth 1)))
+              ((char= c #\)) (setq depth (- depth 1)))
+              ((and (char= c #\=) (= depth 0)) (return-from %nb-f77-expression nil)))))
+    s))
+
+;;; ---- Oberon -----------------------------------------------------------------------------------------------------------
+
+(defun %nb-obn-tokens (s)
+  "The tokens of Oberon text S: a vector of (kind text start end), kind :WORD (as written: keywords are upper case), :NUM, :STR
+or :SYM.  Comments (* *), which nest, are skipped."
+  (let ((n (length s)) (i 0) (acc nil))
+    (loop
+      (when (>= i n) (return))
+      (let ((c (char s i)))
+        (cond ((%nb-space-p c) (setq i (+ i 1)))
+              ((and (char= c #\() (< (+ i 1) n) (char= (char s (+ i 1)) #\*))
+               (let ((depth 1) (j (+ i 2)))
+                 (loop (cond ((>= j n) (return))
+                             ((and (< (+ j 1) n) (char= (char s j) #\() (char= (char s (+ j 1)) #\*)) (setq depth (+ depth 1) j (+ j 2)))
+                             ((and (< (+ j 1) n) (char= (char s j) #\*) (char= (char s (+ j 1)) #\)))
+                              (setq depth (- depth 1) j (+ j 2)) (when (= depth 0) (return)))
+                             (t (setq j (+ j 1)))))
+                 (setq i j)))
+              ((char= c #\")
+               (let ((e (or (position #\" s :start (+ i 1)) (- n 1))))
+                 (setq acc (cons (list :str (subseq s i (+ e 1)) i (+ e 1)) acc) i (+ e 1))))
+              ((%nb-ident-start-p c)
+               (let ((e i)) (loop (if (and (< e n) (%nb-ident-char-p (char s e))) (setq e (+ e 1)) (return)))
+                 (setq acc (cons (list :word (subseq s i e) i e) acc) i e)))
+              ((digit-char-p c)
+               (let ((e i)) (loop (if (and (< e n) (%nb-ident-char-p (char s e))) (setq e (+ e 1)) (return)))
+                 (when (and (< (+ e 1) n) (char= (char s e) #\.) (digit-char-p (char s (+ e 1))))
+                   (setq e (+ e 1))
+                   (loop (if (and (< e n) (%nb-ident-char-p (char s e))) (setq e (+ e 1)) (return))))
+                 (setq acc (cons (list :num (subseq s i e) i e) acc) i e)))
+              ((and (< (+ i 1) n) (member (subseq s i (+ i 2)) '(":=" "<=" ">=" "..") :test #'string=))
+               (setq acc (cons (list :sym (subseq s i (+ i 2)) i (+ i 2)) acc) i (+ i 2)))
+              (t (setq acc (cons (list :sym (string c) i (+ i 1)) acc) i (+ i 1))))))
+    (coerce (nreverse acc) 'vector)))
+
+(defun %nb-obn-kw-p (tv i &rest words)
+  (and (>= i 0) (< i (length tv)) (eq (first (aref tv i)) :word) (member (second (aref tv i)) words :test #'string=) t))
+
+(defparameter *nb-obn-statement-words* '("IF" "WHILE" "FOR" "CASE" "REPEAT" "LOOP" "WITH" "RETURN" "EXIT" "BEGIN"))
+
+(defun %nb-obn-routine-end (tv i)
+  "The index after the procedure that starts at token I: its declarations, body and `END name;'."
+  (let ((n (length tv)) (j (+ i 1)) (stack 0) (rdepth 1))
+    (loop
+      (when (>= j n) (return n))
+      (cond ((and (%nb-obn-kw-p tv j "PROCEDURE") (= stack 0) (not (%nb-tok-sym-p tv (- j 1) "=")) (not (%nb-tok-sym-p tv (- j 1) ":")))
+             (setq rdepth (+ rdepth 1)))
+            ((%nb-obn-kw-p tv j "IF" "WHILE" "FOR" "CASE" "LOOP" "WITH" "RECORD" "REPEAT") (setq stack (+ stack 1)))
+            ((%nb-obn-kw-p tv j "UNTIL") (setq stack (max 0 (- stack 1))))
+            ((%nb-obn-kw-p tv j "END")
+             (if (> stack 0)
+                 (setq stack (- stack 1))
+                 (progn (setq rdepth (- rdepth 1))
+                        (when (= rdepth 0)       ; END name ;
+                          (let ((k (+ j 1)))
+                            (when (and (< k n) (eq (first (aref tv k)) :word)) (setq k (+ k 1)))
+                            (when (%nb-tok-sym-p tv k ";") (setq k (+ k 1)))
+                            (return k)))))))
+      (setq j (+ j 1)))))
+
+(defun %nb-obn-section-end (tv i)
+  "The index of the first token after the CONST, TYPE or VAR section that starts at token I."
+  (let ((n (length tv)) (j (+ i 1)) (depth 0) (paren 0) (item-start t))
+    (loop
+      (when (>= j n) (return n))
+      (let* ((tk (aref tv j)) (kind (first tk)) (text (second tk)))
+        (when (and item-start (= depth 0) (= paren 0))
+          (when (and (eq kind :word)
+                     (or (member text '("CONST" "TYPE" "VAR" "PROCEDURE") :test #'string=)
+                         (member text *nb-obn-statement-words* :test #'string=)
+                         (and (< (+ j 1) n)
+                              (let ((nx (aref tv (+ j 1))))
+                                (and (eq (first nx) :sym) (member (second nx) '(":=" "(" "." "[" "^") :test #'string=))))))
+            (return j))
+          (setq item-start nil))
+        (cond ((and (eq kind :sym) (string= text "(")) (setq paren (+ paren 1)))
+              ((and (eq kind :sym) (string= text ")")) (setq paren (max 0 (- paren 1))))
+              ((and (eq kind :word) (string= text "RECORD")) (setq depth (+ depth 1)))
+              ((and (eq kind :word) (string= text "END")) (setq depth (max 0 (- depth 1))))
+              ((and (eq kind :sym) (string= text ";") (= depth 0) (= paren 0)) (setq item-start t))))
+      (setq j (+ j 1)))))
+
+(defun %nb-obn-import-names (clause)
+  "The module names in the Oberon import clause CLAUSE (\"IMPORT Math, Texts;\")."
+  (let ((acc nil))
+    (loop for tk across (%nb-obn-tokens clause)
+          do (when (and (eq (first tk) :word) (string/= (second tk) "IMPORT") (not (member (second tk) acc :test #'string=)))
+               (setq acc (cons (second tk) acc))))
+    (nreverse acc)))
+
+(defun %nb-obn-split (text)
+  "Take the Oberon cell TEXT apart: (values kind imports declarations rest).  KIND is :MODULE (a whole MODULE or DEFINITION:
+DECLARATIONS is the text), :STMTS (an optional import clause, declarations, then statements as REST) or :NONE (no statements)."
+  (let* ((tv (%nb-obn-tokens text)) (n (length tv)) (i 0) (imports "") (start 0))
+    (when (%nb-obn-kw-p tv 0 "MODULE" "DEFINITION") (return-from %nb-obn-split (values :module "" text "")))
+    (when (%nb-obn-kw-p tv 0 "IMPORT")
+      (let ((j 0)) (loop (if (or (>= j n) (%nb-tok-sym-p tv j ";")) (return) (setq j (+ j 1))))
+        (when (< j n) (setq imports (subseq text 0 (fourth (aref tv j))) start (fourth (aref tv j)) i (+ j 1)))))
+    (loop
+      (cond ((>= i n) (return (values :none imports (subseq text start) "")))
+            ((%nb-obn-kw-p tv i "CONST" "TYPE" "VAR") (setq i (%nb-obn-section-end tv i)))
+            ((%nb-obn-kw-p tv i "PROCEDURE") (setq i (%nb-obn-routine-end tv i)))
+            (t (let ((at (if (%nb-obn-kw-p tv i "BEGIN") (fourth (aref tv i)) (third (aref tv i)))))
+                 (return (values :stmts imports (subseq text start (third (aref tv i))) (subseq text at)))))))))
+
+(defun %nb-obn-split-last (statements)
+  "Split the Oberon STATEMENTS into (values all-but-last last): the text up to the last top-level `;', and the statement after."
+  (let* ((tv (%nb-obn-tokens statements)) (n (length tv)) (depth 0) (last-semi nil))
+    (loop while (and (> n 0) (%nb-tok-sym-p tv (- n 1) ";")) do (setq n (- n 1)))
+    (dotimes (j n)
+      (cond ((%nb-obn-kw-p tv j "IF" "WHILE" "FOR" "CASE" "LOOP" "WITH" "RECORD" "REPEAT") (setq depth (+ depth 1)))
+            ((%nb-obn-kw-p tv j "END" "UNTIL") (setq depth (max 0 (- depth 1))))
+            ((and (%nb-tok-sym-p tv j ";") (= depth 0)) (setq last-semi j))))
+    (if (= n 0)
+        (values "" "")
+        (let ((cut (if last-semi (fourth (aref tv last-semi)) 0)) (stop (fourth (aref tv (- n 1)))))
+          (values (subseq statements 0 cut) (string-trim '(#\Space #\Tab #\Newline #\Return) (subseq statements cut stop)))))))
+
+(defun %nb-obn-expression-p (last)
+  "True if the Oberon statement text LAST might be an expression whose value can be shown."
+  (let ((tv (%nb-obn-tokens last)))
+    (and (> (length tv) 0)
+         (not (%nb-obn-kw-p tv 0 "IF" "WHILE" "FOR" "CASE" "REPEAT" "LOOP" "WITH" "RETURN" "EXIT" "BEGIN"))
+         (not (find-if (lambda (tk) (and (eq (first tk) :sym) (string= (second tk) ":="))) tv)))))
+
+(defun %nb-obn-routine-names (declarations)
+  "The names of the procedures declared in the Oberon text DECLARATIONS, in order."
+  (let* ((tv (%nb-obn-tokens declarations)) (n (length tv)) (acc nil))
+    (dotimes (j n)
+      (when (and (%nb-obn-kw-p tv j "PROCEDURE") (< (+ j 1) n) (eq (first (aref tv (+ j 1))) :word)
+                 (not (%nb-tok-sym-p tv (- j 1) "=")) (not (%nb-tok-sym-p tv (- j 1) ":")))
+        (let ((name (second (aref tv (+ j 1))))) (unless (member name acc :test #'string=) (setq acc (cons name acc))))))
+    (nreverse acc)))
