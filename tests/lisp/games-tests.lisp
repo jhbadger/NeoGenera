@@ -469,6 +469,20 @@
           (%frames wm 200)                                ; the computer plays the British
           (is (eq :am (gg-side e)))
           (is-equal 2 (gg-engine-turn e))
+          ;; NATO symbols or pictures
+          (is (eq :nato (gw-current-style w)))
+          (wm-draw wm)
+          (is (screen-has wm "[Icons]"))
+          (wm-feed wm "p")
+          (is (eq :pictures (gw-current-style w)))
+          (wm-draw wm)
+          (is (screen-has wm "♟"))                        ; soldiers
+          (is (screen-has wm "[NATO]"))
+          (let ((img (make-image 60 40)))
+            (dolist (pic '(:infantry :horse :artillery :armor :mech :recon :antitank :engineer :hq))
+              (is (gw-draw-picture img pic 0 0 60 40 (rgb 255 255 255) (rgb 128 128 128)))))
+          (wm-feed wm "p")
+          (is (eq :nato (gw-current-style w)))
           (wm-feed wm "h")
           (wm-draw wm)
           (is (screen-has wm "HOW TO PLAY"))

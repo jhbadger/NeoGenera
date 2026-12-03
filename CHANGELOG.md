@@ -5,7 +5,8 @@
 * **Grognard.** A strategy battle game in the `:Games` menu, after the Python hex-and-counter engine Grognard but on squares:
   zones of control, stacking, roads, a combat results table with column shifts, artillery and defensive fire, retreats and
   advances, supply, reinforcements, fog of war and victory points. A computer player for either side (or both), two
-  players at one screen, terrain and NATO counters drawn as a picture in kitty and Ghostty and in coloured text elsewhere.
+  players at one screen, terrain and counters drawn as a picture in kitty and Ghostty and in coloured text elsewhere; counters
+  in their side's colours, with NATO symbols or (`P`) pictures of soldiers, horses, cannon and the like.
   Battles are `define-grognard-scenario` forms with hook functions for their own rules; the first is Cowpens (1781).
   Files `lisp/ui/87-grognard*.lisp`, tests `grognard-engine` and `grognard-window`. The game framework gains
   `game-pixel-budget`.

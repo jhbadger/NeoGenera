@@ -32,7 +32,8 @@
    (view :initform (list 0 0) :accessor gw-view)         ; the first column and row shown in text
    (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
    (speed :initform 160 :accessor gw-speed)              ; milliseconds per computer action
-   (help-page :initform 0 :accessor gw-help-page)))
+   (help-page :initform 0 :accessor gw-help-page)
+   (style :initform nil :accessor gw-style)))          ; :nato or :pictures; NIL for the scenario's own
 
 (defmethod initialize-instance :after ((w grognard) &rest args)
   (declare (ignore args))
@@ -193,6 +194,12 @@ when the computer plays both sides or the game is over."
   "The path of U's last move, from the events."
   (third (find-if (lambda (ev) (and (eq (car ev) :move) (eq (second ev) (gg-unit-id u)))) (gg-engine-events e))))
 
+(defun gw-current-style (w)
+  "How counters are drawn now: :NATO or :PICTURES (the player's choice, else the scenario's :style)."
+  (or (gw-style w) (let ((sc (or (and (gw-engine w) (gg-engine-scenario (gw-engine w))) (gw-scenario w))))
+                     (and sc (gg-scenario-style sc)))
+      :nato))
+
 (defmethod game-interval ((w grognard))
   (let ((e (gw-engine w)))
     (and (eq (gw-state w) :play) e (not (gg-engine-over e)) (not (gw-human-turn-p w)) (gw-speed w))))
@@ -242,6 +249,7 @@ when the computer plays both sides or the game is over."
              ((eql ch #\e) (gw-end-phase w) t)
              ((eql ch #\a) (gw-attack w) t)
              ((eql ch #\h) (game-action w :help) t)
+             ((eql ch #\p) (game-action w :style) t)
              ((eql ch #\n) (game-action w :new) t)
              ((eql ch #\+) (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))) t)
              ((eql ch #\-) (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))) t)
@@ -263,6 +271,7 @@ when the computer plays both sides or the game is over."
       (:cancel (gw-clear w) (game-changed w))
       (:advance (gw-do-advance w t))
       (:stay (gw-do-advance w nil))
+      (:style (setf (gw-style w) (if (eq (gw-current-style w) :pictures) :nato :pictures)) (game-changed w))
       (:faster (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))))
       (:slower (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))))
       (t (when (and (consp action) (eq (car action) :scenario))
@@ -330,7 +339,7 @@ when the computer plays both sides or the game is over."
     (:choose "1-4 choose a game   H help   Q quit")
     (:help "Up/Down page   H or Escape back")
     (t (if (and (gw-engine w) (gg-moving-p (gw-engine w)))
-           "Click a unit, then a square   Arrows Enter Tab   E end phase  H help  +/- speed  N new"
+           "Click a unit, then a square   Arrows Enter Tab   E end phase  P pictures/NATO  H help  N new"
            "Click a target, your units to leave out, the target to attack   E end phase  H help  N new"))))
 
 ;;; ---- the layout -----------------------------------------------------------------------------------------------
@@ -396,6 +405,90 @@ when the computer plays both sides or the game is over."
                                                (floor sw 5) (floor sh 5) ink)))
         (:water (dotimes (i 3) (image-fill-rect img (rx i) (+ y (floor (* sh (+ 1 i)) 4)) (floor m 3) (max 1 (floor m 16)) ink)))))))
 
+;;; Pictures, for the :pictures style: a soldier, a horse and rider, a cannon... drawn in the box X, Y, BW x BH,
+;;; facing right, in INK with LIGHT for the lighter parts.  A unit type picks one with :picture (by default the
+;;; picture of the same name as its :symbol).
+
+(defun %gw-ellipse (cx cy rx ry)
+  (loop for i below 16 collect (let ((a (/ (* i 2 pi) 16))) (cons (+ cx (* rx (cos a))) (+ cy (* ry (sin a)))))))
+
+(defun gw-draw-picture (img pic x y bw bh ink light)
+  "Draw picture PIC in the box X, Y, BW x BH; NIL if there is no such picture."
+  (flet ((px (u) (+ x (* u bw))) (py (v) (+ y (* v bh))) (th (f) (max 1 (round (* f bh)))))
+    (flet ((pt (u v) (cons (px u) (py v)))
+           (ln (u0 v0 u1 v1 f &optional (c ink)) (image-line img (px u0) (py v0) (px u1) (py v1) c (th f)))
+           (disc (u v r &optional (c ink)) (image-disc img (px u) (py v) (max 1.0 (* r bh)) c)))
+      (flet ((poly (c &rest uv) (image-fill-polygon img (loop for (u v) on uv by #'cddr collect (pt u v)) c))
+             (soldier (u)                       ; a soldier at U across the box, his musket on his shoulder
+               (disc u 0.13 0.11)
+               (image-fill-rect img (round (px (- u 0.05))) (round (py -0.04)) (max 1 (round (* 0.1 bw))) (max 1 (round (* 0.1 bh))) ink)
+               (image-fill-polygon img (list (pt (- u 0.07) 0.27) (pt (+ u 0.07) 0.27) (pt (+ u 0.08) 0.64) (pt (- u 0.08) 0.64)) ink)
+               (ln (- u 0.04) 0.62 (- u 0.07) 1.0 0.1)
+               (ln (+ u 0.04) 0.62 (+ u 0.07) 1.0 0.1)
+               (ln (- u 0.06) 0.32 (- u 0.1) 0.6 0.08)
+               (ln (+ u 0.06) 0.32 (+ u 0.11) 0.52 0.08)
+               (ln (+ u 0.15) -0.02 (+ u 0.1) 0.8 0.06)))
+        (case pic
+          (:infantry (if (< bh 24) (soldier 0.45) (progn (soldier 0.3) (soldier 0.66))) t)
+          (:horse
+           (image-fill-polygon img (mapcar (lambda (p) (pt (car p) (cdr p))) (%gw-ellipse 0.45 0.58 0.25 0.14)) ink)
+           (poly ink 0.62 0.52 0.72 0.26 0.8 0.28 0.74 0.62)
+           (poly ink 0.72 0.24 0.92 0.36 0.9 0.44 0.74 0.38)
+           (ln 0.27 0.64 0.23 1.0 0.08) (ln 0.36 0.66 0.38 1.0 0.08) (ln 0.56 0.66 0.54 1.0 0.08) (ln 0.65 0.64 0.69 1.0 0.08)
+           (ln 0.21 0.52 0.12 0.82 0.08)
+           (poly ink 0.38 0.46 0.5 0.46 0.48 0.14 0.4 0.14)
+           (disc 0.44 0.06 0.09)
+           (ln 0.5 0.2 0.66 -0.02 0.06 light)
+           t)
+          (:artillery
+           (ln 0.22 0.62 0.86 0.3 0.16)
+           (disc 0.86 0.3 0.09)
+           (ln 0.42 0.62 0.08 0.94 0.1)
+           (disc 0.46 0.66 0.34)
+           (disc 0.46 0.66 0.24 light)
+           (dotimes (i 4) (let ((a (/ (* i pi) 4))) (ln (- 0.46 (* 0.15 (cos a))) (- 0.66 (* 0.24 (sin a))) (+ 0.46 (* 0.15 (cos a))) (+ 0.66 (* 0.24 (sin a))) 0.05)))
+           (disc 0.46 0.66 0.08)
+           t)
+          (:armor
+           (poly ink 0.08 0.68 0.92 0.68 0.84 0.98 0.16 0.98)
+           (dotimes (i 5) (disc (+ 0.22 (* i 0.14)) 0.83 0.07 light))
+           (poly ink 0.14 0.44 0.86 0.44 0.9 0.68 0.1 0.68)
+           (poly ink 0.34 0.44 0.64 0.44 0.6 0.22 0.38 0.22)
+           (ln 0.6 0.32 0.98 0.3 0.1)
+           t)
+          (:mech
+           (poly ink 0.06 0.4 0.78 0.4 0.94 0.62 0.94 0.78 0.06 0.78)
+           (poly ink 0.06 0.74 0.56 0.74 0.5 0.98 0.12 0.98)
+           (dotimes (i 3) (disc (+ 0.18 (* i 0.13)) 0.86 0.07 light))
+           (disc 0.8 0.84 0.15) (disc 0.8 0.84 0.06 light)
+           t)
+          (:recon
+           (poly ink 0.08 0.42 0.8 0.42 0.94 0.6 0.94 0.76 0.06 0.76)
+           (poly ink 0.38 0.42 0.62 0.42 0.58 0.24 0.42 0.24)
+           (ln 0.58 0.32 0.86 0.3 0.07)
+           (disc 0.24 0.82 0.17) (disc 0.24 0.82 0.07 light)
+           (disc 0.74 0.82 0.17) (disc 0.74 0.82 0.07 light)
+           t)
+          (:antitank
+           (ln 0.24 0.62 0.98 0.5 0.1)
+           (poly ink 0.36 0.3 0.5 0.3 0.5 0.7 0.36 0.7)
+           (ln 0.4 0.66 0.08 0.96 0.08) (ln 0.4 0.66 0.3 0.98 0.08)
+           (disc 0.5 0.78 0.2) (disc 0.5 0.78 0.08 light)
+           t)
+          (:engineer                         ; a pick and a shovel, crossed
+           (ln 0.2 0.96 0.78 0.1 0.08)
+           (poly ink 0.68 0.02 0.9 0.14 0.84 0.3 0.62 0.2)
+           (ln 0.8 0.96 0.24 0.12 0.08)
+           (ln 0.08 0.24 0.42 0.0 0.09)
+           t)
+          (:hq
+           (ln 0.3 0.0 0.3 1.0 0.08)
+           (poly ink 0.3 0.04 0.86 0.2 0.3 0.48)
+           (poly light 0.3 0.18 0.6 0.24 0.3 0.32)
+           (disc 0.3 0.02 0.06)
+           t)
+          (t nil))))))
+
 (defun gw-draw-symbol (img sym x y bw bh ink)
   "A NATO symbol in the box X, Y, BW x BH."
   (let ((th (max 1 (floor bh 8))) (x1 (+ x bw -1)) (y1 (+ y bh -1)))
@@ -417,20 +510,35 @@ when the computer plays both sides or the game is over."
   (let ((ox (+ x (floor bw 4))) (oy (+ y (floor bh 3))) (ow (floor bw 2)) (oh (floor bh 3)))
     (%frame-rect img ox oy ow (max th oh) ink th)))
 
-(defun gw-draw-counter (img e u x y size &optional stacked)
-  "Draw unit U's counter, SIZE pixels square, at X, Y."
+(defun gw-side-colour (side)
+  "The background of SIDE's counters: its :colour."
+  (gg-colour (getf side :colour "#808080")))
+
+(defun gw-side-ink (side)
+  "The colour of the symbols and numbers on SIDE's counters: its :ink, or black or white, whichever shows."
+  (let ((ink (getf side :ink)))
+    (cond (ink (gg-colour ink))
+          ((> (%gw-brightness (gw-side-colour side)) 150) (rgb 20 20 20))
+          (t (rgb 245 240 225)))))
+
+(defun gw-draw-counter (img e u x y size &optional stacked (style :nato))
+  "Draw unit U's counter, SIZE pixels square, at X, Y, with a NATO symbol or (STYLE :PICTURES) a picture."
   (let* ((side (gg-side-spec e (gg-unit-side u)))
-         (bg (gg-colour (or (gg-unit-colour u) (getf side :colour))))
-         (ink (if (> (%gw-brightness bg) 150) (rgb 20 20 20) (rgb 245 240 225)))
-         (edge (%shade (gg-colour (getf side :colour)) 0.6))
+         (bg (gw-side-colour side))
+         (ink (gw-side-ink side))
+         (edge (%shade bg 0.6))
          (th (max 1 (floor size 16))))
     (when stacked (image-fill-rect img (+ x (* 2 th)) (- y (* 2 th)) size size (%shade bg 0.7))
           (%frame-rect img (+ x (* 2 th)) (- y (* 2 th)) size size edge th))
     (image-fill-rect img x y size size bg)
     (%frame-rect img x y size size edge th)
-    ;; the symbol, with its size above it
+    ;; the symbol (or picture), with its size above it
     (let* ((bw (floor (* size 0.56))) (bh (floor (* size 0.34))) (bx (+ x (floor (- size bw) 2))) (by (+ y (floor size 5))))
-      (gw-draw-symbol img (gg-get u :symbol :infantry) bx by bw bh ink)
+      (unless (and (eq style :pictures)
+                   (gw-draw-picture img (gg-get u :picture (gg-get u :symbol :infantry))
+                                    (+ x (floor (* size 0.22))) (+ y (floor (* size 0.2))) (floor (* size 0.66)) (floor (* size 0.42))
+                                    ink (%gw-mix ink bg 0.55)))
+        (gw-draw-symbol img (gg-get u :symbol :infantry) bx by bw bh ink))
       (let ((n (count #\I (gg-unit-size u))) (k (max 1 (floor size 24))))
         (dotimes (i n)
           (image-fill-rect img (+ x (floor size 2) (* (- (* 2 i) (- n 1)) k 2) (- (floor k 2))) (+ y (* 2 th)) k (* 2 k) ink))))
@@ -507,7 +615,7 @@ when the computer plays both sides or the game is over."
                       (let* ((top (if (member (gw-selected w) shown) (gw-selected w) (car shown)))
                              (size (floor (* 0.74 (min (sw square) (sh square))))))
                         (gw-draw-counter img e top (+ (sx square) (floor (- (sw square) size) 2)) (+ (sy square) (floor (- (sh square) size) 2) (floor size 12))
-                                         size (cdr shown)))))))))
+                                         size (cdr shown) (gw-current-style w)))))))))
           ;; objectives: a disc in the colours of the side holding it
           (maphash (lambda (square o) (declare (ignore o))
                      (let* ((spec (gg-side-spec e (gg-control e square))) (r (* m 0.14)))
@@ -536,6 +644,11 @@ when the computer plays both sides or the game is over."
 
 ;;; ---- the map in text ------------------------------------------------------------------------------------------
 
+(defparameter *gw-text-pictures*
+  '((:infantry . "♟") (:horse . "♞") (:artillery . "¤") (:armor . "■") (:mech . "▪") (:recon . "◦")
+    (:antitank . "⊥") (:engineer . "Ψ") (:hq . "♜"))
+  "The characters standing for the pictures in text.")
+
 (defparameter *gw-text-symbols*
   '((:infantry . "X") (:mech . "X") (:horse . "/") (:recon . "/") (:armor . "O") (:artillery . "o")
     (:antitank . "^") (:engineer . "E") (:hq . "*")))
@@ -558,11 +671,12 @@ when the computer plays both sides or the game is over."
     (if shown
         (let* ((u (if (member (gw-selected w) shown) (gw-selected w) (car shown)))
                (side (gg-side-spec e (gg-unit-side u)))
-               (sym (or (cdr (assoc (gg-get u :symbol :infantry) *gw-text-symbols*)) "X"))
+               (sym (or (and (eq (gw-current-style w) :pictures)
+                             (cdr (assoc (gg-get u :picture (gg-get u :symbol :infantry)) *gw-text-pictures*)))
+                        (cdr (assoc (gg-get u :symbol :infantry) *gw-text-symbols*)) "X"))
                (vals (format nil "~D-~D" (gg-attack u) (gg-defense u)))
                (more (if (cdr shown) "+" " ")))
-          (setq bg (gg-colour (or (gg-unit-colour u) (getf side :colour)))
-                fg (if (> (%gw-brightness bg) 150) (rgb 10 10 10) (rgb 250 246 232)) attr +bold+)
+          (setq bg (gw-side-colour side) fg (gw-side-ink side) attr +bold+)
           (setq lines (if (= sh 1)
                           (list (%gw-pad (format nil "~A~D~D" sym (min 9 (gg-attack u)) (min 9 (gg-defense u))) sw))
                           (list (%gw-pad (format nil "~A~A" sym (gg-unit-name u)) sw)
@@ -729,6 +843,7 @@ when the computer plays both sides or the game is over."
               (setq col (game-button w screen ix iy r col "End phase" :end-phase limit))
               (progn (setq col (game-button w screen ix iy r col "Faster" :faster limit))
                      (setq col (game-button w screen ix iy r col "Slower" :slower limit)))))
+        (setq col (game-button w screen ix iy r col (if (eq (gw-current-style w) :pictures) "NATO" "Icons") :style limit))
         (setq col (game-button w screen ix iy r col "Help" :help limit))
         (game-button w screen ix iy r col "New" :new limit)))))
 

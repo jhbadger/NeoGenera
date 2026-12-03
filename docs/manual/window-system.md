@@ -371,8 +371,9 @@ stacking, a combat results table, supply, fog of war and victory points for the 
 against the computer, two players at one screen, or watch the computer play itself. The first battle is **Cowpens**
 (South Carolina, 17 January 1781): Morgan's riflemen and militia fire their two volleys and fall back behind the
 Continentals on the rise while Tarleton's tired men attack, and Washington's horse waits out of sight. In kitty and
-Ghostty the map is a picture with NATO symbols on the counters; elsewhere it is drawn in coloured text, each square four
-cells by two (three by one when space is short), a counter showing its symbol, name and attack-defence.
+Ghostty the map is a picture, the counters showing NATO symbols or (`P`) little pictures: soldiers, a horse and rider, a
+cannon, a tank, a flag for a headquarters; elsewhere it is drawn in coloured text, each square four
+cells by two (three by one when space is short), a counter showing its symbol, name and attack-defence. Every counter is in its side's colours (in Cowpens, red for the British and blue for the Americans), which a scenario sets with `:colour` and `:ink` in its `:sides`.
 
 Each turn every side moves, then fights. A square has eight neighbours; a diagonal step costs half as much again (not
 along a road), and entering an enemy unit's zone of control stops a unit. To attack, click an enemy square next to your
@@ -390,6 +391,7 @@ them.
 | `A` | `[Attack]` | make the attack planned |
 | Escape | right button, `[Cancel]` | drop the chosen unit or the attack |
 | Enter / Escape | `[Advance]` / `[Stay]` | take the square the defenders left, or not |
+| `P` | `[Icons]` / `[NATO]` | counters with pictures (in text: ♟ soldiers, ♞ horse, ¤ guns, ♜ headquarters) or NATO symbols |
 | `+` `-` | `[Faster]` `[Slower]` | how fast the computer plays |
 | `H` | `[Help]` | the rules and the battle's own page |
 | `N` | `[New]` | back to the choice of battle |
@@ -399,7 +401,9 @@ Grognard is a framework for more battles. A scenario is one `define-grognard-sce
 `~` water, and any a battle adds with `:legend` and `:terrain`), roads by waypoints, objectives, the sides and their supply
 edges, the units (attack, defence, movement, steps, where they start or when they arrive), and its own rules as hook
 functions: `:on-turn`, `:combat-shifts`, `:can-support`, `:victory`, `:ai-score` for the computer player and more (listed
-in `lisp/ui/87-grognard.lisp`). The engine (`gg-new-engine`, `gg-move`, `gg-resolve`...) and the computer player
+in `lisp/ui/87-grognard.lisp`). `:style :pictures` starts a battle with pictures rather than NATO symbols, and a unit type's
+`:picture` chooses its picture (`:infantry`, `:horse`, `:artillery`, `:armor`, `:mech`, `:recon`, `:antitank`, `:engineer`,
+`:hq`). The engine (`gg-new-engine`, `gg-move`, `gg-resolve`...) and the computer player
 (`gg-make-ai`, `gg-play-out`) need no window, so a battle can be balanced by playing it against itself.
 
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`

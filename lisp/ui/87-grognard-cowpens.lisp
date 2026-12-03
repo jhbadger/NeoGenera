@@ -98,9 +98,8 @@ the horse waits behind the second rise until the British are worn out; the Briti
             (+ (- sc (* 1.2 (gg-distance s (gg-parse "0706"))))
                (if (some (lambda (n) (gg-at e n :am)) (gg-neighbours s)) 7 0))))))
 
-(defun %cowpens-unit (id side kind a d m square long colour formation &rest more)
-  (append (list :id id :side side :type kind :size "II" :a a :d d :m m :sq square :long long :colour colour
-                :formation formation)
+(defun %cowpens-unit (id side kind a d m square long formation &rest more)
+  (append (list :id id :side side :type kind :size "II" :a a :d d :m m :sq square :long long :formation formation)
           more))
 
 (define-grognard-scenario cowpens
@@ -159,45 +158,45 @@ the horse waits behind the second rise until the British are worn out; the Briti
   :units (list
           ;; Morgan's army: the riflemen in front, Pickens's militia behind them, the Continentals on the rise, and
           ;; the horse in reserve
-          (%cowpens-unit :rif1 :am :rifles 3 2 4 "0511" "McDowell's North Carolina riflemen" "#5e6a3a" "Skirmishers"
+          (%cowpens-unit :rif1 :am :rifles 3 2 4 "0511" "McDowell's North Carolina riflemen" "Skirmishers"
                          :steps 1 :range 2 :name "MCDWL" :size "I")
-          (%cowpens-unit :rif2 :am :rifles 3 2 4 "0911" "Cunningham's Georgia riflemen" "#5e6a3a" "Skirmishers"
+          (%cowpens-unit :rif2 :am :rifles 3 2 4 "0911" "Cunningham's Georgia riflemen" "Skirmishers"
                          :steps 1 :range 2 :name "CNNGHM" :size "I")
-          (%cowpens-unit :mil1 :am :militia 2 2 3 "0409" "South Carolina militia" "#7a6a4a" "Pickens's militia"
+          (%cowpens-unit :mil1 :am :militia 2 2 3 "0409" "South Carolina militia" "Pickens's militia"
                          :range 1 :name "SC MIL")
-          (%cowpens-unit :mil2 :am :militia 2 2 3 "0709" "Pickens's own men" "#7a6a4a" "Pickens's militia"
+          (%cowpens-unit :mil2 :am :militia 2 2 3 "0709" "Pickens's own men" "Pickens's militia"
                          :range 1 :name "PICKNS")
-          (%cowpens-unit :mil3 :am :militia 2 2 3 "1009" "North Carolina and Georgia militia" "#7a6a4a"
+          (%cowpens-unit :mil3 :am :militia 2 2 3 "1009" "North Carolina and Georgia militia"
                          "Pickens's militia" :range 1 :name "NC MIL")
-          (%cowpens-unit :va1 :am :line 4 4 3 "0506" "Virginia militia, old Continentals: Triplett's" "#4a5e8a"
+          (%cowpens-unit :va1 :am :line 4 4 3 "0506" "Virginia militia, old Continentals: Triplett's"
                          "Howard's line" :name "TRPLT")
-          (%cowpens-unit :md :am :line 5 4 3 "0706" "The Maryland Continentals under Howard" "#2e4a86" "Howard's line"
+          (%cowpens-unit :md :am :line 5 4 3 "0706" "The Maryland Continentals under Howard" "Howard's line"
                          :steps 3 :name "MD" :vp 2 :posture (list :attack *cowpens-turn-about*))
-          (%cowpens-unit :de :am :line 5 4 3 "0806" "The Delaware Continentals under Kirkwood" "#2e4a86"
+          (%cowpens-unit :de :am :line 5 4 3 "0806" "The Delaware Continentals under Kirkwood"
                          "Howard's line" :name "DE" :posture (list :attack *cowpens-turn-about*))
-          (%cowpens-unit :va2 :am :line 4 4 3 "1006" "Virginia militia, old Continentals: Tate's" "#4a5e8a"
+          (%cowpens-unit :va2 :am :line 4 4 3 "1006" "Virginia militia, old Continentals: Tate's"
                          "Howard's line" :name "TATE")
-          (%cowpens-unit :wash :am :dragoons 5 3 6 "0702" "William Washington's Continental dragoons" "#e0d8c0"
+          (%cowpens-unit :wash :am :dragoons 5 3 6 "0702" "William Washington's Continental dragoons"
                          "Washington's horse" :name "WASHTN" :posture (list :attack *cowpens-worn*))
-          (%cowpens-unit :mccall :am :dragoons 4 2 6 "0602" "McCall's mounted militia" "#e0d8c0" "Washington's horse"
+          (%cowpens-unit :mccall :am :dragoons 4 2 6 "0602" "McCall's mounted militia" "Washington's horse"
                          :name "MCCALL" :posture (list :attack *cowpens-worn*))
-          (%cowpens-unit :morgan :am :hq 0 1 5 "0705" "Daniel Morgan" "#2e4a86" "Morgan" :steps 1 :vp 4 :size ""
+          (%cowpens-unit :morgan :am :hq 0 1 5 "0705" "Daniel Morgan" "Morgan" :steps 1 :vp 4 :size ""
                          :name "MORGAN")
           ;; Tarleton's army
-          (%cowpens-unit :drag1 :br :dragoons 5 3 6 "0313" "British Legion dragoons" "#2a5a3a" "The Legion" :name "LEG DR")
-          (%cowpens-unit :drag2 :br :dragoons 5 3 6 "1113" "British Legion dragoons" "#2a5a3a" "The Legion" :name "LEG DR")
-          (%cowpens-unit :lgd17 :br :dragoons 4 3 6 "0714" "17th Light Dragoons" "#b02a24" "The Legion" :name "17 LD"
+          (%cowpens-unit :drag1 :br :dragoons 5 3 6 "0313" "British Legion dragoons" "The Legion" :name "LEG DR")
+          (%cowpens-unit :drag2 :br :dragoons 5 3 6 "1113" "British Legion dragoons" "The Legion" :name "LEG DR")
+          (%cowpens-unit :lgd17 :br :dragoons 4 3 6 "0714" "17th Light Dragoons" "The Legion" :name "17 LD"
                          :size "I")
-          (%cowpens-unit :light :br :light 4 3 4 "0413" "Light infantry companies" "#b02a24" "The line" :name "LIGHT")
-          (%cowpens-unit :legion :br :line 4 3 3 "0613" "British Legion infantry" "#2a5a3a" "The line" :name "LEG INF")
-          (%cowpens-unit :fus7 :br :line 4 3 3 "0913" "7th Foot, the Fusiliers" "#b02a24" "The line" :steps 3 :name "7TH")
-          (%cowpens-unit :gun1 :br :gun 3 1 3 "0713" "A three-pounder" "#3a3a5a" "The guns" :steps 1 :range 2 :vp 2
+          (%cowpens-unit :light :br :light 4 3 4 "0413" "Light infantry companies" "The line" :name "LIGHT")
+          (%cowpens-unit :legion :br :line 4 3 3 "0613" "British Legion infantry" "The line" :name "LEG INF")
+          (%cowpens-unit :fus7 :br :line 4 3 3 "0913" "7th Foot, the Fusiliers" "The line" :steps 3 :name "7TH")
+          (%cowpens-unit :gun1 :br :gun 3 1 3 "0713" "A three-pounder" "The guns" :steps 1 :range 2 :vp 2
                          :name "GUN 1" :size "")
-          (%cowpens-unit :gun2 :br :gun 3 1 3 "0813" "A three-pounder" "#3a3a5a" "The guns" :steps 1 :range 2 :vp 2
+          (%cowpens-unit :gun2 :br :gun 3 1 3 "0813" "A three-pounder" "The guns" :steps 1 :range 2 :vp 2
                          :name "GUN 2" :size "")
-          (%cowpens-unit :hl71 :br :line 5 4 3 "0814" "1st Battalion, 71st Highlanders (Fraser's)" "#a43a2e"
+          (%cowpens-unit :hl71 :br :line 5 4 3 "0814" "1st Battalion, 71st Highlanders (Fraser's)"
                          "The reserve" :steps 3 :name "71ST" :release 3)
-          (%cowpens-unit :tarleton :br :dragoons 3 2 6 "0714" "Banastre Tarleton" "#2a5a3a" "Tarleton" :steps 1 :vp 4
+          (%cowpens-unit :tarleton :br :dragoons 3 2 6 "0714" "Banastre Tarleton" "Tarleton" :steps 1 :vp 4
                          :size "" :name "TARLTN"))
   :help '("THE FIELD. The Americans move first. A cattle pasture with scattered trees, wet ravines on both flanks (no horses), and two low rises: the Continentals on the first, and Washington's horse out of sight behind the second. Units are seen within 2 squares, 1 among the trees. Eight turns of ten minutes from seven in the morning."
           "VOLLEYS. Riflemen (range 2) and militia (range 1) don't attack: like guns they fire into attacks and into the British attacks on anyone near them, and can't be hurt firing. Each has 2 volleys. At the start of the American turn, one within 2 squares of Morgan and not next to a British unit loads again. Up to 2 fire into each British attack."

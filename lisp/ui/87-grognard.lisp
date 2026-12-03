@@ -160,7 +160,8 @@
   '((:road :name "Road" :colour "#d8c8a0" :edge "#4a3a28" :width 2 :cost (:foot 0.5 :track 0.5 :wheel 0.5))
     (:trail :name "Trail" :colour "#c8b088" :edge "#6a5438" :width 1 :cost (:foot 1 :track 1 :wheel 1))))
 
-;;; Unit types: :symbol (how the counter is drawn), :move (movement class), :zoc (NIL: no zone of control),
+;;; Unit types: :symbol (the NATO symbol on the counter), :picture (what it shows in the :pictures style, if not the
+;;; picture of its symbol: :infantry :horse :artillery :armor :mech :recon :antitank :engineer :hq), :move (movement class), :zoc (NIL: no zone of control),
 ;;; :support (fires into fights within its range instead of attacking), :armor (gains a column attacking into open
 ;;; ground), :at (cancels that), :spot (how far it sees), :stack (how much of the stacking limit it takes), :fate
 ;;; (what the log says when it is lost).  A scenario adds or changes types with :UNIT-TYPES.
@@ -209,9 +210,16 @@
 ;;;   :turn-name (turn)                    -> (values date time)
 ;;;   :unit-notes (e unit)                 -> lines the info panel adds about a unit (ammunition left...)
 
+;;; A scenario's :SIDES is a list of plists, one a side:
+;;;   :id        a keyword (:br)                  :name, :adj  "British", "British"
+;;;   :colour    the background of its counters   :ink  the colour of the symbols and numbers on them
+;;;   :posture   :attack or :defend, for the computer player
+;;;   :about     what the side is trying to do
+;;; Every counter of a side has its colours, so the two sides are told apart at a glance.
+
 (defstruct gg-scenario
   id title subtitle intro sides order (turns 10) (stack 2) fog (defensive-fire 2) (step-vp 0)
-  legend terrain map roads labels objectives supply unit-types units help hooks (crt nil))
+  legend terrain map roads labels objectives supply unit-types units help hooks (crt nil) (style :nato))
 
 (defvar *gg-scenarios* nil "Scenarios, in the order they were defined.")
 
@@ -278,10 +286,10 @@
 ;;;   :vp        what destroying it is worth to the enemy
 ;;;   :release   the turn it may first move and attack
 ;;;   :posture   :attack or :defend for the computer player, or (:attack 6), from turn 6
-;;;   :colour    the counter's colour; :formation, the division (or whatever) it belongs to
+;;;   :formation the division (or whatever) it belongs to
 
 (defstruct gg-unit
-  id name long side kind type spec size formation colour max-steps steps range max-mp
+  id name long side kind type spec size formation max-steps steps range max-mp
   square status arrive entry (mp 0) moved attacked fired dfired oos seen started)
 
 (defun gg-get (u key &optional default)
@@ -385,7 +393,7 @@
                               :side (getf spec :side) :kind kind
                               :type (cdr (or (assoc kind (gg-engine-types e)) (assoc :infantry (gg-engine-types e))))
                               :spec spec :size (getf spec :size "") :formation (getf spec :formation "")
-                              :colour (getf spec :colour) :max-steps (getf spec :steps 2) :steps (getf spec :steps 2)
+                              :max-steps (getf spec :steps 2) :steps (getf spec :steps 2)
                               :range (getf spec :range 0) :max-mp (getf spec :m 4))))
         (setf (gg-unit-long u) (getf spec :long (gg-unit-name u)))
         (if (getf spec :sq)
