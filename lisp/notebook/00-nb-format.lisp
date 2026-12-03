@@ -180,7 +180,7 @@ string of a backtick fence cannot itself contain a backtick."
 
 (defun write-notebook (path cells)
   "Write the list of cells CELLS to the notebook file PATH."
-  (let ((text (notebook-string cells)))
+  (let ((text (notebook-string (nb-externalize-cells path cells))))   ; pictures in results become PNG files beside the notebook
     (write-file-lines path (if (string= text "") nil (split-lines text)))
     path))
 

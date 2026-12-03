@@ -17,6 +17,14 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **Notebook graphics survive saving, reloading and export.** A picture in a result (`graph-histogram`, `draw-image` ...) was lost
+  when a notebook was saved (the file got the placeholder characters of the picture). Now each picture is written as a PNG beside
+  the notebook (`demo.md` -> `demo_files/img-....png`, found again by its pixels, stale ones deleted on save), the saved result keeps
+  a `![](demo_files/....png#row/rows/cols)` line for every row of it with the text beside the row, and opening the notebook reads
+  them back. HTML export embeds the picture in the page and PDF export embeds it as an image (`write-pdf` can now place pictures,
+  with text beside their rows). New `lisp/notebook/02-nb-png.lisp`: a PNG writer and reader in Lisp (fixed-Huffman deflate with run
+  matching, so flat graphs are a few KB; reads its own files and uncompressed PNGs) and base64; `03-nb-figures.lisp`: the markers.
+
 * **Named notebook cells.** `C-c C-s` names a code cell (the header shows `name: totals`); the name is saved as an attribute of the
   cell's fence (`name=totals`). `(cell-value :totals)` (or `"totals"`) gives a later cell the value of the named cell however the
   cells are moved or re-run, and a named cell that has not run in this session is run first, with the cells it uses, so a reloaded

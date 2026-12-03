@@ -52,11 +52,13 @@
     (setf (buffer-mode b) (if (eq (nbc-kind cell) :markdown) 'text-mode (%nb-mode-for (nbc-lang cell))))
     b))
 
-(defun %nb-wrap-cell (cell)
+(defun %nb-wrap-cell (cell &optional dir)
+  "A wrapper for CELL.  DIR is the directory of the notebook file: the pictures a saved result refers to are read from there."
   (let ((x (%make-nbx :cell cell :buffer (%nb-make-buffer cell))))
     (when (nbc-output cell)
-      (let ((o (nbx-obuf x)))
-        (ob-write o (nbc-output cell) :normal nil)
+      (let ((live (%nb-live-output (nbc-output cell) dir)))
+        (setf (nbc-output cell) live)
+        (nb-load-output (nbx-obuf x) live dir)
         (setf (nbx-state x) :saved)))
     x))
 
@@ -89,7 +91,8 @@
 
 (defun nb-set-cells (nb cells)
   "Make CELLS (a list of NB-CELLs) the contents of notebook window NB."
-  (setf (nb-cells nb) (mapcar #'%nb-wrap-cell (or cells (list (make-code-cell "" "lisp")))))
+  (setf (nb-cells nb) (let ((dir (and (nb-path nb) (path-directory (nb-path nb)))))
+                       (mapcar (lambda (c) (%nb-wrap-cell c dir)) (or cells (list (make-code-cell "" "lisp"))))))
   (setf (nb-dirty nb) nil)
   (nb-select nb 0)
   nb)
@@ -119,7 +122,7 @@
   "The plain text held in output buffer OB (trailing blank lines dropped)."
   (let ((lines nil))
     (dolist (l (reverse (ob-rlines ob)))
-      (setq lines (cons (apply #'%string-concat (mapcar #'seg-text (reverse (oline-rsegs l)))) lines)))
+      (setq lines (cons (apply #'%string-concat (mapcar #'%nb-seg-text (reverse (oline-rsegs l)))) lines)))
     (loop (if (and lines (= (length (car lines)) 0)) (setq lines (cdr lines)) (return)))
     (join-lines (reverse lines))))
 

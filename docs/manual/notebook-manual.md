@@ -189,6 +189,24 @@ A fence is three or more backticks, closed by a line of at least as many, so a c
 written with a longer fence. Saving normalises the layout (one blank line between cells), and reading what was saved gives the
 same cells back. The functions are `read-notebook`, `write-notebook`, `parse-notebook` and `notebook-string`.
 
+## Pictures in results
+
+A cell that draws a graph or an image (`graph-histogram`, `graph-scatter`, `draw-image` ...) shows it in the result, in a terminal
+that can show images. When you save the notebook, each picture is written as a PNG file in a folder beside the notebook, named
+after it: `demo.md` gets `demo_files/`. In the saved result a row of the picture becomes a line such as
+
+```
+4 ![](demo_files/img-DFAC63CC-400x200.png#0/10/40)
+```
+
+with any text that stood beside the row, here a label of the y axis, kept in front of it. Opening the notebook reads the files back,
+so the picture is there again, and the HTML and PDF exports contain it (inline in the page; as an image in the PDF).
+
+Keep the folder with the notebook when you move or copy it. A saved picture whose file is missing shows as its marker line, and an
+export says `picture not available`, but nothing else is lost; run the cell again to draw it. Saving deletes the `img-*.png` files
+of the notebook's folder that no result refers to any more, and `C-x C-w` (save as) writes the pictures beside the new name. The
+files are ordinary PNGs that any viewer opens.
+
 ## Tangling and exporting
 
 `C-c C-w` asks for a format (`html`, `pdf`, or a language) and writes the file next to the notebook's own, so `demo.md` gives
@@ -196,7 +214,7 @@ same cells back. The functions are `read-notebook`, `write-notebook`, `parse-not
 `:export-notebook demo.md html` does the same.
 
 * **`html`** writes a standalone page with the commentary rendered, the code in boxes labelled with their language, and the
-  results below them.
+  results below them, pictures included.
 * **`pdf`** writes the whole notebook as a PDF.
 * **A language** (`lisp`, `c`, `pascal`, `prolog`, `forth`, `fortran`, `oberon` or `asm`) **tangles**: the code cells of that
   language are written in order to a source file (`demo.lisp`, `demo.c`, ...), separated by blank lines, with the commentary
@@ -208,6 +226,7 @@ and `notebook->pdf` give the pieces. All take the list of cells that `read-noteb
 
 ## Limits
 
-* Results are saved to the file as text; what a value looked like as a presentation (and any image) is not kept.
+* Results are saved to the file as text, with pictures as PNG files beside it (see below); what a value looked like as a
+  presentation, such as its colours, is not kept, and a reloaded result is plain text and pictures.
 * Run All gives Lisp cells a fresh package; the definitions of the other languages stay in the world between runs.
 * A cell runs to completion; a long computation cannot be interrupted from the notebook.

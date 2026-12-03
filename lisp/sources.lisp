@@ -178,6 +178,8 @@
     "lisp/bio/50-present.lisp"
     "lisp/bio/60-workflows.lisp"
     "lisp/notebook/00-nb-format.lisp"
+    "lisp/notebook/02-nb-png.lisp"
+    "lisp/notebook/03-nb-figures.lisp"
     "lisp/notebook/05-nb-source.lisp"
     "lisp/notebook/10-nb-window.lisp"
     "lisp/notebook/15-nb-languages.lisp"

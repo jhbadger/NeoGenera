@@ -46,44 +46,88 @@ each saved result an (:example text \"output\")."
       (if (eq (nbc-kind c) :markdown)
           (dolist (n (markdown->nodes (nbc-source c))) (setq nodes (cons n nodes)))
           (progn (setq nodes (cons (list :example (nbc-source c) (nbc-lang c)) nodes))
-                 (when (nbc-output c) (setq nodes (cons (list :example (nbc-output c) "output") nodes))))))
+                 (when (nbc-output c)
+                   (setq nodes (cons (if (search "![](" (nbc-output c)) (list :nb-output (nbc-output c)) (list :example (nbc-output c) "output")) nodes))))))
     (nreverse nodes)))
 
 (defparameter *notebook-html-style*
   "pre.cell{background:#f6f6f0;border-left:4px solid #5b7fa6}pre.output{background:#fff;border-left:4px solid #bbb;color:#333;margin-top:-.4em}
-pre.cell,pre.output{padding:.6em .8em;overflow-x:auto}.lang{font:75% sans-serif;color:#668;margin:1em 0 0}")
+pre.cell,pre.output{padding:.6em .8em;overflow-x:auto}.lang{font:75% sans-serif;color:#668;margin:1em 0 0}
+.figure{display:flex;align-items:flex-start;margin:.4em 0}.figure img{display:block;max-width:100%}
+pre.axis{margin:0;padding:0 .4em;background:none;border:0;font-size:12px;text-align:right}")
+
+(defvar *nb-export-dir* nil "The directory of the notebook file being exported: the pictures its results name are read from there.")
+
+(defun %nb-figure-html (ref rows cols prefixes suffixes)
+  (declare (ignore cols))
+  (let ((img (nb-resolve-image ref *nb-export-dir*)))
+    (if (null img)
+        (format nil "<pre class=\"output\"><code>[picture not available: ~A]</code></pre>~%" (html-escape ref))
+        (let ((line (/ (image-height img) (max 1 rows))))
+          (format nil "<div class=\"figure\"><pre class=\"axis\" style=\"line-height:~Apx\">~A</pre><img alt=\"graph\" width=\"~D\" height=\"~D\" src=\"data:image/png;base64,~A\"><pre class=\"axis\" style=\"line-height:~Apx\">~A</pre></div>~%"
+                  line (html-escape (%join-strings (mapcar (lambda (p) (if (string= p "") " " p)) prefixes) (string #\Newline)))
+                  (image-width img) (image-height img) (base64-encode-bytes (png-encode-image img))
+                  line (html-escape (%join-strings (mapcar (lambda (p) (if (string= p "") " " p)) suffixes) (string #\Newline))))))))
+
+(defun %nb-output-html (text)
+  "HTML for the saved result TEXT: its lines in a box, its pictures (embedded in the page) between them."
+  (let ((out (make-string-output-stream)) (lines nil))
+    (flet ((flush () (when lines
+                       (format out "<pre class=\"output\"><code>~A</code></pre>~%" (html-escape (join-lines (reverse lines))))
+                       (setq lines nil))))
+      (dolist (item (nb-output-items text))
+        (if (eq (car item) :text)
+            (setq lines (cons (cadr item) lines))
+            (progn (flush) (write-string (apply #'%nb-figure-html (cdr item)) out))))
+      (flush))
+    (get-output-stream-string out)))
 
 (defun %nb-node-html (n)
+  (if (eq (car n) :nb-output)
+      (%nb-output-html (cadr n))
+      (%nb-node-html-1 n)))
+
+(defun %nb-node-html-1 (n)
   (if (and (eq (car n) :example) (caddr n))
       (if (string= (caddr n) "output")
           (format nil "<pre class=\"output\"><code>~A</code></pre>~%" (html-escape (cadr n)))
           (format nil "<p class=\"lang\">~A</p>~%<pre class=\"cell\"><code>~A</code></pre>~%" (html-escape (caddr n)) (html-escape (cadr n))))
       (nodes->html (list n))))
 
-(defun notebook->html (cells)
-  "A standalone HTML page showing the notebook CELLS."
-  (let ((title (notebook-title cells)))
+(defun notebook->html (cells &optional dir)
+  "A standalone HTML page showing the notebook CELLS.  DIR is the directory of the notebook file (where the pictures of its
+results are read from, if they are not in memory); the pictures are embedded in the page."
+  (let ((title (notebook-title cells)) (*nb-export-dir* (or dir *nb-export-dir*)))
     (format nil "<!DOCTYPE html>~%<html lang=\"en\"><head><meta charset=\"utf-8\"><title>~A</title><style>~A~A</style></head><body>~%~A</body></html>~%"
             (html-escape title) *html-style* *notebook-html-style*
             (apply #'%string-concat (mapcar #'%nb-node-html (notebook->nodes cells))))))
 
-(defun notebook->pdf-lines (cells &optional (width 90))
-  "The lines (style . text) of the notebook CELLS for WRITE-PDF."
-  (let ((lines (list (cons :title (notebook-title cells)) (cons :blank ""))))
+(defun notebook->pdf-lines (cells &optional (width 90) dir)
+  "The lines (style . text) of the notebook CELLS for WRITE-PDF; a picture in a result is a line (:IMAGE image rows cols prefixes).
+DIR is the directory of the notebook file, where pictures not in memory are read from."
+  (let ((lines (list (cons :title (notebook-title cells)) (cons :blank ""))) (*nb-export-dir* (or dir *nb-export-dir*)))
     (dolist (c cells)
       (if (eq (nbc-kind c) :markdown)
-          (setq lines (append lines (nthcdr 2 (doc->lines (%make-doc :name :notebook :title "" :nodes (markdown->nodes (nbc-source c))) width))))
+          (setq lines (append lines (nthcdr 2 (doc->lines (%make-doc :name :notebook :title (notebook-title cells) :nodes (markdown->nodes (nbc-source c))) width))))
           (progn
             (dolist (l (split-lines (nbc-source c))) (setq lines (append lines (list (cons :code (%string-concat "    " l))))))
             (setq lines (append lines (list (cons :blank ""))))
             (when (nbc-output c)
-              (dolist (l (split-lines (nbc-output c))) (setq lines (append lines (list (cons :code (%string-concat "  > " l))))))
+              (dolist (item (nb-output-items (nbc-output c)))
+                (if (eq (car item) :text)
+                    (setq lines (append lines (list (cons :code (%string-concat "  > " (cadr item))))))
+                    (destructuring-bind (ref rows cols prefixes suffixes) (cdr item)
+                      (declare (ignore suffixes))
+                      (let ((img (nb-resolve-image ref *nb-export-dir*)))
+                        (setq lines (append lines (list (if img
+                                                            (cons :image (list img rows cols prefixes))
+                                                            (cons :code (format nil "  > [picture not available: ~A]" ref))))))))))
               (setq lines (append lines (list (cons :blank ""))))))))
     lines))
 
-(defun notebook->pdf (cells path)
-  "Write the notebook CELLS to PATH as a PDF file."
-  (write-pdf path (notebook->pdf-lines cells) (notebook-title cells)))
+(defun notebook->pdf (cells path &optional dir)
+  "Write the notebook CELLS to PATH as a PDF file (DIR: see NOTEBOOK->PDF-LINES)."
+  (write-pdf path (notebook->pdf-lines cells 90 dir) (notebook-title cells)))
 
 ;;; ---- files ------------------------------------------------------------------------------------------------------
 
@@ -98,8 +142,8 @@ pre.cell,pre.output{padding:.6em .8em;overflow-x:auto}.lang{font:75% sans-serif;
   "Write the notebook CELLS next to the notebook file PATH in FORMAT: \"html\", \"pdf\", or a notebook language to tangle
 (\"lisp\", \"c\", ...).  Returns the file written."
   (let ((format (string-downcase format)) (title (notebook-title cells)))
-    (cond ((string= format "html") (write-text-file (%nb-sibling-path path ".html") (notebook->html cells)))
-          ((string= format "pdf") (notebook->pdf cells (%nb-sibling-path path ".pdf")))
+    (cond ((string= format "html") (write-text-file (%nb-sibling-path path ".html") (notebook->html cells (path-directory path))))
+          ((string= format "pdf") (notebook->pdf cells (%nb-sibling-path path ".pdf") (path-directory path)))
           ((notebook-file-type format)
            (write-text-file (%nb-sibling-path path (notebook-file-type format))
                             (tangle-notebook cells :language format :comments comments :title title)))
