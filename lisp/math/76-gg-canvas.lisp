@@ -318,11 +318,28 @@ starting U0 pixels along the text, the text direction (CA, -SA) -- cos and sin o
       (:text (destructuring-bind (x y string size color anchor bold angle) (cdr it)
                (when color (%gr-text img x y string size color anchor bold angle clip)))))))
 
-(defun gg-raster (canvas)
-  "Replay the display list of CANVAS onto a new IMAGE and return it."
+(defun %gg-scale-item (item s)
+  "ITEM of a display list ((clip . drawing)) with every length multiplied by S: positions, sizes, line widths, dashes and the clip."
+  (flet ((pts (l) (mapcar (lambda (p) (cons (* s (car p)) (* s (cdr p)))) l)))
+    (let ((clip (car item)) (it (cdr item)))
+      (cons (and clip (mapcar (lambda (v) (* s v)) clip))
+            (ecase (car it)
+              (:rect (destructuring-bind (x y w h fill stroke sw) (cdr it) (list :rect (* s x) (* s y) (* s w) (* s h) fill stroke (* s sw))))
+              (:line (destructuring-bind (x0 y0 x1 y1 color width dash) (cdr it)
+                       (list :line (* s x0) (* s y0) (* s x1) (* s y1) color (* s width) (and dash (mapcar (lambda (d) (* s d)) dash)))))
+              (:polyline (destructuring-bind (points color width dash) (cdr it)
+                           (list :polyline (pts points) color (* s width) (and dash (mapcar (lambda (d) (* s d)) dash)))))
+              (:polygon (destructuring-bind (points fill stroke sw) (cdr it) (list :polygon (pts points) fill stroke (* s sw))))
+              (:circle (destructuring-bind (cx cy r fill stroke sw) (cdr it) (list :circle (* s cx) (* s cy) (* s r) fill stroke (* s sw))))
+              (:text (destructuring-bind (x y string size color anchor bold angle) (cdr it)
+                       (list :text (* s x) (* s y) string (* s size) color anchor bold angle))))))))
+
+(defun gg-raster (canvas &key (scale 1))
+  "Replay the display list of CANVAS onto a new IMAGE and return it.  With SCALE other than 1 the picture is SCALE times as large in each
+direction (lines, points and text grow with it, so the plot looks the same, only sharper and bigger)."
   (let* ((bg (or (gcanvas-background canvas) (rgb 255 255 255)))
-         (img (make-image (max 1 (round (gcanvas-width canvas))) (max 1 (round (gcanvas-height canvas))) bg)))
-    (dolist (item (reverse (gcanvas-items canvas))) (%gr-item img bg item))
+         (img (make-image (max 1 (round (* scale (gcanvas-width canvas)))) (max 1 (round (* scale (gcanvas-height canvas)))) bg)))
+    (dolist (item (reverse (gcanvas-items canvas))) (%gr-item img bg (if (= scale 1) item (%gg-scale-item item scale))))
     img))
 
 ;;; ---- the SVG renderer ----------------------------------------------------------------------------------------------------

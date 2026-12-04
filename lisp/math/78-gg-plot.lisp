@@ -155,7 +155,7 @@ the interquartile range, and the points beyond as dots.  Parameters :width (0.75
 (defun ggtitle (title &optional subtitle) "Set the plot title (and subtitle)." (if subtitle (labs :title title :subtitle subtitle) (labs :title title)))
 
 (defun theme (&rest keys)
-  "Adjust the theme: :base-size (text size, 11) :legend-position (:right :bottom :top :none) :panel-background :panel-border
+  "Adjust the theme: :base-size (text size, 15) :legend-position (:right :bottom :top :none) :panel-background :panel-border
 :grid-major :grid-minor :axis-line :background :text-colour :strip-background (colours or NIL for none)."
   (%make-ggtheme (loop for (k v) on keys by #'cddr append (list k v))))
 (defun guides (&rest keys)
@@ -179,7 +179,7 @@ the interquartile range, and the points beyond as dots.  Parameters :width (0.75
               (:bw (list :background "white" :panel-background "white" :panel-border "grey20" :grid-major "grey92" :grid-minor nil :axis-line nil :axis-ticks "grey20" :text-colour "grey30" :strip-background "grey85" :strip-text "grey10"))
               (:classic (list :background "white" :panel-background "white" :panel-border nil :grid-major nil :grid-minor nil :axis-line "black" :axis-ticks "black" :text-colour "grey20" :strip-background nil :strip-text "black"))
               (:dark (list :background "grey15" :panel-background "grey20" :panel-border nil :grid-major "grey30" :grid-minor nil :axis-line nil :axis-ticks "grey70" :text-colour "grey85" :strip-background "grey35" :strip-text "grey90")))))
-    (%gg-merge-plist (append (list :base-size 11 :legend-position :right) d) plist)))
+    (%gg-merge-plist (append (list :base-size 15 :legend-position :right) d) plist)))
 
 ;;; ---- evaluating aesthetics ------------------------------------------------------------------------------------------------
 

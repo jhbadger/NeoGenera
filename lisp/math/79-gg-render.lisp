@@ -599,24 +599,35 @@ neighbouring labels do not run into each other; on a continuous axis every label
 
 ;;; ---- output ---------------------------------------------------------------------------------------------------------------------
 
-(defun gg-render (plot &key width height)
-  "Draw PLOT as a picture of WIDTH x HEIGHT pixels and return it as a GRAPH (what the Listener and notebooks show as an image;
-GRAPH-IMAGE is the IMAGE)."
-  (multiple-value-bind (width height) (%gg-plot-size plot width height)
-  (let* ((img (gg-raster (gg-draw plot :width width :height height))))
-    (cl::%make-graph :kind :gg :image img :cols (ceiling width *cell-pixel-width*) :rows (ceiling height *cell-pixel-height*)
-                 :pcols (ceiling width *cell-pixel-width*) :prows (ceiling height *cell-pixel-height*) :text (format nil "~A" plot)))))
+(defparameter *gg-screen-cols* 76
+  "How many terminal cells wide a plot is shown on screen when no size is asked for (graph-pca and the other GRAPH-* plots are about this wide).")
+
+(defun %gg-auto-scale (width height)
+  "The factor by which a WIDTH x HEIGHT plot is enlarged to fill *GG-SCREEN-COLS* terminal cells (never below 1, never past 1600 x 1000 pixels)."
+  (max 1 (min (/ (* *gg-screen-cols* *cell-pixel-width*) width) (/ 1600.0 width) (/ 1000.0 height))))
+
+(defun gg-render (plot &key width height scale)
+  "Draw PLOT as a picture and return it as a GRAPH (what the Listener and notebooks show as an image; GRAPH-IMAGE is the IMAGE).
+WIDTH and HEIGHT are the size in pixels, SCALE a factor applied to both.  With none of them the plot is drawn at its own size
+(GG-SIZE, else 640 x 420) enlarged to about *GG-SCREEN-COLS* terminal cells wide, like the GRAPH-* plots, whatever the terminal's cell size."
+  (multiple-value-bind (w h) (%gg-plot-size plot width height)
+    (let* ((s (or scale (if (or width height) 1 (%gg-auto-scale w h))))
+           (img (gg-raster (gg-draw plot :width w :height h) :scale s))
+           (pw (image-width img)) (ph (image-height img)))
+      (cl::%make-graph :kind :gg :image img :cols (ceiling pw *cell-pixel-width*) :rows (ceiling ph *cell-pixel-height*)
+                       :pcols (ceiling pw *cell-pixel-width*) :prows (ceiling ph *cell-pixel-height*) :text (format nil "~A" plot)))))
 
 (defun gg-svg-string (plot &key width height)
   "PLOT as the text of an SVG document."
   (gg-svg (gg-draw plot :width width :height height)))
 
-(defun ggsave (path plot &key width height)
-  "Write PLOT to the file PATH: SVG (a scalable drawing) when the name ends in .svg, otherwise PNG.  Returns PATH."
+(defun ggsave (path plot &key width height (scale 1))
+  "Write PLOT to the file PATH: SVG (a scalable drawing) when the name ends in .svg, otherwise PNG of WIDTH x HEIGHT pixels (default the plot's
+size, 640 x 420) times SCALE.  Returns PATH."
   (let ((p (if (stringp path) path (princ-to-string path))))
     (if (and (>= (length p) 4) (string-equal (subseq p (- (length p) 4)) ".svg"))
         (with-open-file (s p :direction :output :if-exists :supersede) (write-string (gg-svg-string plot :width width :height height) s))
-        (cl::write-png-file p (graph-image (gg-render plot :width width :height height))))
+        (cl::write-png-file p (graph-image (gg-render plot :width width :height height :scale scale))))
     path))
 
 (defmethod print-object ((p ggplot) stream)

@@ -316,7 +316,7 @@
   ;; a plot returned to the Listener or a notebook cell is shown as an image (on a plain stream, printed as the image object)
   (let* ((p (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point)))
          (text (with-output-to-string (s) (is (present-graphically p s)))))
-    (is (search "#<IMAGE 640x420>" text))))
+    (is (search "#<IMAGE " text))))
 
 (deftest gg-outline-text
   ;; proportional metrics from the font's advances: Liberation Sans, as Helvetica/Arial (i 0.222 em, m 0.833 em, bold a little wider)
@@ -365,11 +365,19 @@
   (let ((b (gg-build (ggplot *gg-t-iris* (aes :x "Sepal.Length" :y "Petal.Length" :colour "Species" :size "Petal.Width") (geom-point) (guides :size :none)))))
     (is-equal 1 (length (%gg-legend-entries b)))
     (is-equal "Species" (glegend-title (first (%gg-legend-entries b)))))
-  ;; GG-SIZE is the plot's own size; arguments still win
+  ;; GG-SIZE is the plot's own size; arguments still win.  On screen (no size, no scale) the plot is enlarged to the width of the GRAPH-* plots
   (let ((p (gg+ (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point)) (gg-size 320 200))))
-    (is-equal 320 (image-width (graph-image (gg-render p))))
-    (is-equal 200 (image-height (graph-image (gg-render p))))
-    (is-equal 100 (image-width (graph-image (gg-render p :width 100)))))
+    (is-equal 320 (image-width (graph-image (gg-render p :scale 1))))
+    (is-equal 200 (image-height (graph-image (gg-render p :scale 1))))
+    (is-equal 100 (image-width (graph-image (gg-render p :width 100))))
+    (is-equal 640 (image-width (graph-image (gg-render p :scale 2))))
+    (let* ((g (gg-render p)) (s (%gg-auto-scale 320 200)))
+      (is (>= s 1))
+      (is-equal (round (* s 320)) (image-width (graph-image g)))
+      (is-equal (ceiling (image-width (graph-image g)) cl::*cell-pixel-width*) (graph-cols g))
+      (is (>= (image-width (graph-image g)) (min 1600 (* *gg-screen-cols* cl::*cell-pixel-width*)))))
+    ;; the PNG a user saves keeps its stated size unless a scale is asked for
+    (is-equal 320 (image-width (graph-image (gg-render p :width 320 :height 200)))))
   ;; a layer of numbers on a discrete axis (a label at x = 1.5) is positioned, not dropped
   (let* ((labels (make-dframe '("x" "y" "label") (list '(1.5) '(30.0) '("p = 0.01"))))
          (b (gg-build (ggplot *gg-t-tg* (aes :x "supp" :y "len")

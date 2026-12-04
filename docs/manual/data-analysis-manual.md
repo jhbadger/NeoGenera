@@ -175,7 +175,7 @@ also draw on; `graph-pcols` and `graph-prows` are the size of the plot inside it
 **layers** that draw it, **scales**, **facets** and a **theme**, added in any order. Nothing is drawn until the plot is shown, so a plot is a
 value you can keep, extend with [gg+](fn:gg+) and draw several ways. Returned to the Listener, or put in a notebook cell, a plot appears as an
 image (in kitty and Ghostty as a real picture, elsewhere in half blocks); [ggsave](fn:ggsave) writes it to a PNG or, if the name ends in
-`.svg`, to an SVG drawing with real text, and [gg-render](fn:gg-render) gives the picture as a graph (the size is `:width` and `:height` in pixels, default 640 x 420).
+`.svg`, to an SVG drawing with real text, and [gg-render](fn:gg-render) gives the picture as a graph (the size is `:width` and `:height` in pixels, default 640 x 420; shown on screen with no size given, the plot is enlarged to about 76 terminal cells wide so it matches the `graph-*` plots, and `:scale` multiplies the size).
 
 ```
 (setq iris (load-dataset "iris"))
