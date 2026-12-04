@@ -318,16 +318,49 @@
          (text (with-output-to-string (s) (is (present-graphically p s)))))
     (is (search "#<IMAGE 640x420>" text))))
 
+(deftest gg-outline-text
+  ;; proportional metrics from the font's advances: Liberation Sans, as Helvetica/Arial (i 0.222 em, m 0.833 em, bold a little wider)
+  (is (< (* 2 (gg-text-width "i" 11)) (gg-text-width "m" 11)))
+  (is (< (gg-text-width "Weight" 11) (gg-text-width "Weight" 11 t)))
+  (is (<= (abs (- (gg-text-width "m" 100) (ceiling (* 0.833 (gg-text-em 100))))) 1))
+  ;; the y axis title is turned to read upwards and sits left of the panels
+  (let* ((c (gg-draw (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point) (labs :y "Miles per gallon")) :width 300 :height 260))
+         (yt (find "Miles per gallon" (%gg-t-items c :text) :key (lambda (it) (fourth (cdr it))) :test #'string=)))
+    (is yt)
+    (is (eql 90 (ninth (cdr yt))))
+    (is (< (second (cdr yt)) 25)))
+  ;; text is anti-aliased: ink in grey levels, none outside the box, and rotated text covers a tall box
+  (let* ((c (make-gcanvas 120 120 "white")) img)
+    (gc-text c 60 30 "Hello" :size 14 :color "black" :anchor :middle)
+    (gc-text c 20 90 "Up" :size 14 :color "black" :anchor :middle :angle 90)
+    (setq img (gg-raster c))
+    (flet ((ink (x0 y0 x1 y1) (let ((n 0) (grey 0))
+                                (loop for y from y0 below y1
+                                      do (loop for x from x0 below x1
+                                               do (let ((v (mod (image-pixel img x y) 256)))
+                                                    (when (< v 255) (setq n (+ n 1)))
+                                                    (when (and (< v 235) (> v 20)) (setq grey (+ grey 1))))))
+                                (values n grey))))
+      (multiple-value-bind (n grey) (ink 30 15 90 45) (is (> n 60)) (is (> grey 20)))
+      (is (= 0 (ink 0 50 120 70)))            ; blank between the two texts
+      (is (> (ink 8 72 32 108) 20))           ; the rotated text stands in a tall column
+      (is (= 0 (ink 40 50 120 120)))))
+  ;; SVG: rotation and the metric-compatible font stack
+  (let ((c (make-gcanvas 100 100 "white")))
+    (gc-text c 20 50 "Y" :angle 90)
+    (is (search "rotate(-90 20 50)" (gg-svg c)))
+    (is (search "Liberation Sans" (gg-svg c)))))
+
 (deftest gg-wrapping-guides-and-size
   ;; long titles and facet labels are wrapped to the room they have, at spaces where possible
-  (is-equal '("aaa bbb" "ccc") (gg-wrap-text "aaa bbb ccc" 11 (* 7 (gg-char-width 11))))
-  (is-equal '("abcdefg" "hij") (gg-wrap-text "abcdefghij" 11 (* 7 (gg-char-width 11))))
+  (is-equal '("aaa bbb" "ccc") (gg-wrap-text "aaa bbb ccc" 11 (+ 2 (gg-text-width "aaa bbb" 11))))
+  (is-equal '("abcdefg" "hij") (gg-wrap-text "abcdefghij" 11 (gg-text-width "abcdefg" 11)))
   (is-equal '("") (gg-wrap-text "" 11 100))
   (let* ((long "A title that is much too long to fit on one line of a small plot, so it must wrap")
          (c (gg-draw (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point) (labs :title long)) :width 300 :height 260))
          (texts (remove-if-not (lambda (it) (> (length (fourth (cdr it))) 10)) (%gg-t-items c :text))))
     (is (> (length texts) 1))
-    (is (every (lambda (it) (<= (* (length (fourth (cdr it))) (gg-char-width (* 11 1.25))) 300)) (%gg-t-items c :text))))
+    (is (every (lambda (it) (<= (gg-text-width (fourth (cdr it)) (fifth (cdr it)) (eighth (cdr it))) 300)) (%gg-t-items c :text))))
   ;; GUIDES switches a legend off; the others stay
   (let ((b (gg-build (ggplot *gg-t-iris* (aes :x "Sepal.Length" :y "Petal.Length" :colour "Species" :size "Petal.Width") (geom-point) (guides :size :none)))))
     (is-equal 1 (length (%gg-legend-entries b)))
@@ -411,7 +444,7 @@
     ;; the two labels are cut into pieces of at most the slot width; no single text item holds a whole long label
     (is (notany (lambda (tx) (search "NR (PFS < 12 months)" tx)) texts))
     (is (some (lambda (tx) (search "months)" tx)) texts))
-    (is (every (lambda (it) (<= (* (length (fourth (cdr it))) (gg-char-width (* 11 0.85))) 150)) (%gg-t-items c :text)))
+    (is (every (lambda (it) (<= (gg-text-width (fourth (cdr it)) (fifth (cdr it))) 150)) (%gg-t-items c :text)))
     ;; short labels stay on one line
     (let ((c2 (gg-draw (ggplot (make-dframe '("g" "y") (list '("a" "b") '(1 2))) (aes :x "g" :y "y") (geom-point)) :width 300 :height 240)))
       (is (some (lambda (it) (equal (fourth (cdr it)) "a")) (%gg-t-items c2 :text))))))

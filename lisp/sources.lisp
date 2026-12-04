@@ -175,6 +175,7 @@
     "lisp/math/68-pca.lisp"
     "lisp/math/70-plot.lisp"
     "lisp/math/75-graph.lisp"
+    "lisp/math/75-gg-font.lisp"
     "lisp/math/76-gg-canvas.lisp"
     "lisp/math/77-gg-scales.lisp"
     "lisp/math/78-gg-plot.lisp"

@@ -6,6 +6,7 @@
   anti-aliased and proportionally spaced, instead of a scaled 5x8 bitmap font in fixed cells. Liberation Sans has Helvetica's metrics, so `gg-text-width` (now from glyph advances,
   with an optional BOLD argument) matches what the SVG's text takes and wrapped labels fit in both. `gc-text` takes `:angle`; the y axis title is turned to read upwards left of the axis (it
   used to sit horizontally above it), and `gg-wrap-text` wraps by pixel width. Titles are bold outlines, not doubled bitmaps. Characters beyond ASCII (Latin-1, Greek, − × ≤ ≥ and so on) draw correctly.
+  The `graph-*` pictures of `75-graph.lisp` (titles, axis numbers, labels, legends) use the same outline text, sized by the terminal's cell height and aligned by real text width.
 
 * **New manual: Data Frames, Plotting, and Data Analysis (`:doc data-analysis-manual`).** The data frame, plotting and data-analysis material moved out of the
   Mathematics and Statistics manual into a manual of its own: data frames (CSV, TSV, xlsx, built-in datasets, `sqldf`, reshaping and per-group functions),

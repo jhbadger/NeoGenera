@@ -2,7 +2,7 @@
 ;;;;
 ;;;; GRAPH-SCATTER, GRAPH-LINE, GRAPH-FUNCTION, GRAPH-HISTOGRAM and GRAPH-HEATMAP return a GRAPH: a picture of
 ;;;; the data in pixels, with the title, the numbers of the axes and their labels drawn into the picture itself (in
-;;;; the margins around the plot, with the built-in bitmap font of IMAGE-TEXT), so that it is one self-contained
+;;;; the margins around the plot, drawn from outlines of Liberation Sans as in the grammar of graphics), so that it is one self-contained
 ;;;; image wherever it goes: the screen, a saved notebook, an HTML page or a PDF.  In the window system on a terminal that shows images (kitty,
 ;;;; Ghostty: see DETECT-GRAPHICS) a graph returned to the Listener, or shown with SHOW-PLOT, is drawn as that
 ;;;; picture; everywhere else it prints as the corresponding text plot (PLOT-SCATTER, ...), so the same code
@@ -50,17 +50,21 @@ the top right, in the row of the title.  Returns (values image plot-box total-co
          (bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20))) (dim (%mix bg ink 0.75))
          (img (make-image (max 8 (round (* w k))) (max 8 (round (* h k))) bg))
          (cw (* 1.0 *cell-pixel-width* k)) (ch (* 1.0 *cell-pixel-height* k)) (xlo (%short-num xmin)) (xhi (%short-num xmax)))
-    (flet ((text (x row string color &optional bold) (image-text img (round x) (round (* row ch)) string color :cell-width cw :cell-height ch :bold bold)))
+    ;; text is drawn from outlines (GG's font, see 75-gg-font.lisp; the GG package is defined later, so its functions are looked up when called), sized by the terminal's cell height; X is where it starts, centres or ends (ANCHOR),
+    ;; ROW the terminal row whose middle it is centred on
+    (flet ((text (x row string color &optional bold (anchor :start))
+             (funcall (find-symbol "%GR-TEXT-EM" "GG") img x (* (+ row 0.5) ch) string (* 0.62 ch) color anchor bold 0 nil))
+           (twidth (string) (funcall (find-symbol "%GG-EM-WIDTH" "GG") string (* 0.62 ch) nil)))
       (when title (text (* ml cw) 0 title ink t))
-      (when note (text (* (max (+ ml cols (- (length note))) (+ ml (length (or title "")) (if title 2 0))) cw) 0 note ink))
-      (text (* (- (+ labw 1) (length hi)) cw) mt hi dim)
-      (text (* (- (+ labw 1) (length lo)) cw) (+ mt rows -1) lo dim)
+      (when note (text (* (max (+ ml cols) (+ ml (length (or title "")) (if title 2 0) (length note))) cw) 0 note ink nil :end))
+      (text (* (+ labw 1) cw) mt hi dim nil :end)
+      (text (* (+ labw 1) cw) (+ mt rows -1) lo dim nil :end)
       (if xticks
           (dolist (tk xticks)
-            (let* ((str (cdr tk)) (centre (+ (* ml cw) (* (car tk) cols cw))))
-              (text (max 0 (min (- (image-width img) (* (length str) cw)) (- centre (* 0.5 (length str) cw)))) (+ mt rows) str dim)))
+            (let* ((str (cdr tk)) (centre (+ (* ml cw) (* (car tk) cols cw))) (hw (* 0.5 (twidth str))))
+              (text (max hw (min (- (image-width img) hw) centre)) (+ mt rows) str dim nil :middle)))
           (progn (text (* ml cw) (+ mt rows) xlo dim)
-                 (text (* (+ ml (- cols (length xhi))) cw) (+ mt rows) xhi dim)))
+                 (text (* (+ ml cols) cw) (+ mt rows) xhi dim nil :end)))
       (when (or xlabel ylabel) (text (* ml cw) (+ mt rows 1) xline dim))
       (when legend
         (let ((shown (min (length legend) (max 1 rows))) (r 0))
@@ -244,10 +248,10 @@ marks the cut.  Drawn in pixels where the terminal can, else it prints as PLOT-D
          (n (hclust-nobs h)) (merges (hclust-merges h)) (hmax (let ((m (reduce #'max (hclust-heights h)))) (if (> m 0) m 1.0)))
          (groups (and k (cut-tree h :k k)))
          (legend (and k (loop for g from 1 to k collect (cons (format nil "group ~D" g) (nth (mod (- g 1) (length colors)) colors)))))
-         (labs (map 'list (lambda (i) (aref (hclust-labels h) i)) (hclust-order h)))
-         (fits (<= (* n (reduce #'max (mapcar #'length labs))) (- width n)))
+         (leaf-names (map 'list (lambda (i) (aref (hclust-labels h) i)) (hclust-order h)))
+         (fits (<= (* n (reduce #'max (mapcar #'length leaf-names))) (- width n)))
          (ticks (if fits
-                    (loop for l in labs for i from 0 collect (cons (/ (+ i 0.5) n) l))
+                    (loop for l in leaf-names for i from 0 collect (cons (/ (+ i 0.5) n) l))
                     (list (cons 0 ""))))
          (xlabel (format nil "~A linkage, ~A distances" (string-capitalize (%linkage-name (hclust-linkage h))) (%distance-name (hclust-method h)))))
     (multiple-value-bind (img box tcols trows) (%graph-canvas width height title xlabel "height" 0 (- n 1) 0 hmax :xticks ticks :legend legend)
