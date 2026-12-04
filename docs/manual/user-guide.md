@@ -94,7 +94,8 @@ the selected function. See [Developer Tools](topic:tools-manual).
 * [Processes and Peek](topic:processes) for running several processes and watching them.
 * [The Language](topic:language-reference) for what NeoGenera implements of Common Lisp.
 * [The Documentation System](topic:documentation-system) for writing and exporting documentation.
-* [Mathematics and Statistics](topic:math-manual) for linear algebra, distributions, tests, models, data frames and plots.
+* [Mathematics and Statistics](topic:math-manual) for numbers, linear algebra, distributions, tests, models and optimization.
+* [Data Frames, Plotting, and Data Analysis](topic:data-analysis-manual) for data frames, SQL, reshaping, plots, the grammar of graphics and a worked analysis.
 * [Bioinformatics](topic:bio-manual) for sequences, file formats, alignment, search, phylogenetics and the clickable viewers.
 * [The Pascal Tool Kit](topic:pascal-manual) for compiling and running Pascal programs in the Lisp world, and Pascal mode
   in the editor.

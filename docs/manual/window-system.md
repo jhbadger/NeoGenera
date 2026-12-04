@@ -257,7 +257,7 @@ two columns, and combining accents join the letter before them.
 
 When the window system starts in **kitty** or **Ghostty**, it asks the terminal whether it accepts the kitty graphics
 protocol and how big its cells are in pixels. If it does, images and graphs (see `graph-function` and the other graph
-functions in the [Mathematics manual](topic:math-manual)) are drawn by the terminal at full resolution. They are part
+functions in the [Data Frames, Plotting, and Data Analysis manual](topic:data-analysis-manual)) are drawn by the terminal at full resolution. They are part
 of the window's text, so they scroll with it, are clipped by the window and are hidden by windows in front of them.
 In other terminals an image is drawn with half-block characters, two coloured pixels per cell, and a graph prints as
 a text plot. `:graphics` says which is in use.

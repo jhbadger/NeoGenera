@@ -1,5 +1,5 @@
 ;;;; dataset-tests.lisp -- the built-in datasets: their values against R's published summaries, the dataset API, and
-;;;; the results quoted in the math manual's data-analysis walkthrough.  (Loaded after math-tests.lisp: uses NEAR.)
+;;;; the results quoted in the data-analysis manual's walkthrough.  (Loaded after math-tests.lisp: uses NEAR.)
 
 (in-package :cl)
 
@@ -88,7 +88,7 @@
       (is (near (htest-statistic h) 1.9153 1e-4)) (is (near (htest-df h) 55.309 1e-4)) (is (near (htest-p-value h) 0.06063 1e-3)))))
 
 (deftest dataset-walkthrough-results
-  ;; the numbers the math manual's walkthrough prints
+  ;; the numbers the data-analysis manual's walkthrough prints
   (let* ((iris (load-dataset "iris"))
          (groups (mapcar (lambda (sp) (%ds-group-col iris "Species" sp "Sepal.Width")) '("setosa" "versicolor" "virginica"))))
     (is (near (htest-statistic (t-test (second groups) :y (third groups))) -3.20576 1e-5))
