@@ -29,6 +29,7 @@
 (load "tests/lisp/stepper-tests.lisp")
 (load "tests/lisp/graphics-tests.lisp")
 (load "tests/lisp/games-tests.lisp")
+(load "tests/lisp/grognard-tests.lisp")
 (load "tests/lisp/tutorial-tests.lisp")
 (load "tests/lisp/docs-tests.lisp")
 (load "tests/lisp/settings-tests.lisp")

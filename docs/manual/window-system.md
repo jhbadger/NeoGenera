@@ -397,15 +397,16 @@ them.
 | `H` | `[Help]` | the rules and the battle's own page |
 | `N` | `[New]` | back to the choice of battle |
 
-Grognard is a framework for more battles. A scenario is one `define-grognard-scenario` form (see
+Grognard is a framework for more battles. It lives in its own package, `GROGNARD`, so none of its internals are in the general namespace;
+write `grognard:define-grognard-scenario` (or `(use-package :grognard)` first). A scenario is one `define-grognard-scenario` form (see
 `lisp/ui/87-grognard-cowpens.lisp`): the map as rows of characters (`.` clear, `f` woods, `h` hills, `m` marsh, `t` town,
 `~` water, and any a battle adds with `:legend` and `:terrain`), roads by waypoints, objectives, the sides and their supply
 edges, the units (attack, defence, movement, steps, where they start or when they arrive), and its own rules as hook
 functions: `:on-turn`, `:combat-shifts`, `:can-support`, `:victory`, `:ai-score` for the computer player and more (listed
 in `lisp/ui/87-grognard.lisp`). `:style :pictures` starts a battle with pictures rather than NATO symbols, and a unit type's
 `:picture` chooses its picture (`:infantry`, `:horse`, `:artillery`, `:armor`, `:mech`, `:recon`, `:antitank`, `:engineer`,
-`:hq`). The engine (`gg-new-engine`, `gg-move`, `gg-resolve`...) and the computer player
-(`gg-make-ai`, `gg-play-out`) need no window, so a battle can be balanced by playing it against itself.
+`:hq`). The engine (`grognard:grog-new-engine`, `grog-move`, `grog-resolve`...) and the computer player
+(`grog-make-ai`, `grog-play-out`) need no window, so a battle can be balanced by playing it against itself.
 
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`
 draws a view, `game-draw-text` writes the text around them (`game-button` makes buttons the mouse can press),

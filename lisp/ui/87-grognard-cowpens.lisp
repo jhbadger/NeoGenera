@@ -7,7 +7,7 @@
 ;;;; A model for new scenarios: everything a battle needs is in one DEFINE-GROGNARD-SCENARIO form, and the rules of
 ;;;; its own (the volleys, the night march, the trap) are hook functions.
 
-(in-package :cl)
+(in-package :grognard)
 
 (defparameter *cowpens-volleys* 2 "What a skirmisher fires before falling back.")
 (defparameter *cowpens-rally* 2 "How near Morgan a skirmisher must be to load again.")
@@ -16,61 +16,61 @@
 (defparameter *cowpens-threshold* 4 "The British must finish this far ahead.")
 
 (defun %cowpens-volleys (e)
-  (or (gg-flag e :volleys) (setf (gg-flag e :volleys) (make-hash-table))))
+  (or (grog-flag e :volleys) (setf (grog-flag e :volleys) (make-hash-table))))
 
 (defun cowpens-volleys-left (e u)
   "Volleys a skirmisher has left now: what it had at the start of the American turn, less any fired since."
-  (let ((n (gethash (gg-unit-id u) (%cowpens-volleys e) *cowpens-volleys*)))
-    (max 0 (- n (if (gg-unit-fired u) 1 0) (if (and (eq (gg-side e) :br) (gg-unit-dfired u)) 1 0)))))
+  (let ((n (gethash (grog-unit-id u) (%cowpens-volleys e) *cowpens-volleys*)))
+    (max 0 (- n (if (grog-unit-fired u) 1 0) (if (and (eq (grog-side e) :br) (grog-unit-dfired u)) 1 0)))))
 
 (defun cowpens-can-support (e u)
   "Riflemen and militia fire only while they have volleys left."
-  (or (not (gg-get u :volleys)) (> (cowpens-volleys-left e u) 0)))
+  (or (not (grog-get u :volleys)) (> (cowpens-volleys-left e u) 0)))
 
 (defun cowpens-unit-notes (e u)
-  (and (gg-get u :volleys) (list (format nil "Volleys left: ~D of ~D." (cowpens-volleys-left e u) *cowpens-volleys*))))
+  (and (grog-get u :volleys) (list (format nil "Volleys left: ~D of ~D." (cowpens-volleys-left e u) *cowpens-volleys*))))
 
 (defun cowpens-on-turn (e side)
   "At the start of the American turn each skirmisher pays for what it fired, and those that have fallen back near
 Morgan, out of reach of the British, load again."
   (if (eq side :am)
-      (let ((v (%cowpens-volleys e)) (morgan (gg-unit e :morgan)) (foes (mapcar #'gg-unit-square (gg-alive e :br))) (rallied 0))
-        (dolist (u (gg-alive e :am))
-          (when (gg-get u :volleys)
-            (let ((n (- (gethash (gg-unit-id u) v *cowpens-volleys*) (if (gg-unit-fired u) 1 0) (if (gg-unit-dfired u) 1 0))))
-              (when (and (gg-alive-p morgan) (<= (gg-distance (gg-unit-square u) (gg-unit-square morgan)) *cowpens-rally*)
-                         (every (lambda (f) (> (gg-distance (gg-unit-square u) f) 1)) foes))
+      (let ((v (%cowpens-volleys e)) (morgan (grog-unit e :morgan)) (foes (mapcar #'grog-unit-square (grog-alive e :br))) (rallied 0))
+        (dolist (u (grog-alive e :am))
+          (when (grog-get u :volleys)
+            (let ((n (- (gethash (grog-unit-id u) v *cowpens-volleys*) (if (grog-unit-fired u) 1 0) (if (grog-unit-dfired u) 1 0))))
+              (when (and (grog-alive-p morgan) (<= (grog-distance (grog-unit-square u) (grog-unit-square morgan)) *cowpens-rally*)
+                         (every (lambda (f) (> (grog-distance (grog-unit-square u) f) 1)) foes))
                 (when (< n *cowpens-volleys*) (incf rallied))
                 (setq n *cowpens-volleys*))
-              (setf (gethash (gg-unit-id u) v) (max 0 n)))))
-        (cond ((= (gg-engine-turn e) 1) (gg-say e "\"Two volleys, boys, at the men with the epaulettes!\""))
-              ((> rallied 0) (gg-say e "Morgan rides among the militia: ~D compan~:@P load and form again." rallied))))
-      (cond ((= (gg-engine-turn e) 1) (gg-say e "Tarleton forms his line across the road and the drums beat the advance."))
-            ((= (gg-engine-turn e) *cowpens-worn*)
-             (gg-say e "The British have marched since three in the morning. They are worn out.")))))
+              (setf (gethash (grog-unit-id u) v) (max 0 n)))))
+        (cond ((= (grog-engine-turn e) 1) (grog-say e "\"Two volleys, boys, at the men with the epaulettes!\""))
+              ((> rallied 0) (grog-say e "Morgan rides among the militia: ~D compan~:@P load and form again." rallied))))
+      (cond ((= (grog-engine-turn e) 1) (grog-say e "Tarleton forms his line across the road and the drums beat the advance."))
+            ((= (grog-engine-turn e) *cowpens-worn*)
+             (grog-say e "The British have marched since three in the morning. They are worn out.")))))
 
 (defun cowpens-on-eliminate (e u where)
   (declare (ignore where))
-  (case (gg-unit-id u)
-    (:tarleton (gg-say e "Tarleton is down! The Legion scatters."))
-    (:morgan (setf (gg-flag e :morgan-down) t) (gg-say e "Morgan has fallen! The militia lose heart."))
-    (t (when (eq (gg-unit-kind u) :gun) (gg-say e "A grasshopper is taken, its gunners dead around it.")))))
+  (case (grog-unit-id u)
+    (:tarleton (grog-say e "Tarleton is down! The Legion scatters."))
+    (:morgan (setf (grog-flag e :morgan-down) t) (grog-say e "Morgan has fallen! The militia lose heart."))
+    (t (when (eq (grog-unit-kind u) :gun) (grog-say e "A grasshopper is taken, its gunners dead around it.")))))
 
 (defun cowpens-combat-shifts (e target attackers guns)
   "From turn 5 the British attack a column worse (the night march); an American attack from three squares or more
 gains a column (surrounded); with Morgan dead the Americans attack a column worse."
   (declare (ignore target guns))
   (let ((out nil))
-    (if (eq (gg-side e) :br)
-        (when (and attackers (>= (gg-engine-turn e) *cowpens-worn*)) (push (cons -1 "worn out") out))
+    (if (eq (grog-side e) :br)
+        (when (and attackers (>= (grog-engine-turn e) *cowpens-worn*)) (push (cons -1 "worn out") out))
         (progn
-          (when (>= (length (remove-duplicates (mapcar #'gg-unit-square attackers))) 3) (push (cons 1 "surrounded") out))
-          (when (gg-flag e :morgan-down) (push (cons -1 "Morgan is down") out))))
+          (when (>= (length (remove-duplicates (mapcar #'grog-unit-square attackers))) 3) (push (cons 1 "surrounded") out))
+          (when (grog-flag e :morgan-down) (push (cons -1 "Morgan is down") out))))
     out))
 
 (defun cowpens-victory (e)
-  (let* ((m (- (gg-vp e :br) (gg-vp e :am))) (th *cowpens-threshold*)
-         (score (format nil "British ~D VP, Americans ~D." (gg-vp e :br) (gg-vp e :am))))
+  (let* ((m (- (grog-vp e :br) (grog-vp e :am))) (th *cowpens-threshold*)
+         (score (format nil "British ~D VP, Americans ~D." (grog-vp e :br) (grog-vp e :am))))
     (cond ((>= m (+ th 8)) (values :br (format nil "British victory. ~A Morgan's army is destroyed and the back country is quiet." score)))
           ((>= m th) (values :br (format nil "British marginal victory. ~A Morgan gets away over the Broad River with what he can save." score)))
           ((> m (- th 8)) (values :am (format nil "American marginal victory. ~A Tarleton draws off, and Morgan marches north with his prisoners." score)))
@@ -83,20 +83,20 @@ gains a column (surrounded); with Morgan dead the Americans attack a column wors
 (defun cowpens-ai-score (ai u s sc)
   "Morgan's plan: a skirmisher with no volleys left goes back to Morgan to load, the Continentals keep the rise,
 the horse waits behind the second rise until the British are worn out; the British go straight at the rise."
-  (let* ((e (gg-ai-engine ai)) (morgan (gg-unit e :morgan)))
-    (if (eq (gg-ai-side ai) :am)
-        (cond ((and (gg-get u :volleys) (gg-alive-p morgan) (= 0 (cowpens-volleys-left e u)))
-               (- sc (* 4 (max 0 (- (gg-distance s (gg-unit-square morgan)) 1)))))
-              ((and (eq (gg-unit-kind u) :line) (< (gg-engine-turn e) *cowpens-turn-about*))
-               (- sc (* 3 (gg-distance s (gg-parse (getf (gg-unit-spec u) :sq))))))
-              ((and (eq (gg-unit-kind u) :dragoons) (< (gg-engine-turn e) *cowpens-worn*))
-               (- sc (* 4 (gg-distance s (gg-parse "0702")))))
-              ((eq (gg-unit-id u) :morgan) (- sc (* 6 (gg-distance s (gg-parse "0705")))))
+  (let* ((e (grog-ai-engine ai)) (morgan (grog-unit e :morgan)))
+    (if (eq (grog-ai-side ai) :am)
+        (cond ((and (grog-get u :volleys) (grog-alive-p morgan) (= 0 (cowpens-volleys-left e u)))
+               (- sc (* 4 (max 0 (- (grog-distance s (grog-unit-square morgan)) 1)))))
+              ((and (eq (grog-unit-kind u) :line) (< (grog-engine-turn e) *cowpens-turn-about*))
+               (- sc (* 3 (grog-distance s (grog-parse (getf (grog-unit-spec u) :sq))))))
+              ((and (eq (grog-unit-kind u) :dragoons) (< (grog-engine-turn e) *cowpens-worn*))
+               (- sc (* 4 (grog-distance s (grog-parse "0702")))))
+              ((eq (grog-unit-id u) :morgan) (- sc (* 6 (grog-distance s (grog-parse "0705")))))
               (t sc))
-        (if (member (gg-unit-kind u) '(:gun :hq))
+        (if (member (grog-unit-kind u) '(:gun :hq))
             sc
-            (+ (- sc (* 1.2 (gg-distance s (gg-parse "0706"))))
-               (if (some (lambda (n) (gg-at e n :am)) (gg-neighbours s)) 7 0))))))
+            (+ (- sc (* 1.2 (grog-distance s (grog-parse "0706"))))
+               (if (some (lambda (n) (grog-at e n :am)) (grog-neighbours s)) 7 0))))))
 
 (defun %cowpens-unit (id side kind a d m square long formation &rest more)
   (append (list :id id :side side :type kind :size "II" :a a :d d :m m :sq square :long long :formation formation)
