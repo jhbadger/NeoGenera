@@ -84,6 +84,8 @@ whether groups differ in several variables at once.
 
 A data frame ([make-dframe](fn:make-dframe)) holds named columns. [read-csv](fn:read-csv) and [read-tsv](fn:read-tsv) infer integer, float and string columns and treat empty cells and `NA` as missing.
 [df-filter](fn:df-filter), [df-select](fn:df-select), [df-sort](fn:df-sort), [df-add-column](fn:df-add-column), [df-group-by](fn:df-group-by), [df-summarize](fn:df-summarize), [df-join](fn:df-join), [define-df-subset](fn:define-df-subset) and [write-csv](fn:write-csv) cover everyday work.
+[table](fn:table) counts how often each value of a column occurs, returning a data frame of values and counts (`(table iris "Species")`),
+and [df-typical](fn:df-typical) finds the most typical case, the row nearest the median of every numeric column.
 `(inspect df)`, or a click on a printed data frame, opens the **Data Frame Inspector**, a scrollable spreadsheet view with
 sorting and column summaries ([inspect-dframe](fn:inspect-dframe)).
 

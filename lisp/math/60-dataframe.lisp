@@ -75,6 +75,79 @@ defined, so NAME keeps working on that frame.  For instance (define-df-subset sp
     `(let ((,sub (df-subsetter ,data ,column)))
        (defun ,name (&rest values) (apply ,sub values)))))
 
+(defun %table-value< (a b)
+  "Order for table levels, as R sorts them: numbers by value before anything else, the rest by their printed form."
+  (cond ((and (realp a) (realp b)) (< a b))
+        ((realp a) t)
+        ((realp b) nil)
+        (t (string< (princ-to-string a) (princ-to-string b)))))
+
+(defun table (x &rest args)
+  "Count how often each value occurs, like R's table, and return the counts as a data frame with the columns NAME and \"Freq\".
+X is a sequence of values, or a data frame with COLUMN naming the column to count (it then names the first column of the result).
+SORT orders the rows: :value (the default) by value as R does, numbers first; :count by decreasing count (ties by value); NIL in
+order of first appearance.  Missing values (NIL) are left out unless MISSING is true, when they are counted in a last row shown as NA.
+For instance (table iris \"Species\"), (table iris \"Species\" :sort :count) or (table '(a b a c a))."
+  (if (dframe-p x)
+      (apply #'%table x (or (first args) (error "Name the column of the data frame to count")) (rest args))
+      (apply #'%table x nil args)))
+
+(defun %table (x column &key (name "value") (sort :value) missing)
+  (let* ((df (dframe-p x))
+         (values (if df
+                     (df-col x (%df-column-name x column))
+                     (%seq->vec x)))
+         (label (if df (%df-column-name x column) name))
+         (counts (make-hash-table :test 'equal)) (order nil) (n-missing 0))
+    (loop for v across values
+          do (let ((key v))
+               (cond ((null key) (setq n-missing (+ n-missing 1)))
+                     ((gethash key counts) (setf (gethash key counts) (+ (gethash key counts) 1)))
+                     (t (setf (gethash key counts) 1) (setq order (cons key order))))))
+    (setq order (reverse order))
+    (setq order (case sort
+                  ((:value t) (stable-sort order #'%table-value<))
+                  (:count (stable-sort (stable-sort order #'%table-value<) #'> :key (lambda (k) (gethash k counts))))
+                  ((nil) order)
+                  (t (error "SORT must be :value, :count or NIL, not ~S" sort))))
+    (let ((levels (if (and missing (> n-missing 0)) (append order (list nil)) order)))
+      (make-dframe (list label "Freq")
+                   (list levels (mapcar (lambda (k) (if k (gethash k counts) n-missing)) levels))))))
+
+(defun df-table (d column &rest options)
+  "The counts of the values of COLUMN of the data frame D, as a data frame: (df-table iris \"Species\").  The keyword OPTIONS are
+those of TABLE."
+  (apply #'table d column options))
+
+(defun %df-numeric-columns (d)
+  "The names of the columns of D whose values (missing ones aside) are all numbers, and that have at least one."
+  (remove-if-not (lambda (n) (let ((c (remove nil (coerce (df-col d n) 'list)))) (and c (every #'realp c)))) (dframe-names d)))
+
+(defun df-typical (d &key columns (n 1))
+  "The most typical case(s) of D: the N rows nearest the median of every numeric column (or of COLUMNS).  Each column is first scaled
+by its median absolute deviation (its standard deviation if that is zero, and left as it is if both are), so height in centimetres
+and weight in kilograms count alike; the distance of a row is the root mean square of its scaled differences from the medians,
+over the columns where it has a value.  The result is a data frame of those rows, nearest first, with an extra column \"distance\":
+0 would be a row exactly at every median, and about 1 is a usual distance from it.  Rows missing every value of COLUMNS are left out.
+For instance (df-typical iris) or (df-typical (species \"setosa\") :n 3)."
+  (let* ((names (if columns (mapcar (lambda (c) (%df-column-name d c)) columns) (%df-numeric-columns d)))
+         (cols (mapcar (lambda (nm) (df-col d nm)) names))
+         (centres (mapcar (lambda (c) (median (coerce c 'list) :ignore-nil t)) cols))
+         (scales (mapcar (lambda (c) (let* ((vals (coerce c 'list)) (m (mad vals :ignore-nil t)))
+                                       (cond ((and m (> m 0)) m)
+                                             ((> (length (remove nil vals)) 1) (let ((s (std-dev vals :ignore-nil t))) (if (> s 0) s 1)))
+                                             (t 1))))
+                         cols))
+         (scored nil))
+    (unless names (error "D has no numeric columns to find a typical case by"))
+    (dotimes (i (df-nrow d))
+      (let ((sum 0) (k 0))
+        (loop for c in cols for m in centres for s in scales
+              do (let ((v (aref c i))) (when v (setq sum (+ sum (expt (/ (- v m) s) 2)) k (+ k 1)))))
+        (when (> k 0) (setq scored (cons (cons i (sqrt (/ sum k))) scored)))))
+    (let ((best (subseq (stable-sort (reverse scored) #'< :key #'cdr) 0 (min n (length scored)))))
+      (df-add-column (df-take-rows d (mapcar #'car best)) "distance" (mapcar (lambda (b) (float (cdr b))) best)))))
+
 (defun df-add-column (d name values)
   "D with the extra column NAME; VALUES is a sequence or a function of a row accessor."
   (let ((vals (if (functionp values)

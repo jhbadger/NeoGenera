@@ -129,3 +129,58 @@
     (is-equal '("setosa" "versicolor" "virginica") (nb-test-species))
     (is-equal 50 (df-nrow (nb-test-species "versicolor")))
     (is-equal 100 (df-nrow (nb-test-species "versicolor" "virginica")))))
+
+
+(deftest table
+  (let ((iris (load-dataset "iris")))
+    ;; a column of a data frame: its values and how often each occurs, as a data frame
+    (let ((tb (table iris "Species")))
+      (is (dframe-p tb))
+      (is-equal '("Species" "Freq") (df-names tb))
+      (is-equal '("setosa" "versicolor" "virginica") (coerce (df-col tb "Species") 'list))
+      (is-equal '(50 50 50) (coerce (df-col tb "Freq") 'list)))
+    (is-equal '(50 50 50) (coerce (df-col (df-table iris "species") "Freq") 'list))
+    (is-equal :error (handler-case (table iris) (error () :error))))
+  ;; a sequence: sorted by value as R does, numbers first
+  (let ((tb (table '("b" "a" "b" 3 "c" "b" 1 3))))
+    (is-equal '("value" "Freq") (df-names tb))
+    (is-equal '(1 3 "a" "b" "c") (coerce (df-col tb "value") 'list))
+    (is-equal '(1 2 1 3 1) (coerce (df-col tb "Freq") 'list)))
+  (is-equal '("x" "Freq") (df-names (table #(a b a) :name "x")))
+  ;; by count, or in order of appearance
+  (is-equal '(b a c) (coerce (df-col (table '(a b c b a b) :sort :count) "value") 'list))
+  (is-equal '(c b a) (coerce (df-col (table '(c b a b) :sort nil) "value") 'list))
+  ;; missing values are left out unless asked for
+  (is-equal '(2 1) (coerce (df-col (table '(x nil x y nil nil)) "Freq") 'list))
+  (let ((tb (table '(x nil x y nil nil) :missing t)))
+    (is-equal '(x y nil) (coerce (df-col tb "value") 'list))
+    (is-equal '(2 1 3) (coerce (df-col tb "Freq") 'list)))
+  (is-equal 0 (df-nrow (table '()))))
+
+
+(deftest df-typical
+  ;; a small frame where row 2 sits at both medians
+  (let* ((d (make-dframe '("name" "height" "weight")
+                         (list (vector "a" "b" "c" "d" "e") (vector 150 165 170 175 190) (vector 50 80 70 60 95))))
+         (tp (df-typical d)))
+    (is-equal 1 (df-nrow tp))
+    (is-equal '("name" "height" "weight" "distance") (df-names tp))
+    (is-equal "c" (df-ref tp 0 "name"))
+    (is (< (abs (df-ref tp 0 "distance")) 1e-9))
+    ;; several, nearest first
+    (let ((t3 (df-typical d :n 3)))
+      (is-equal 3 (df-nrow t3))
+      (is-equal "c" (df-ref t3 0 "name"))
+      (is (apply #'<= (coerce (df-col t3 "distance") 'list))))
+    ;; only some columns; more rows asked for than there are
+    (is-equal "c" (df-ref (df-typical d :columns '("height")) 0 "name"))
+    (is-equal 5 (df-nrow (df-typical d :n 10))))
+  ;; missing values: a row is judged on the values it has, and one with none is left out
+  (let ((d (make-dframe '("x" "y") (list (vector 1 2 3 nil nil) (vector 10 20 30 20 nil)))))
+    (is-equal 4 (df-nrow (df-typical d :n 10)))
+    (is-equal 20 (df-ref (df-typical d) 0 "y")))
+  ;; scaling: a column measured in large units does not dominate
+  (let ((iris (load-dataset "iris")))
+    (is-equal 1 (df-nrow (df-typical iris)))
+    (is-equal 4 (df-ncol (df-typical (df-select iris '("Sepal.Length" "Petal.Length" "Species")) :n 2)))
+    (is-equal :error (handler-case (df-typical (df-select iris '("Species"))) (error () :error)))))

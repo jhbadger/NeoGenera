@@ -17,6 +17,13 @@
   and `C-c ?` (a key list) make the keys discoverable. `(cell-value 3)` / `(cell-values 3)` give a later cell the value(s) of the
   earlier cell headed `[3]`.
 
+* **`table` and `df-typical`.** `(table iris "Species")` counts how often each value of a column occurs, like R's `table`, and returns
+  a data frame with the values and a `Freq` column; `table` also takes a list or vector (`(table '(a b a c))`), `:sort :count` orders by
+  decreasing count and `:sort nil` by first appearance (the default sorts by value, numbers first, as R does), and `:missing t` adds a row
+  counting the missing values. `df-table` is the same for a data frame. `(df-typical d)` finds the most typical case: the row nearest the
+  median of every numeric column (or of `:columns`), each scaled by its median absolute deviation, with `:n` for the nearest several and
+  a `distance` column giving how far each lies from the medians.
+
 * **p-values on box plots and PCA plots.** `plot-boxplot` and `graph-boxplot` with two or more groups show the p-value of a test that
   the groups differ: Mann-Whitney for two, one-way ANOVA for more (`Mann-Whitney U = 2312, p < 0.001`, `ANOVA F(2, 147) = 49.16, p < 0.001`),
   as a last line of the text plot and written at the top right of the picture. `plot-pca` and `graph-pca` with `:color-by` show the p-value
