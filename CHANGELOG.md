@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **From running the NLR analysis on the real spreadsheet.** `wilcoxon-signed-rank` takes `:exact nil` (R's `exact = FALSE`), as `mann-whitney` already did; without it a
+  screen of small tie-free samples gave exact p-values that differ from R's approximate ones (SAA: 0.0005 against 0.0012). Discrete x-axis labels that are wider than their slot
+  are wrapped (and the axis grows) instead of running into the next label. The notebook reproduces all 38 numbers quoted in the Rmd's interpretation text.
+
 * **The grammar of graphics has its own package, `GG`** (`lisp/math/76-79-gg-*.lisp`). Its internal helpers (`%gg-...`, structure accessors, scale and layout machinery) are in `GG`
   and no longer in the general namespace; the 86 public names (`ggplot`, `aes`, `geom-...`, `scale-...`, `facet-...`, `theme-...`, `labs`, `ggsave`, `gg-render`, `gg-volcano`,
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an

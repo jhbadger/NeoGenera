@@ -170,3 +170,15 @@
     (is (> (df-ref res 0 "rho") 0.99)) (is (< (df-ref res 2 "rho") -0.99))
     (is (< (df-ref res 0 "fdr") 0.01))
     (is (> (df-ref res 1 "fdr") 0.05))))
+
+(deftest rank-tests-exact-switch
+  ;; R: wilcox.test(x, y, exact = FALSE) uses the normal approximation even for small samples without ties
+  (let* ((a '(1.1 2.3 3.2 4.8 5.1 6.9)) (b '(0.4 1.9 2.8 3.5 7.7 8.2 9.3))
+         (ex (mann-whitney a b)) (ap (mann-whitney a b :exact nil)))
+    (is (search "exact" (htest-method ex))) (is (not (search "exact" (htest-method ap))))
+    (is (not (near (htest-p-value ex) (htest-p-value ap) 1e-6))))
+  (let* ((d '(1.5 -0.5 2.1 3.2 -1.1 4.4 2.7 0.9)) (ex (wilcoxon-signed-rank d)) (ap (wilcoxon-signed-rank d :exact nil)))
+    (is (near (htest-statistic ex) 32.0)) (is (near (htest-statistic ap) 32.0))
+    (is (not (near (htest-p-value ex) (htest-p-value ap) 1e-6)))
+    ;; V = 32 (positive ranks 2+4+5+6+7+8), n = 8: the approximation is z = (32 - 18 - 0.5) / sqrt(8 * 9 * 17 / 24), continuity-corrected
+    (is (near (htest-p-value ap) (* 2 (pnorm (- (/ (- 32 18 0.5) (sqrt (/ (* 8 9 17) 24.0)))))) 1e-9))))

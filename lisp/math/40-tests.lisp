@@ -214,10 +214,11 @@ IGNORE-NIL, missing values (NIL) are left out of both samples.  The statistic is
           (setq p (%p-from-stat alternative (pnorm z) (pnorm z :lower nil) (min 1.0 (* 2.0 (pnorm (- (abs z)))))))))
     (%make-htest :name "difference in location" :statistic w :p-value p :alternative alternative :method (if (and use-exact (not ties)) "Wilcoxon rank sum exact test" "Wilcoxon rank sum test with continuity correction"))))
 
-(defun wilcoxon-signed-rank (x &key y (mu 0.0) (alternative :two-sided) ignore-nil)
+(defun wilcoxon-signed-rank (x &key y (mu 0.0) (alternative :two-sided) ignore-nil (exact nil exact-p))
   "Wilcoxon signed rank test of X (or the paired differences X - Y) against MU, as R's wilcox.test.  Differences of zero are dropped;
 the p-value is exact for fewer than 50 differences without ties or zeros, and otherwise the normal approximation with tie and
 continuity corrections.  With IGNORE-NIL, missing values (NIL) are left out (for paired data, pairs with a missing value).
+EXACT nil forces the approximation (R's exact = FALSE), as MANN-WHITNEY's EXACT does for the rank sum test.
 The statistic is V, the sum of the ranks of the positive differences."
   (let* ((raw (let ((xs (%seq->list x)) (ys (and y (%seq->list y))))
                 (if y
@@ -228,7 +229,7 @@ The statistic is V, the sum of the ranks of the positive differences."
          (n (length d)) (rk (ranks (mapcar #'abs d)))
          (v (sum (loop for di in d for r in rk when (> di 0) collect r)))
          (ties (< (length (remove-duplicates (mapcar #'abs d))) n)) p)
-    (if (and (< n 50) (not ties) (not zeros))
+    (if (and (if exact-p exact (< n 50)) (not ties) (not zeros))
         (let ((counts (make-array (+ 1 (/ (* n (+ n 1)) 2)) :initial-element 0)))
           (setf (aref counts 0) 1)
           (loop for r from 1 to n do (loop for s from (- (length counts) 1) downto r do (incf (aref counts s) (aref counts (- s r)))))

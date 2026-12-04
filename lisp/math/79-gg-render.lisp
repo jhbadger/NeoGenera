@@ -455,6 +455,14 @@ constant parameter, else DEFAULT."
 
 (defun %gg-lines-h (lines size) (* (length lines) (+ 2 (gg-text-height size))))
 
+(defun %gg-x-tick-lines (panel pw size)
+  "The x axis tick labels of PANEL as a list of (tick . lines): on a discrete axis a label wider than its slot is wrapped (at spaces where it can), so
+neighbouring labels do not run into each other; on a continuous axis every label is one line."
+  (let* ((ticks (gg-scale-ticks (gpanel-xs panel)))
+         (discrete (eq (gscale-kind (gpanel-xs panel)) :discrete))
+         (slot (and discrete ticks (- (/ pw (max 1 (length (gg-scale-levels (gpanel-xs panel))))) 6))))
+    (mapcar (lambda (tk) (cons tk (if slot (gg-wrap-text (cdr tk) size slot) (list (cdr tk))))) ticks)))
+
 (defun gg-draw (plot &key width height)
   "Draw PLOT on a new GCANVAS of WIDTH x HEIGHT pixels (default: the plot's GG-SIZE, else 640 x 420) and return the canvas."
   (multiple-value-bind (width height) (%gg-plot-size plot width height)
@@ -494,9 +502,17 @@ constant parameter, else DEFAULT."
           (setf (aref yw (gpanel-col p)) (max (aref yw (gpanel-col p))
                                               (+ 9 (reduce #'max (mapcar (lambda (tk) (gg-text-width (cdr tk) atxt)) (gg-scale-ticks (gpanel-ys p))) :initial-value 0)))))
         (when (gpanel-show-x p) (setf (aref xh (gpanel-row p)) xtick-h)))
-      (let* ((total-yw (reduce #'+ yw)) (total-xh (reduce #'+ xh))
+      (let* ((total-yw (reduce #'+ yw))
              (avail-w (- width (* 2 margin) total-yw (* (- ncol 1) gap) rstrip-w side-w))
              (pw (max 20 (/ avail-w ncol)))
+             ;; the x axis is as high as its labels need: discrete labels wrap to the width of their slot
+             (xrows (progn (dolist (p panels)
+                             (when (gpanel-show-x p)
+                               (setf (aref xh (gpanel-row p))
+                                     (+ 7 (* (reduce #'max (mapcar (lambda (e) (length (cdr e))) (%gg-x-tick-lines p pw atxt)) :initial-value 1)
+                                             (+ 1 (gg-text-height atxt)))))))
+                           t))
+             (total-xh (reduce #'+ xh))
              (strip-label (lambda (p) (if (eq (and facet (ggfacet-kind facet)) :grid)
                                           (%gg-panel-label gb (list 0 (nthcdr (length (ggfacet-row-vars facet)) (gpanel-key p))))
                                           (gpanel-label p))))
@@ -551,10 +567,11 @@ constant parameter, else DEFAULT."
               (when (getf th :axis-line)
                 (gc-line cv x (+ y h) (+ x w) (+ y h) :color (getf th :axis-line) :width 1) (gc-line cv x y x (+ y h) :color (getf th :axis-line) :width 1))
               (when (gpanel-show-x p)
-                (dolist (tk (gg-scale-ticks (gpanel-xs p)))
-                  (let ((px (%gg-px-x p (car tk))))
+                (dolist (e (%gg-x-tick-lines p w atxt))
+                  (let ((px (%gg-px-x p (car (car e)))))
                     (gc-line cv px (+ y h) px (+ y h 4) :color (getf th :axis-ticks) :width 1)
-                    (gc-text cv px (+ y h 7 (/ (gg-text-height atxt) 2)) (cdr tk) :size atxt :color ink :anchor :middle))))
+                    (loop for l in (cdr e) for k from 0
+                          do (gc-text cv px (+ y h 7 (* k (+ 1 (gg-text-height atxt))) (/ (gg-text-height atxt) 2)) l :size atxt :color ink :anchor :middle)))))
               (when (gpanel-show-y p)
                 (dolist (tk (gg-scale-ticks (gpanel-ys p)))
                   (let ((py (%gg-px-y p (car tk))))

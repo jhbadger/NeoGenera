@@ -399,3 +399,19 @@
     (is-equal nil leaks))
   (is (eq (find-package "GG") (symbol-package 'gg-build)))
   (is (eq (find-package "GG") (symbol-package 'ggplot))))
+
+(deftest gg-wrapped-axis-labels
+  ;; long labels on a discrete x axis are wrapped to their slot instead of overlapping, and the axis grows to hold the extra lines
+  (let* ((d (make-dframe '("g" "y") (list '("NR (PFS < 12 months)" "R (PFS > 12 months)" "NR (PFS < 12 months)" "R (PFS > 12 months)") '(1 2 3 4))))
+         (plot (ggplot d (aes :x "g" :y "y") (geom-point) (facet-wrap "g")))
+         (short (ggplot (make-dframe '("g" "y") (list '("a" "b") '(1 2))) (aes :x "g" :y "y") (geom-point)))
+         (c (gg-draw (gg+ (ggplot d (aes :x "g" :y "y") (geom-point)) (gg-size 300 240)) :width 300 :height 240))
+         (texts (mapcar (lambda (it) (fourth (cdr it))) (%gg-t-items c :text))))
+    (declare (ignore plot short))
+    ;; the two labels are cut into pieces of at most the slot width; no single text item holds a whole long label
+    (is (notany (lambda (tx) (search "NR (PFS < 12 months)" tx)) texts))
+    (is (some (lambda (tx) (search "months)" tx)) texts))
+    (is (every (lambda (it) (<= (* (length (fourth (cdr it))) (gg-char-width (* 11 0.85))) 150)) (%gg-t-items c :text)))
+    ;; short labels stay on one line
+    (let ((c2 (gg-draw (ggplot (make-dframe '("g" "y") (list '("a" "b") '(1 2))) (aes :x "g" :y "y") (geom-point)) :width 300 :height 240)))
+      (is (some (lambda (it) (equal (fourth (cdr it)) "a")) (%gg-t-items c2 :text))))))
