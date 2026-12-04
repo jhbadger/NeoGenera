@@ -40,7 +40,7 @@
 (import-markdown :math-manual "docs/manual/math-manual.md" :category :manual
                  :keywords (math statistics matrix linear-algebra random distribution regression optimization hypothesis-test symbolic xlisp-stat))
 (import-markdown :data-analysis-manual "docs/manual/data-analysis-manual.md" :category :manual
-                 :keywords (data-frame dataframe data-analysis csv xlsx sqldf sql reshape pivot plot plotting graph ggplot grammar-of-graphics
+                 :keywords (data-frame dataframe data-analysis csv xlsx sqldf sql reshape pivot plot plotting graph "ggplot" grammar-of-graphics
                             ggplot2 volcano facet theme clustering hclust pcoa ordination distance walkthrough datasets iris mtcars))
 (import-markdown :bio-manual "docs/manual/bio-manual.md" :category :manual
                  :keywords (bioinformatics sequence dna protein fasta alignment blast phylogeny genome))
