@@ -230,8 +230,9 @@ Tangling ignores them.
 
 **Inline values.** In commentary, a code span that begins with `r` and a space, a backtick, `r (length rows)`, a backtick, is an
 **inline expression**. Once the notebook has been run (`C-c C-r`, or any cell run by itself) every such span is replaced, when the
-commentary is shown and when it is exported, by the value of the Lisp expression in it, worked out in the notebook's package as the
-cells have left it: variables and functions the code cells defined are there, and `cell-value` works. A string is used as it is (so it
+commentary is shown and when it is exported, by the value of the Lisp expression in it, worked out in the notebook's package. Run All does it
+as it passes each commentary cell, so a span sees the notebook as it stood at that point, as when R Markdown is knitted; a span that fails is
+tried again at the end, in case it refers to something a later cell defines. Running one cell works every span out again, as the cells have left it: variables and functions the code cells defined are there, and `cell-value` works. A string is used as it is (so it
 may hold Markdown), `NIL` is `NA`, an integer is itself, other numbers have seven significant digits, and anything else is printed.
 An expression that fails shows `[error: ...]` where its value should be. The file keeps the expressions, not the values;
 commentary you edit shows its source until the next run, and a notebook exported without running shows the spans as code.

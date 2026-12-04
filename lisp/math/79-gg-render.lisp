@@ -3,7 +3,7 @@
 ;;;; GG-DRAW lays a built plot out on a canvas of a given size (title, panels with strips, axes, legends) and draws every layer's
 ;;;; geom into its panels; GG-RENDER makes the picture (a GRAPH, which the Listener and notebooks show); GGSAVE writes PNG or SVG.
 
-(in-package :cl)
+(in-package :gg)
 
 ;;; ---- small helpers ----------------------------------------------------------------------------------------------------------
 
@@ -354,7 +354,7 @@ constant parameter, else DEFAULT."
 (defun %gg-legend-entries (gb)
   "The legends of the plot: one per scale used by a layer, colour and fill merged when they show the same thing."
   (let ((entries nil) (bsz (getf (gbuilt-theme gb) :base-size)))
-    (dolist (pair (gbuilt-scales gb))
+    (dolist (pair (remove-if (lambda (pr) (member (%gg-norm-key (car pr)) (getf (gbuilt-theme gb) :hide-legends))) (gbuilt-scales gb)))
       (let* ((aes (car pair)) (s (cdr pair)) (title (%gg-title-of gb aes))
              (used (some (lambda (l f) (and (gglayer-show-legend l) (%gg-has f aes))) (gbuilt-layers gb) (gbuilt-frames gb))))
         (when used
@@ -436,8 +436,28 @@ constant parameter, else DEFAULT."
   (let* ((facet (gbuilt-facet gb)) (key (second p)) (txt (format nil "~{~A~^, ~}" (mapcar #'%gg-label-string key))))
     (if (and facet (ggfacet-labeller facet)) (funcall (ggfacet-labeller facet) txt) txt)))
 
-(defun gg-draw (plot &key (width 640) (height 420))
-  "Draw PLOT on a new GCANVAS of WIDTH x HEIGHT pixels and return the canvas."
+(defun gg-wrap-text (string size maxw)
+  "STRING broken into lines of at most MAXW pixels at text SIZE: at spaces where it can, inside a word where it must."
+  (let* ((per (max 1 (floor maxw (gg-char-width size)))) (lines nil) (cur ""))
+    (dolist (w (cl::%split-string string #\Space))
+      (loop while (> (length w) per)
+            do (when (> (length cur) 0) (setq lines (cons cur lines) cur ""))
+               (setq lines (cons (subseq w 0 per) lines) w (subseq w per)))
+      (cond ((= (length cur) 0) (setq cur w))
+            ((<= (+ (length cur) 1 (length w)) per) (setq cur (cl::%string-concat cur " " w)))
+            (t (setq lines (cons cur lines) cur w))))
+    (reverse (if (> (length cur) 0) (cons cur lines) (or lines (list ""))))))
+
+(defun %gg-plot-size (plot width height)
+  "(values width height): the sizes given, else the plot's own (GG-SIZE), else 640 x 420."
+  (let ((sz (getf (ggplot-theme plot) :size)))
+    (values (or width (first sz) 640) (or height (second sz) 420))))
+
+(defun %gg-lines-h (lines size) (* (length lines) (+ 2 (gg-text-height size))))
+
+(defun gg-draw (plot &key width height)
+  "Draw PLOT on a new GCANVAS of WIDTH x HEIGHT pixels (default: the plot's GG-SIZE, else 640 x 420) and return the canvas."
+  (multiple-value-bind (width height) (%gg-plot-size plot width height)
   (let* ((gb (gg-build plot)) (th (gbuilt-theme gb)) (bsz (getf th :base-size)) (facet (gbuilt-facet gb))
          (cv (make-gcanvas width height (getf th :background)))
          (ink (getf th :text-colour)) (atxt (* bsz 0.85)) (margin 10) (gap 10)
@@ -447,9 +467,13 @@ constant parameter, else DEFAULT."
          (nrow (1+ (reduce #'max (mapcar #'third panels-spec)))) (ncol (1+ (reduce #'max (mapcar #'fourth panels-spec))))
          (free-x (and facet (member (ggfacet-scales facet) '(:free :free-x)))) (free-y (and facet (member (ggfacet-scales facet) '(:free :free-y))))
          (legend-pos (getf th :legend-position)) (legends (if (eq legend-pos :none) nil (%gg-legend-entries gb)))
-         (title-h (if title (+ (gg-text-height (* bsz 1.25)) 6) 0)) (sub-h (if subtitle (+ (gg-text-height bsz) 4) 0)) (cap-h (if caption (+ (gg-text-height (* bsz 0.8)) 6) 0))
-         (ytitle-h (if ytitle (+ (gg-text-height bsz) 5) 0)) (xtitle-h (if xtitle (+ (gg-text-height bsz) 8) 0))
-         (xtick-h (+ 7 (gg-text-height atxt))) (strip-h (if (and facet (or (eq (ggfacet-kind facet) :wrap) (ggfacet-col-vars facet))) (+ (gg-text-height atxt) 8) 0))
+         (full-w (- width (* 2 margin)))
+         (title-lines (and title (gg-wrap-text title (* bsz 1.25) full-w))) (title-h (if title (+ 4 (%gg-lines-h title-lines (* bsz 1.25))) 0))
+         (subtitle-lines (and subtitle (gg-wrap-text subtitle bsz full-w))) (sub-h (if subtitle (+ 2 (%gg-lines-h subtitle-lines bsz)) 0))
+         (cap-h (if caption (+ (gg-text-height (* bsz 0.8)) 6) 0))
+         (ytitle-lines (and ytitle (gg-wrap-text ytitle bsz full-w))) (ytitle-h (if ytitle (+ 3 (%gg-lines-h ytitle-lines bsz)) 0))
+         (xtitle-lines (and xtitle (gg-wrap-text xtitle bsz full-w))) (xtitle-h (if xtitle (+ 6 (%gg-lines-h xtitle-lines bsz)) 0))
+         (xtick-h (+ 7 (gg-text-height atxt)))
          (rstrip-w (if (and facet (eq (ggfacet-kind facet) :grid) (ggfacet-row-vars facet))
                        (+ 10 (reduce #'max (mapcar (lambda (p) (gg-text-width (%gg-panel-label gb (list 0 (subseq (second p) 0 (length (ggfacet-row-vars facet)))))  atxt)) panels-spec))) 0))
          (side-w (if (and legends (member legend-pos '(:right :left))) (+ 16 (reduce #'max (mapcar #'glegend-w legends))) 0))
@@ -472,8 +496,18 @@ constant parameter, else DEFAULT."
         (when (gpanel-show-x p) (setf (aref xh (gpanel-row p)) xtick-h)))
       (let* ((total-yw (reduce #'+ yw)) (total-xh (reduce #'+ xh))
              (avail-w (- width (* 2 margin) total-yw (* (- ncol 1) gap) rstrip-w side-w))
+             (pw (max 20 (/ avail-w ncol)))
+             (strip-label (lambda (p) (if (eq (and facet (ggfacet-kind facet)) :grid)
+                                          (%gg-panel-label gb (list 0 (nthcdr (length (ggfacet-row-vars facet)) (gpanel-key p))))
+                                          (gpanel-label p))))
+             (strip-n (if (and facet (or (eq (ggfacet-kind facet) :wrap) (ggfacet-col-vars facet)))
+                          (reduce #'max (mapcar (lambda (p) (length (gg-wrap-text (funcall strip-label p) atxt (- pw 8))))
+                                                (if (eq (ggfacet-kind facet) :wrap) panels (remove-if-not (lambda (p) (= (gpanel-row p) 0)) panels)))
+                                  :initial-value 1)
+                          0))
+             (strip-h (if (> strip-n 0) (+ 6 (* strip-n (+ 1 (gg-text-height atxt)))) 0))
              (avail-h (- height (* 2 margin) title-h sub-h cap-h ytitle-h xtitle-h top-leg-h total-xh (* nrow strip-h) (* (- nrow 1) gap)))
-             (pw (max 20 (/ avail-w ncol))) (ph (max 20 (/ avail-h nrow)))
+             (ph (max 20 (/ avail-h nrow)))
              (top (+ margin title-h sub-h ytitle-h (if (eq legend-pos :top) top-leg-h 0)))
              (left (+ margin (if (eq legend-pos :left) side-w 0))))
         (dolist (p panels)
@@ -483,10 +517,13 @@ constant parameter, else DEFAULT."
                   (gpanel-y p) (+ top (* (+ r 1) strip-h) (* r ph) (loop for j from 0 below r sum (aref xh j)) (* r gap)))))
         (let ((x-left (+ left (aref yw 0))) (x-right (+ left total-yw (* ncol pw) (* (- ncol 1) gap))) (y-bottom (+ top (* nrow strip-h) (* nrow ph) total-xh (* (- nrow 1) gap))))
           ;; titles
-          (when title (gc-text cv margin (+ margin (/ (gg-text-height (* bsz 1.25)) 2)) title :size (* bsz 1.25) :color ink :bold t))
-          (when subtitle (gc-text cv margin (+ margin title-h (/ (gg-text-height bsz) 2)) subtitle :size bsz :color "grey50"))
-          (when ytitle (gc-text cv x-left (+ margin title-h sub-h (/ (gg-text-height bsz) 2)) ytitle :size bsz :color ink))
-          (when xtitle (gc-text cv (/ (+ x-left x-right) 2) (+ y-bottom (/ xtitle-h 2) 0) xtitle :size bsz :color ink :anchor :middle))
+          (flet ((lines-at (lines x y0 size color anchor bold)
+                   (loop for l in lines for k from 0
+                         do (gc-text cv x (+ y0 (* k (+ 2 (gg-text-height size))) (/ (gg-text-height size) 2)) l :size size :color color :anchor anchor :bold bold))))
+            (lines-at title-lines margin margin (* bsz 1.25) ink :start t)
+            (lines-at subtitle-lines margin (+ margin title-h) bsz "grey50" :start nil)
+            (lines-at ytitle-lines x-left (+ margin title-h sub-h) bsz ink :start nil)
+            (lines-at xtitle-lines (/ (+ x-left x-right) 2) (+ y-bottom 3) bsz ink :middle nil))
           (when caption (gc-text cv (- width margin) (- height margin (/ cap-h 2)) caption :size (* bsz 0.8) :color "grey50" :anchor :end))
           ;; panels
           (dolist (p panels)
@@ -497,9 +534,11 @@ constant parameter, else DEFAULT."
                 (dolist (tk yt) (let ((py (%gg-px-y p (car tk)))) (gc-line cv x py (+ x w) py :color (getf th :grid-major) :width 1))))
               ;; strips
               (when (and facet (> strip-h 0) (or (eq (ggfacet-kind facet) :wrap) (= (gpanel-row p) 0)))
-                (let ((lab (if (eq (ggfacet-kind facet) :grid) (%gg-panel-label gb (list 0 (nthcdr (length (ggfacet-row-vars facet)) (gpanel-key p)))) (gpanel-label p))))
+                (let ((lines (gg-wrap-text (funcall strip-label p) atxt (- w 8))))
                   (when (getf th :strip-background) (gc-rect cv x (- y strip-h) w strip-h :fill (getf th :strip-background)))
-                  (gc-text cv (+ x (/ w 2)) (- y (/ strip-h 2)) lab :size atxt :color (getf th :strip-text) :anchor :middle)))
+                  (loop for l in lines for k from 0
+                        do (gc-text cv (+ x (/ w 2)) (+ (- y strip-h) 3 (* k (+ 1 (gg-text-height atxt))) (/ (gg-text-height atxt) 2.0)) l
+                                    :size atxt :color (getf th :strip-text) :anchor :middle))))
               (when (and facet (> rstrip-w 0) (= (gpanel-col p) (- ncol 1)))
                 (when (getf th :strip-background) (gc-rect cv (+ x w 1) y (- rstrip-w 1) h :fill (getf th :strip-background)))
                 (gc-text cv (+ x w 6) (+ y (/ h 2)) (%gg-panel-label gb (list 0 (subseq (gpanel-key p) 0 (length (ggfacet-row-vars facet))))) :size atxt :color (getf th :strip-text)))))
@@ -531,31 +570,32 @@ constant parameter, else DEFAULT."
                  ly))
               (t (let ((lx x-left) (ly (if (eq legend-pos :top) (+ margin title-h sub-h ytitle-h 2) (- height margin cap-h top-leg-h -6))))
                    (dolist (e legends) (%gg-draw-legend cv gb e lx ly) (setq lx (+ lx (glegend-w e) 28))))))))))
-    cv))
+    cv)))
 
 ;;; ---- output ---------------------------------------------------------------------------------------------------------------------
 
-(defun gg-render (plot &key (width 640) (height 420))
+(defun gg-render (plot &key width height)
   "Draw PLOT as a picture of WIDTH x HEIGHT pixels and return it as a GRAPH (what the Listener and notebooks show as an image;
 GRAPH-IMAGE is the IMAGE)."
+  (multiple-value-bind (width height) (%gg-plot-size plot width height)
   (let* ((img (gg-raster (gg-draw plot :width width :height height))))
-    (%make-graph :kind :gg :image img :cols (ceiling width *cell-pixel-width*) :rows (ceiling height *cell-pixel-height*)
-                 :pcols (ceiling width *cell-pixel-width*) :prows (ceiling height *cell-pixel-height*) :text (format nil "~A" plot))))
+    (cl::%make-graph :kind :gg :image img :cols (ceiling width *cell-pixel-width*) :rows (ceiling height *cell-pixel-height*)
+                 :pcols (ceiling width *cell-pixel-width*) :prows (ceiling height *cell-pixel-height*) :text (format nil "~A" plot)))))
 
-(defun gg-svg-string (plot &key (width 640) (height 420))
+(defun gg-svg-string (plot &key width height)
   "PLOT as the text of an SVG document."
   (gg-svg (gg-draw plot :width width :height height)))
 
-(defun ggsave (path plot &key (width 640) (height 420))
+(defun ggsave (path plot &key width height)
   "Write PLOT to the file PATH: SVG (a scalable drawing) when the name ends in .svg, otherwise PNG.  Returns PATH."
   (let ((p (if (stringp path) path (princ-to-string path))))
     (if (and (>= (length p) 4) (string-equal (subseq p (- (length p) 4)) ".svg"))
         (with-open-file (s p :direction :output :if-exists :supersede) (write-string (gg-svg-string plot :width width :height height) s))
-        (write-png-file p (graph-image (gg-render plot :width width :height height))))
+        (cl::write-png-file p (graph-image (gg-render plot :width width :height height))))
     path))
 
 (defmethod print-object ((p ggplot) stream)
-  (if (and (%stream-terminal-p stream) (%kitty-like-p ""))
+  (if (and (cl::%stream-terminal-p stream) (cl::%kitty-like-p ""))
       (let ((g (gg-render p))) (draw-image (graph-image g) :stream stream :cols (graph-cols g) :rows (graph-rows g)))
       (format stream "#<GGPLOT ~D layer~:P>" (length (ggplot-layers p)))))
 

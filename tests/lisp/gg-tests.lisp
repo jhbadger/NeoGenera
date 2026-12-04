@@ -1,8 +1,8 @@
 ;;;; gg-tests.lisp -- the grammar of graphics: colours, scales, statistics (against R's numbers on the built-in datasets), positions,
 ;;;; facets, the display list, and the PNG / SVG output.  Reference values: R's summary() and lm() of mtcars and ToothGrowth.
-;;;; (Loaded after wrangle-tests.lisp: uses NEAR.)
+;;;; The tests are in the GG package, like the code, so they can reach its internals.  (Loaded after wrangle-tests.lisp: uses NEAR.)
 
-(in-package :cl)
+(in-package :gg)
 
 (defvar *gg-t-mt* (load-dataset "mtcars"))
 (defvar *gg-t-tg* (load-dataset "toothgrowth"))
@@ -288,7 +288,7 @@
          (p (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point))))
     (ggsave png p :width 200 :height 150)
     (ggsave svg p :width 200 :height 150)
-    (let ((img (read-png-file png))) (is-equal 200 (image-width img)) (is-equal 150 (image-height img)))
+    (let ((img (cl::read-png-file png))) (is-equal 200 (image-width img)) (is-equal 150 (image-height img)))
     (is (search "<svg" (with-open-file (s svg) (read-line s))))
     (ignore-errors (delete-file png)) (ignore-errors (delete-file svg))))
 
@@ -317,3 +317,85 @@
   (let* ((p (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point)))
          (text (with-output-to-string (s) (is (present-graphically p s)))))
     (is (search "#<IMAGE 640x420>" text))))
+
+(deftest gg-wrapping-guides-and-size
+  ;; long titles and facet labels are wrapped to the room they have, at spaces where possible
+  (is-equal '("aaa bbb" "ccc") (gg-wrap-text "aaa bbb ccc" 11 (* 7 (gg-char-width 11))))
+  (is-equal '("abcdefg" "hij") (gg-wrap-text "abcdefghij" 11 (* 7 (gg-char-width 11))))
+  (is-equal '("") (gg-wrap-text "" 11 100))
+  (let* ((long "A title that is much too long to fit on one line of a small plot, so it must wrap")
+         (c (gg-draw (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point) (labs :title long)) :width 300 :height 260))
+         (texts (remove-if-not (lambda (it) (> (length (fourth (cdr it))) 10)) (%gg-t-items c :text))))
+    (is (> (length texts) 1))
+    (is (every (lambda (it) (<= (* (length (fourth (cdr it))) (gg-char-width (* 11 1.25))) 300)) (%gg-t-items c :text))))
+  ;; GUIDES switches a legend off; the others stay
+  (let ((b (gg-build (ggplot *gg-t-iris* (aes :x "Sepal.Length" :y "Petal.Length" :colour "Species" :size "Petal.Width") (geom-point) (guides :size :none)))))
+    (is-equal 1 (length (%gg-legend-entries b)))
+    (is-equal "Species" (glegend-title (first (%gg-legend-entries b)))))
+  ;; GG-SIZE is the plot's own size; arguments still win
+  (let ((p (gg+ (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point)) (gg-size 320 200))))
+    (is-equal 320 (image-width (graph-image (gg-render p))))
+    (is-equal 200 (image-height (graph-image (gg-render p))))
+    (is-equal 100 (image-width (graph-image (gg-render p :width 100)))))
+  ;; a layer of numbers on a discrete axis (a label at x = 1.5) is positioned, not dropped
+  (let* ((labels (make-dframe '("x" "y" "label") (list '(1.5) '(30.0) '("p = 0.01"))))
+         (b (gg-build (ggplot *gg-t-tg* (aes :x "supp" :y "len")
+                              (geom-jitter :height 0) (geom-text (aes :x "x" :y "y" :label "label") :data labels :inherit-aes nil))))
+         (f (second (gbuilt-frames b))))
+    (is-equal '(1.5) (%gg-t-col f "x"))
+    (is (every (lambda (x) (<= 0.55 x 2.45)) (%gg-t-col (first (gbuilt-frames b)) "x")))   ; the jittered points stay around the 2 text levels
+    (is (some (lambda (it) (equal (fourth (cdr it)) "p = 0.01")) (%gg-t-items (gg-draw (ggplot *gg-t-tg* (aes :x "supp" :y "len") (geom-jitter :height 0)
+                                                                                          (geom-text (aes :x "x" :y "y" :label "label") :data labels :inherit-aes nil)))
+                                                                          :text)))))
+
+(deftest gg-volcano-plot
+  ;; 60 features: 3 clearly up, 2 clearly down, the rest null; one with no p-value
+  (let* ((rng (make-rng 3))
+         (rows (loop for i from 0 below 60
+                     collect (let* ((eff (cond ((< i 3) 2.0) ((< i 5) -2.0) (t 0.0)))
+                                    (a (loop repeat 8 collect (+ eff (rand-normal 0.0 0.5 rng))))
+                                    (b (loop repeat 8 collect (rand-normal 0.0 0.5 rng))))
+                               (list (format nil "g~D" i) (- (mean a) (mean b)) (htest-p-value (mann-whitney a b))))))
+         (d (df-from-rows '("gene" "log2fc" "p") (append rows (list (list "gNA" 0.1 nil)))))
+         (plot (gg-volcano d :title "T"))
+         (b (gg-build plot)) (f (first (gbuilt-frames b))))
+    (is (ggplot-p plot))
+    (is-equal 60 (df-nrow f))                                              ; the row without p is left out
+    (is (every (lambda (y) (>= y 0)) (%gg-t-col f "y")))
+    (is (near (first (%gg-t-col f "y")) (- (/ (log (df-ref d 0 "p")) (log 10.0)))))
+    (is (>= (count "TRUE" (%gg-t-col f "size") :test #'string=) 5))
+    (is (every (lambda (c k) (if (string= k "TRUE") (not (string= c "Not significant")) t)) (%gg-t-col f "fill") (%gg-t-col f "size")))
+    (is (member "Higher" (%gg-t-col f "fill") :test #'string=))
+    (is (member "Lower" (%gg-t-col f "fill") :test #'string=))
+    ;; layers: dashed p line, dotted FDR line, vline, points, labels
+    (is-equal '(:hline :hline :vline :point :text-repel) (mapcar #'gglayer-geom (ggplot-layers plot)))
+    (let ((c (gg-draw plot)))
+      (is-equal 63 (length (%gg-t-items c :circle)))              ; 60 points + 3 legend keys
+      (is (some (lambda (it) (equal (fourth (cdr it)) "g0")) (%gg-t-items c :text)))
+      (is (some (lambda (it) (equal (fourth (cdr it)) "log2fc")) (%gg-t-items c :text))))
+    ;; own FDR column, no labels, other names, extendable
+    (let ((p2 (gg-volcano (df-set-column d "q" (lambda (r) (declare (ignore r)) 0.5)) :fdr "q" :label nil :up "Up" :down "Down" :effect "log2fc")))
+      (is-equal '(:hline :vline :point) (mapcar #'gglayer-geom (ggplot-layers p2)))   ; nothing passes: no dotted line, no labels needed for the null ones
+      (is-equal 0 (count "TRUE" (%gg-t-col (first (gbuilt-frames (gg-build p2))) "size") :test #'string=))
+      (is (ggplot-p (gg+ p2 (geom-hline :yintercept 3)))))))
+
+(deftest gg-package-hygiene
+  ;; every exported name is defined, and the public ones work unqualified from CL; the internals are not in CL
+  (let ((undefined nil) (n 0) (cl (find-package "COMMON-LISP")) (not-visible nil))
+    (do-external-symbols (s (find-package "GG"))
+      (incf n)
+      (unless (or (fboundp s) (macro-function s) (find-class s nil)) (push s undefined))
+      (unless (eq (find-symbol (symbol-name s) cl) s) (push s not-visible)))
+    (is (> n 80))
+    (is-equal nil undefined)
+    (is-equal nil not-visible))
+  (let ((leaks nil))
+    (do-symbols (s (find-package "COMMON-LISP"))
+      (let ((nm (symbol-name s)))
+        (when (and (eq (symbol-package s) (find-package "COMMON-LISP"))
+                   (or (and (>= (length nm) 4) (string= "%GG-" (subseq nm 0 4)))
+                       (member nm '("GG-BUILD" "GG-SCALE-TRAIN" "GG-THEME-SETTINGS" "GBUILT-FRAMES" "GSCALE-KIND" "GGPLOT-LAYERS" "GCANVAS-ITEMS") :test #'string=)))
+          (push nm leaks))))
+    (is-equal nil leaks))
+  (is (eq (find-package "GG") (symbol-package 'gg-build)))
+  (is (eq (find-package "GG") (symbol-package 'ggplot))))

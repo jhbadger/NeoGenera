@@ -179,6 +179,7 @@
     "lisp/math/77-gg-scales.lisp"
     "lisp/math/78-gg-plot.lisp"
     "lisp/math/79-gg-render.lisp"
+    "lisp/math/79-gg-volcano.lisp"
     "lisp/math/80-symbolic.lisp"
     "lisp/math/90-xlispstat.lisp"
     "lisp/bio/00-seq.lisp"

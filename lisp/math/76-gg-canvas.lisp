@@ -9,6 +9,27 @@
 
 (in-package :cl)
 
+;;; The grammar of graphics lives in its own package, GG, so that its internal helpers (%gg-..., the structure accessors, the scale and layout
+;;; machinery) stay out of the general namespace.  The functions a user calls are exported from GG, and the last file of the group
+;;; (79-gg-volcano.lisp) imports exactly those into COMMON-LISP, where every general-use function lives, so they work unqualified everywhere.
+(defpackage :gg
+  (:use :common-lisp)
+  (:export
+   #:ggplot #:ggplot-p #:gg+ #:aes #:labs #:xlab #:ylab #:ggtitle #:theme #:guides #:gg-size #:theme-minimal #:theme-gray
+   #:theme-bw #:theme-classic #:theme-dark #:facet-wrap #:facet-grid #:stat-summary #:xlim #:ylim #:gg-render #:gg-draw
+   #:gg-svg-string #:ggsave #:gg-raster #:gg-svg #:gg-color #:gg-color-hex #:gg-mix #:gg-volcano #:gcanvas #:make-gcanvas
+   #:with-gcanvas-clip #:gc-rect #:gc-line #:gc-polyline #:gc-polygon #:gc-circle #:gc-text #:geom-point #:geom-jitter
+   #:geom-line #:geom-path #:geom-col #:geom-bar #:geom-histogram #:geom-density #:geom-boxplot #:geom-errorbar #:geom-smooth
+   #:geom-hline #:geom-vline #:geom-abline #:geom-text #:geom-text-repel #:geom-segment #:geom-tile #:geom-ribbon #:geom-area
+   #:scale-x-continuous #:scale-y-continuous #:scale-x-discrete #:scale-y-discrete #:scale-x-log10 #:scale-y-log10
+   #:scale-x-reverse #:scale-y-reverse #:scale-colour-manual #:scale-color-manual #:scale-fill-manual #:scale-colour-discrete
+   #:scale-color-discrete #:scale-fill-discrete #:scale-colour-gradient #:scale-color-gradient #:scale-fill-gradient
+   #:scale-colour-gradient2 #:scale-color-gradient2 #:scale-fill-gradient2 #:scale-colour-viridis #:scale-color-viridis
+   #:scale-fill-viridis #:scale-size #:scale-size-manual #:scale-shape-manual))
+
+(in-package :gg)
+
+
 ;;; ---- colours --------------------------------------------------------------------------------------------------------------
 
 (defparameter *gg-color-names*
@@ -45,11 +66,11 @@ give NIL: no colour."
 (defun %gg-hex2 (n) (format nil "~2,'0X" n))
 (defun gg-color-hex (c)
   "The colour C (anything GG-COLOR takes) as \"#rrggbb\" text."
-  (multiple-value-bind (r g b) (%rgb-parts (gg-color c)) (format nil "#~A~A~A" (%gg-hex2 r) (%gg-hex2 g) (%gg-hex2 b))))
+  (multiple-value-bind (r g b) (cl::%rgb-parts (gg-color c)) (format nil "#~A~A~A" (%gg-hex2 r) (%gg-hex2 g) (%gg-hex2 b))))
 
 (defun gg-mix (a b f)
   "The colour F of the way from colour A to colour B (0 gives A, 1 gives B)."
-  (%mix (gg-color a) (gg-color b) f))
+  (cl::%mix (gg-color a) (gg-color b) f))
 
 ;;; ---- text ---------------------------------------------------------------------------------------------------------------------
 
@@ -223,7 +244,7 @@ give NIL: no colour."
              (when color
                (format out "<text x=\"~A\" y=\"~A\" dy=\"0.35em\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"~A\" fill=\"~A\" text-anchor=\"~A\"~A>~A</text>~%"
                        (%gg-num x) (%gg-num y) (%gg-num (* 0.82 (gg-text-height size))) (%gg-svg-color color)
-                       (case anchor (:middle "middle") (:end "end") (t "start")) (if bold " font-weight=\"bold\"" "") (%svg-escape string)))))))
+                       (case anchor (:middle "middle") (:end "end") (t "start")) (if bold " font-weight=\"bold\"" "") (cl::%svg-escape string)))))))
 
 (defun gg-svg (canvas)
   "The display list of CANVAS as the text of an SVG document."

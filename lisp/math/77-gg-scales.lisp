@@ -7,7 +7,7 @@
 ;;;; scales levels to symbol shapes.  The constructors (SCALE-X-CONTINUOUS, SCALE-COLOUR-MANUAL, ...) are what a plot
 ;;;; specification adds with GGPLOT or GG+; plots make default scales for aesthetics that have none.
 
-(in-package :cl)
+(in-package :gg)
 
 ;;; ---- numbers: nice breaks and labels ----------------------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@
         (mapcar (lambda (v) (format nil "~A" v)) values)
         (let ((mx (reduce #'max (mapcar #'abs vs))) (d 0))
           (if (and (> mx 0) (or (>= mx 1e15) (< mx 1e-5)))
-              (mapcar (lambda (v) (%fmt-num (float v))) values)
+              (mapcar (lambda (v) (cl::%fmt-num (float v))) values)
               (progn
                 (loop while (and (< d 9) (some (lambda (v) (> (abs (- v (/ (round (* v (expt 10 d))) (expt 10.0 d)))) (* 1e-9 (max 1.0 mx)))) vs))
                       do (setq d (+ d 1)))
@@ -259,7 +259,7 @@ Other keys: :name :limits (the levels, in order) :breaks :labels :na-value."
 
 (defun scale-colour-viridis (&rest keys)
   "A continuous colour scale from dark blue through green to yellow (viridis).  Keys: :name :limits :trans."
-  (let ((s (%gg-color-scale "colour" :continuous keys))) (setf (gscale-palette s) #'%viridis) s))
+  (let ((s (%gg-color-scale "colour" :continuous keys))) (setf (gscale-palette s) #'cl::%viridis) s))
 (defun scale-color-viridis (&rest keys) "Same as SCALE-COLOUR-VIRIDIS." (apply #'scale-colour-viridis keys))
 (defun scale-fill-viridis (&rest keys) "Like SCALE-COLOUR-VIRIDIS, for the fill colour." (%gg-as-fill (apply #'scale-colour-viridis keys)))
 

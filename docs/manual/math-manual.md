@@ -319,12 +319,21 @@ and `scale-fill-...`; for size and shape by [scale-size](fn:scale-size), [scale-
 and `"grey80"`, or what `rgb` makes ([gg-color](fn:gg-color)). A discrete variable that is a number (a dose) is made discrete by giving its scale: `(scale-colour-discrete)`.
 
 **Facets and labels.** [facet-wrap](fn:facet-wrap) splits the plot into panels by the values of one or more columns (`:nrow`, `:ncol`, `:scales :free`, `:free-x` or `:free-y`, and a `:labeller` function) and [facet-grid](fn:facet-grid) lays
-the panels out with a column for rows and another for columns. [labs](fn:labs) sets `:title :subtitle :caption :x :y` and the legend titles (`(labs :colour nil)` removes one);
+the panels out with a column for rows and another for columns. [labs](fn:labs) sets `:title :subtitle :caption :x :y` and the legend titles (`(labs :colour nil)` removes one; long titles and panel labels are wrapped to fit); [guides](fn:guides) switches a legend off (`(guides :size :none)`); [gg-size](fn:gg-size) sets the size in pixels the plot is drawn at (R's `fig.width`/`fig.height`: `(gg-size 760 480)`);
 [theme-minimal](fn:theme-minimal) (the default), [theme-gray](fn:theme-gray), [theme-bw](fn:theme-bw), [theme-classic](fn:theme-classic) and [theme-dark](fn:theme-dark) set the look and [theme](fn:theme) adjusts it
 (`:legend-position :bottom`, `:base-size 9`).
 
+**Volcano plots.** [gg-volcano](fn:gg-volcano) draws the standard picture of a screen that tests many features, one row each: effect size
+against -log10 p. `(gg-volcano results :effect "log2fc" :p "p" :label "marker")` colours a point red or blue by the sign of its effect when p is
+under `:p-cut` (0.05; a dashed line marks it), makes it large when its false discovery rate is under `:fdr-cut` (0.10; a dotted line marks the
+largest p that still passes), and labels the most significant features without overlap. The FDR is Benjamini-Hochberg over the p column unless
+`:fdr` names a column; `:up` and `:down` name the two directions in the legend, `:n-labels` how many are labelled, `:title` and `:x-label` the titles.
+It returns an ordinary plot, so `gg+` can add to it and `ggsave` can write it. Together with `df-group-modify`, one test per marker and the plot
+are a few lines: see "Reshaping, binding and per-group functions".
+
 The same plot, laid out once, is drawn on two backends, so the PNG and the SVG agree: [gg-draw](fn:gg-draw) returns the display list
-(rectangles, lines, circles, polygons and text), which [gg-raster](fn:gg-raster) turns into an image and [gg-svg](fn:gg-svg) into SVG text. Not done:
+(rectangles, lines, circles, polygons and text), which [gg-raster](fn:gg-raster) turns into an image and [gg-svg](fn:gg-svg) into SVG text. The plotting code lives in the package `GG`; the functions above are exported from it and are also visible everywhere without a prefix, while its internals are reached
+as `gg::name`. Not done:
 rotated text (the y axis title sits above the axis), `coord_flip`, loess smoothing, violins, and mapped transparency (a constant `:alpha` is mixed
 with the background).
 

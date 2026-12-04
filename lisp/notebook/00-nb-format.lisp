@@ -28,8 +28,9 @@
 
 (defstruct (nb-cell (:conc-name nbc-) (:constructor %make-nb-cell) (:copier nil))
   kind lang source output attrs (rendered nil))
-;;; RENDERED is (source . text) for a commentary cell whose inline expressions have been evaluated: TEXT is SOURCE with each
-;;; `r expr` replaced by its value.  It is only used while SOURCE is still what it was when it was made.  It is not saved.
+;;; RENDERED is (source text values) for a commentary cell whose inline expressions have been evaluated: TEXT is SOURCE with each
+;;; `r expr` replaced by its value, VALUES the values (strings) in order.  It is only used while SOURCE is still what it was when it
+;;; was made.  It is not saved.
 
 (defmethod print-object ((c nb-cell) stream)
   (format stream "#<NB-CELL ~A~A>" (nbc-kind c) (if (eq (nbc-kind c) :code) (format nil " ~A" (nbc-lang c)) "")))
@@ -266,4 +267,4 @@ string of a backtick fence cannot itself contain a backtick."
   "The text of commentary CELL as it is shown and exported: its inline expressions' values if they have been worked out for the
 cell as it is now, else its source."
   (let ((r (nbc-rendered cell)))
-    (if (and r (string= (car r) (nbc-source cell))) (cdr r) (nbc-source cell))))
+    (if (and r (string= (first r) (nbc-source cell))) (second r) (nbc-source cell))))

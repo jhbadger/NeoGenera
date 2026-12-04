@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+* **The grammar of graphics has its own package, `GG`** (`lisp/math/76-79-gg-*.lisp`). Its internal helpers (`%gg-...`, structure accessors, scale and layout machinery) are in `GG`
+  and no longer in the general namespace; the 86 public names (`ggplot`, `aes`, `geom-...`, `scale-...`, `facet-...`, `theme-...`, `labs`, `ggsave`, `gg-render`, `gg-volcano`,
+  the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
+  internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
+
+* **Grognard has its own package.** The wargame's engine, window and Cowpens scenario (`lisp/ui/87-grognard*.lisp`) are compiled in a package `GROGNARD`, so
+  its few hundred internal names no longer sit in the general `CL` namespace (they had the prefix `gg-`, which also clashed in spirit with the grammar of graphics,
+  and a bare `getf-p`). They are now `grog-...`, `gw-...` and `cowpens-...` inside `GROGNARD`. Exported for scenario authors and programs that play a battle:
+  `grognard`, `define-grognard-scenario`, `make-grog-scenario`, `grog-find-scenario`, `grog-new-engine`, `grog-reachable`, `grog-move`, `grog-attackers-for`,
+  `grog-supporters-for`, `grog-odds`, `grog-resolve`, `grog-advance`, `grog-end-phase`, `grog-make-ai`, `grog-play-out` (use `grognard:` or `(use-package :grognard)`).
+  The Games menu entry and `:games grognard` are unchanged. Its tests moved to `tests/lisp/grognard-tests.lisp`, in the same package.
+* **`gg-volcano`** (`lisp/math/79-gg-volcano.lisp`): volcano plot of a results table (effect, p, optional FDR and label columns), with p and FDR threshold lines,
+  direction colours, big points for FDR passes and repelled labels; returns a plot that `gg+` can extend. Taken from the NLR notebook port.
+
+* **Fixes from porting a real analysis to a notebook.** Plots: long titles, axis titles and facet labels wrap instead of being cut off; `guides` switches a
+  legend off; `gg-size` sets a plot's size (shown, saved, exported); a layer of numbers on a text axis (a label at x = 1.5 for a bar plot) is positioned
+  instead of dropped. Notebooks: inline expressions are evaluated in order during Run All (a failed one is retried at the end, keeping the good ones), long
+  errors are cut short, and a picture result has no `=> ` beside it.
+
 * **Notebooks as reports.** Cell options on a code fence (`lisp echo=false results=hide`): `echo=false` leaves the code out of the HTML and PDF
   exports, `results=hide` the printed result (pictures stay), `results=asis` treats what the cell prints as Markdown, `output=false` hides all of
   the result, `include=false` code and result, `eval=false` stops the cell from running (also in Run All). **Inline expressions**: in commentary, a

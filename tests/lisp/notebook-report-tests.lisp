@@ -182,3 +182,30 @@
       (is (search "Error:" (join-lines (read-file-lines path)))))
     (is-equal :error (handler-case (run-notebook (%string-concat dir "/nonexistent.md") :quiet t) (error () :error)))
     (dolist (f (list "rep.md" "rep.html" "rep.pdf")) (ignore-errors (delete-file (%string-concat dir "/" f))))))
+
+(deftest notebook-inline-in-order-and-pictures
+  ;; inline expressions see the notebook as it was at their place in a run; one that refers forward is tried again at the end
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "First `r (if (boundp '*nr-v*) *nr-v* 0)`, later `r *nr-w*`." ""
+                                   "```lisp" "(defvar *nr-v* 1)" "```" ""
+                                   "Middle `r *nr-v*`." ""
+                                   "```lisp" "(setq *nr-v* 2)" "(defvar *nr-w* 9)" "```" ""
+                                   "End `r *nr-v*`.")))
+    (declare (ignore wm))
+    (nb-run-all nb)
+    (let ((texts (mapcar (lambda (x) (nb-cell-display-text (nbx-cell x))) (nb-cells nb))))
+      (is (search "First 0, later 9." (first texts)))        ; `*nr-w*` was not yet defined there: tried again at the end
+      (is (search "Middle 1." (third texts)))                  ; as the run passed it
+      (is (search "End 2." (fifth texts)))))
+  ;; a long error is cut short
+  (multiple-value-bind (wm nb) (%nbw-open "x")
+    (declare (ignore wm))
+    (is (< (length (%nb-eval-inline nb "(error \"~A\" (make-string 500 :initial-element #\\x))")) 140)))
+  ;; a picture result has no "=> " beside it
+  (multiple-value-bind (wm nb)
+      (%nbw-open (join-lines (list "```lisp" "(ggplot (make-dframe '(\"a\" \"b\") (list '(1 2 3) '(1 2 3))) (aes :x \"a\" :y \"b\") (geom-point) (gg-size 200 100))" "```")))
+    (declare (ignore wm))
+    (is-equal :ok (nb-run-cell nb 0))
+    (let ((out (nbc-output (nbx-cell (first (nb-cells nb))))))
+      (is (search "![](" out))
+      (is (not (search "=> " out))))))

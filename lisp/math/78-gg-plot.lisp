@@ -12,7 +12,7 @@
 ;;;; The build step turns each layer's data into a frame of aesthetic columns ("x" "y" "colour" ...) plus "PANEL" and "group",
 ;;;; trains the scales, computes the statistics and applies the positions.  Column names of those frames are aesthetic names.
 
-(in-package :cl)
+(in-package :gg)
 
 ;;; ---- the specification objects --------------------------------------------------------------------------------------------
 
@@ -158,6 +158,12 @@ the interquartile range, and the points beyond as dots.  Parameters :width (0.75
   "Adjust the theme: :base-size (text size, 11) :legend-position (:right :bottom :top :none) :panel-background :panel-border
 :grid-major :grid-minor :axis-line :background :text-colour :strip-background (colours or NIL for none)."
   (%make-ggtheme (loop for (k v) on keys by #'cddr append (list k v))))
+(defun guides (&rest keys)
+  "Switch legends off: (guides :size :none) leaves out the legend of the size scale, and likewise for :colour, :fill and :shape."
+  (%make-ggtheme (list :hide-legends (loop for (k v) on keys by #'cddr when (member v '(:none nil)) collect (%gg-norm-key k)))))
+(defun gg-size (width height)
+  "The size in pixels at which the plot is drawn when shown or saved without a size of its own (default 640 x 420), as R's fig.width and fig.height."
+  (%make-ggtheme (list :size (list width height))))
 (defun theme-minimal () "A clean theme: no panel background, light grid lines, no axis lines (the default)." (%make-ggtheme (list :base :minimal)))
 (defun theme-gray () "ggplot's default look: grey panel with white grid lines." (%make-ggtheme (list :base :gray)))
 (defun theme-bw () "White panel with a thin border and light grid lines." (%make-ggtheme (list :base :bw)))
@@ -423,7 +429,7 @@ discrete colour, fill, shape, size and linetype aesthetics (all rows in group 0 
     (dolist (g (%gg-split frame '("PANEL" "group" "x")))
       (let ((ys (%gg-numbers frame "y" (cdr g))))
         (when ys
-          (multiple-value-bind (q1 med q3 low high outliers) (%boxplot-stats ys 1.5)
+          (multiple-value-bind (q1 med q3 low high outliers) (cl::%boxplot-stats ys 1.5)
             (setq recs (cons (append (list (cons "x" (third (car g))) (cons "ymin" low) (cons "lower" q1) (cons "middle" med) (cons "upper" q3) (cons "ymax" high)
                                            (cons "outliers" outliers) (cons "width" width) (cons "n" (length ys)))
                                      (%gg-carried frame (cadr g)))
@@ -529,10 +535,18 @@ discrete colour, fill, shape, size and linetype aesthetics (all rows in group 0 
             (setf (gscale-aes s) a (gscale-levels s) nil (gscale-dmin s) nil (gscale-dmax s) nil)
             (unless (gscale-kind s) (setf (gscale-kind s) (if (gg-discrete-p raw) :discrete :continuous)))
             (if (eq (gscale-kind s) :discrete)
-                (progn (gg-scale-train s raw)
-                       (let ((levels (gg-scale-levels s)))
-                         (setq frames (mapcar (lambda (f) (%gg-frame-map-columns f (%gg-family-columns f family)
-                                                                                 (lambda (v) (let ((p (position v levels :test #'equal))) (and p (float (+ p 1)))))))
+                (progn (gg-scale-train s (remove-if #'realp raw))
+                       (let* ((levels (gg-scale-levels s)) (text-levels (notany #'realp levels)))
+                         ;; text levels sit at 1, 2, ...; a column of numbers on such an axis (a label at x = 1.5) is already a position
+                         (when (and (null levels) raw) (gg-scale-train s raw) (setq levels (gg-scale-levels s) text-levels nil))
+                         (setq frames (mapcar (lambda (f)
+                                                (let ((out f))
+                                                  (dolist (nm (%gg-family-columns f family) out)
+                                                    (let ((numeric (every #'realp (remove nil (coerce (df-col f nm) 'list)))))
+                                                      (setq out (%gg-set out nm (map 'vector (lambda (v)
+                                                                                               (if (and numeric text-levels (realp v)) (float v)
+                                                                                                   (let ((p (position v levels :test #'equal))) (and p (float (+ p 1))))))
+                                                                                     (df-col out nm))))))))
                                               frames))))
                 (let ((fw (gg-trans (gscale-trans s))) (tr (gscale-trans s)))
                   (setq frames (mapcar (lambda (f) (%gg-frame-map-columns f (%gg-family-columns f family)

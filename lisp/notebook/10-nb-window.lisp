@@ -222,7 +222,10 @@ result pane cleared first.  An error is shown in the pane.  Returns the state, :
                   (if (null vals)
                       (with-style (out :dim) (format out "; No values~%"))
                       (dolist (v vals)
-                        (with-style (out :value) (write-string "=> " out) (present v :stream out) (terpri out)))))))))))))
+                        (with-style (out :value)
+                          ;; a picture is its own result: no "=> " beside its first row
+                          (unless (or (graph-p v) (ggplot-p v) (image-p v)) (write-string "=> " out))
+                          (present v :stream out) (terpri out)))))))))))))
 
 (defun %nb-names-string (names)
   (format nil "~{~A~^, ~}" (mapcar (lambda (n) (string-downcase (princ-to-string n))) names)))
@@ -432,6 +435,7 @@ stop) is a query to run, everything else is consulted."
     (dolist (x (nb-cells nb)) (setf (nbx-ran-source x) nil))
     (let ((i 0) (ran 0))
       (dolist (x (nb-cells nb))
+        (when (eq (nbc-kind (nbx-cell x)) :markdown) (%nb-inline-cell nb x))
         (when (and (eq (nbc-kind (nbx-cell x)) :code) (%nb-runnable-p (nbc-lang (nbx-cell x))) (nb-cell-eval-p (nbx-cell x)))
           (let ((s (nb-run-cell nb i)))
             (setq ran (+ ran 1))
@@ -464,34 +468,50 @@ stop) is a query to run, everything else is consulted."
         (multiple-value-bind (form p) (%read-from-string expr 0)
           (declare (ignore p))
           (if (eq form (%eof-object)) "" (%nb-inline-string (eval form)))))
-    (error (e) (format nil "[error: ~A]" e))))
+    (error (e) (let ((m (princ-to-string e))) (format nil "[error: ~A]" (if (> (length m) 100) (%string-concat (subseq m 0 100) "...") m))))))
 
-(defun nb-update-inline (nb)
+(defun %nb-inline-cell (nb x &optional retry)
+  "Work out the inline expressions of the cell wrapper X if it is commentary; returns how many it had.  With RETRY, the values that
+came out without an error the last time (for the same text) are kept and only the failed ones are worked out again."
+  (let ((c (nbx-cell x)) (n 0))
+    (when (eq (nbc-kind c) :markdown)
+      (nb-sync x)
+      (if (search "`r " (nbc-source c))
+          (let* ((old (and retry (nbc-rendered c) (string= (first (nbc-rendered c)) (nbc-source c)) (third (nbc-rendered c)))) (k 0) (vals nil))
+            (multiple-value-bind (text count)
+                (nb-expand-inline (nbc-source c)
+                                  (lambda (e)
+                                    (let* ((prev (nth k old))
+                                           (v (if (and prev (not (eql 0 (search "[error:" prev)))) prev (%nb-eval-inline nb e))))
+                                      (setq k (+ k 1) vals (cons v vals))
+                                      v)))
+              (setf (nbc-rendered c) (if (> count 0) (list (nbc-source c) text (reverse vals)) nil))
+              (setq n count)))
+          (setf (nbc-rendered c) nil)))
+    n))
+
+(defun nb-update-inline (nb &optional only-failed)
   "Work out the inline expressions (`r expr`) of every commentary cell of notebook NB, in its package as the cells have left it, and keep the
-text for showing and exporting.  Returns the number of expressions."
+text for showing and exporting.  With ONLY-FAILED, only the cells that show an error from an earlier try are done again.  Returns the number of expressions."
   (let ((n 0))
     (dolist (x (nb-cells nb))
-      (let ((c (nbx-cell x)))
-        (when (eq (nbc-kind c) :markdown)
-          (nb-sync x)
-          (if (search "`r " (nbc-source c))
-              (multiple-value-bind (text count) (nb-expand-inline (nbc-source c) (lambda (e) (%nb-eval-inline nb e)))
-                (setf (nbc-rendered c) (if (> count 0) (cons (nbc-source c) text) nil))
-                (setq n (+ n count)))
-              (setf (nbc-rendered c) nil)))))
+      (when (or (not only-failed)
+                (let ((r (nbc-rendered (nbx-cell x)))) (and r (search "[error:" (second r)))))
+        (setq n (+ n (%nb-inline-cell nb x only-failed)))))
     n))
 
 (defun nb-run-all (nb)
-  "Run every code cell in order in a fresh package (cells with eval=false are skipped); stops at the first error.  Afterwards the
-inline expressions of the commentary are worked out."
+  "Run every code cell in order in a fresh package (cells with eval=false are skipped); stops at the first error.  The inline
+expressions of each commentary cell are worked out as the run passes it, so they see the notebook as it was at that point (as when R
+Markdown is knitted); one that fails is tried again at the end, in case it refers to a later cell."
   (let ((result (let ((*nb-defer-inline* t)) (%nb-run-all-1 nb))))
-    (nb-update-inline nb)
+    (nb-update-inline nb t)          ; commentary was done in order, as it is knitted; what failed may refer to a later cell
     result))
 
 (defun %nb-shown-text (x)
   "The text drawn for the inactive cell wrapper X: for commentary, with its inline expressions' values if they were worked out."
   (let ((src (buffer-string (nbx-buffer x))) (r (nbc-rendered (nbx-cell x))))
-    (if (and r (eq (nbc-kind (nbx-cell x)) :markdown) (string= (car r) src)) (cdr r) src)))
+    (if (and r (eq (nbc-kind (nbx-cell x)) :markdown) (string= (first r) src)) (second r) src)))
 
 ;;; ---- drawing -----------------------------------------------------------------------------------------------------
 
