@@ -128,8 +128,9 @@
         (:k2p (let* ((s (/ (float ts) (max n 1))) (v (/ (float tv) (max n 1))) (t1 (- 1.0 (* 2.0 s) v)) (t2 (- 1.0 (* 2.0 v))))
                 (if (or (<= t1 0.0) (<= t2 0.0)) +infinity+ (+ (* -0.5 (log t1)) (* -0.25 (log t2))))))))))
 
-(defun distance-matrix (seqs &key (model :jc69))
-  "The DMATRIX of pairwise distances between SEQS (BIOSEQ objects).  Sequences of different lengths are first aligned globally."
+(defun %sequence-distance-matrix (seqs &key (model :jc69))
+  "The DMATRIX of pairwise distances between SEQS (BIOSEQ objects).  Sequences of different lengths are first aligned globally.
+DISTANCE-MATRIX (lisp/math/67-distance.lisp) calls this when it is given sequences."
   (let* ((n (length seqs)) (m (make-matrix n n)) (names (mapcar (lambda (s) (or (bioseq-id s) "?")) seqs)) (v (coerce seqs 'vector)))
     (dotimes (i n)
       (loop for j from (+ i 1) below n

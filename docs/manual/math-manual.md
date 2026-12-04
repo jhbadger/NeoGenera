@@ -40,7 +40,7 @@ The generator is xoshiro128** seeded through splitmix64, so a seed gives the sam
 
 A matrix is a row-major array of floats. Build one with [mat](fn:mat) from a list of rows, read and write with [mref](fn:mref), and combine with
 [mat*](fn:mat*), [mat+](fn:mat+), [matrix-transpose](fn:matrix-transpose). Solve and factor with [matrix-solve](fn:matrix-solve), [matrix-inverse](fn:matrix-inverse), [matrix-det](fn:matrix-det),
-[lu-decompose](fn:lu-decompose), [qr-decompose](fn:qr-decompose) (Householder), [least-squares](fn:least-squares), [cholesky](fn:cholesky), [eigen-symmetric](fn:eigen-symmetric) (Jacobi), [eigenvalues](fn:eigenvalues)
+[lu-decompose](fn:lu-decompose), [qr-decompose](fn:qr-decompose) (Householder), [least-squares](fn:least-squares), [cholesky](fn:cholesky), [eigen-symmetric](fn:eigen-symmetric) (Householder and QL), [eigenvalues](fn:eigenvalues)
 (general, with complex pairs), [svd](fn:svd), [pseudo-inverse](fn:pseudo-inverse), [matrix-rank](fn:matrix-rank) and [condition-number](fn:condition-number).
 
 ```
@@ -101,14 +101,44 @@ and `toothgrowth` (vitamin C and guinea-pig teeth). [load-dataset](fn:load-datas
 [describe-dataset](fn:describe-dataset) (or `:Describe Dataset iris`) explains the columns and gives the source. The values are those
 of R's `datasets` package. The walkthrough below uses all four.
 
+## Distances, ordination and clustering
+
+[distance-matrix](fn:distance-matrix) gives the square matrix of distances between the rows of a data frame (its numeric columns, or
+`:columns`) or of a matrix: `:method` is `:euclidean` (the default), `:manhattan`, `:maximum`, `:canberra`, `:bray-curtis` (for counts
+and abundances), `:jaccard` (presence and absence), `:correlation` (one minus the correlation), or a function of two vectors. Rows
+with a missing value are left out, and the second value lists those kept. Given DNA sequences it computes their evolutionary
+distances instead (see the biology manual). [permanova](fn:permanova) takes the result with `:distances t`.
+
+[pcoa](fn:pcoa) is principal coordinate analysis (classical multidimensional scaling): it lays the observations out on axes so that
+their distances on the page come as close as they can to the distances between them, which makes it the picture that goes with a
+PERMANOVA on any distance. With Euclidean distances it is PCA without scaling; with others, such as Bray-Curtis, some eigenvalues are
+negative, and the summary says how much. [plot-pcoa](fn:plot-pcoa) and [graph-pcoa](fn:graph-pcoa) draw it as the PCA plots do, and
+their PERMANOVA uses the same distances.
+
+[hclust](fn:hclust) clusters hierarchically: each observation starts as a cluster of its own and the two nearest clusters are joined
+until one is left. `:linkage` is `:single`, `:complete`, `:average` (UPGMA, the default) or `:ward` (R's `ward.D2`). [cut-tree](fn:cut-tree)
+cuts the tree into `:k` groups or at a `:height`; [plot-dendrogram](fn:plot-dendrogram) and [graph-dendrogram](fn:graph-dendrogram) draw it,
+with `:k` colouring the groups and marking the cut. All three take a matrix of distances with `:distances t`, and `hclust` and `pcoa`
+also take the data and a `:method` directly.
+
+```
+(defparameter tree (hclust iris :linkage :ward :labels "Species"))
+(table (cut-tree tree :k 3))
+(graph-dendrogram tree :k 3 :title "Iris, Ward linkage")
+(pcoa iris :method :bray-curtis)
+(graph-pcoa iris :method :bray-curtis :color-by "Species")
+(permanova (distance-matrix iris :method :bray-curtis) (df-col iris "Species") :distances t)
+```
+
 ## Plots
 
 Text plots use Unicode braille and block characters: [plot-scatter](fn:plot-scatter), [plot-line](fn:plot-line), [plot-function](fn:plot-function), [plot-histogram](fn:plot-histogram), [plot-bars](fn:plot-bars),
-[plot-boxplot](fn:plot-boxplot), [plot-pca](fn:plot-pca) and [plot-heatmap](fn:plot-heatmap) return strings; [show-plot](fn:show-plot) puts one in a window and `:histogram expr` plots a histogram from the Listener.
+[plot-boxplot](fn:plot-boxplot), [plot-pca](fn:plot-pca), [plot-pcoa](fn:plot-pcoa), [plot-dendrogram](fn:plot-dendrogram) and [plot-heatmap](fn:plot-heatmap) return strings; [show-plot](fn:show-plot) puts one in a window and `:histogram expr` plots a histogram from the Listener.
 [svg-scatter](fn:svg-scatter), [svg-line](fn:svg-line), [svg-histogram](fn:svg-histogram) and [svg-heatmap](fn:svg-heatmap) produce SVG documents that [write-svg](fn:write-svg) saves.
 
 **Graphs in pixels.** [graph-scatter](fn:graph-scatter), [graph-line](fn:graph-line), [graph-function](fn:graph-function),
-[graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot), [graph-pca](fn:graph-pca) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
+[graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot), [graph-pca](fn:graph-pca), [graph-pcoa](fn:graph-pcoa),
+[graph-dendrogram](fn:graph-dendrogram) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
 lines and points, filled bars, colour scales) and return a graph. In the window system on a terminal that shows images (kitty or
 Ghostty) a graph returned to the Listener, or given to [show-plot](fn:show-plot), appears as one picture: the title, the numbers
 of the axes and their labels are drawn into its margins, so it stays whole when it is saved in a notebook or exported to HTML or PDF.
@@ -595,6 +625,26 @@ species line up — a data frame of two columns grouped by both is a cross-tabul
 
 Petal size alone recovers the species for 144 of the 150 flowers. The seeded generator ([make-rng](fn:make-rng)) makes the
 result the same on every run and every machine.
+
+**Hierarchical clustering.** For comparison, [hclust](fn:hclust) clusters the same two columns without any random start, and
+[cut-tree](fn:cut-tree) cuts its tree into three groups:
+
+```
+(setq tree (hclust iris :columns '("Petal.Length" "Petal.Width") :linkage :ward :labels "Species"))
+; Hierarchical clustering of 150 observations (Ward linkage, Euclidean distances)
+; Heights of the last 5 joins: 30.4478, 10.5277, 4.6744, 3.4884, 2.4093
+(df-summarize (make-dframe '("Species" "group") (list (df-col iris "Species") (cut-tree tree :k 3)))
+              '("Species" "group") (list "flowers" #'length "group"))
+;    Species group flowers
+;     setosa     1      50
+; versicolor     2      45
+; versicolor     3       5
+;  virginica     3      49
+;  virginica     2       1
+(graph-dendrogram tree :k 3)
+```
+
+The last join is three times as high as the one before it: the flowers fall most clearly into two groups, setosa and the rest.
 
 ### Saving results
 

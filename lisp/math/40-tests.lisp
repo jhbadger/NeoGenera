@@ -136,7 +136,9 @@ observation) differ in where their observations lie?  DATA is a matrix with a ro
 with DISTANCES true it is instead a square matrix of distances between the observations.  The pseudo-F statistic compares the
 distances between groups with those within them, and its p-value is the share of PERMUTATIONS random re-assignments of the labels
 (plus the observed one) that give an F at least as large, so it cannot be below 1/(PERMUTATIONS + 1).  RNG, a generator from
-MAKE-RNG, makes the p-value repeatable.  Details hold :r-squared (the share of the variation between groups) and the sums of squares."
+MAKE-RNG, makes the p-value repeatable.  Details hold :r-squared (the share of the variation between groups) and the sums of squares.
+A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
+  (when (and (fboundp 'dmatrix-p) (funcall 'dmatrix-p data)) (setq data (funcall 'dmatrix-matrix data) distances t))
   (multiple-value-bind (gi g sizes) (%permanova-index groups)
     (let* ((n (length gi)) (p (if distances n (matrix-cols data))) (xs (matrix-data data)) (sst 0.0) (sumsq 0.0))
       (unless (= n (matrix-rows data)) (error "PERMANOVA: ~D group labels for ~D observations" n (matrix-rows data)))

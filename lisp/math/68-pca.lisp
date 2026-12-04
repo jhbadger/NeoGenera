@@ -1,9 +1,14 @@
-;;;; 68-pca.lisp -- principal component analysis.
+;;;; 68-pca.lisp -- principal component analysis, and principal coordinate analysis.
 ;;;;
 ;;;; (PCA data) takes the numeric columns of a data frame (or the columns of a matrix), standardises them (or only centres them),
 ;;;; finds the eigenvectors of their covariance matrix with EIGEN-SYMMETRIC and returns a PCA structure: the variance of each component,
 ;;;; the loadings (the weights of the variables) and the scores (the observations in the new coordinates).  PLOT-PCA and GRAPH-PCA
 ;;;; (70-plot.lisp, 75-graph.lisp) draw the scores of two components, coloured or marked by a categorical column.
+;;;;
+;;;; (PCOA data :method :bray-curtis) is principal coordinate analysis (classical multidimensional scaling): it places the
+;;;; observations in a space where their Euclidean distances come as close as they can to the distances between them (from
+;;;; DISTANCE-MATRIX, 67-distance.lisp).  Its result is a PCA structure too, so the same plots draw it (PLOT-PCOA, GRAPH-PCOA), and
+;;;; their PERMANOVA uses the original distances.
 
 (in-package :cl)
 
@@ -12,7 +17,7 @@
 
 (defun %pca-numeric-columns (d)
   "The names of the columns of D whose values are all numbers or missing, and not all missing."
-  (remove-if-not (lambda (n) (let ((c (remove nil (coerce (df-col d n) 'list)))) (and c (every #'realp c)))) (dframe-names d)))
+  (%numeric-column-names d))
 
 (defun pca (data &key columns (scale t))
   "Principal component analysis of the numeric COLUMNS (default: all of them) of the data frame DATA, or of the columns of a matrix.
@@ -82,8 +87,8 @@ and of the loadings of its variables on the first of them."
   (- k 1))
 
 (defun %pca-label (p k)
-  "The name of component K for an axis: PC1 (73.0%)."
-  (format nil "PC~D (~,1F%)" k (* 100 (nth (%pca-index p k) (pca-explained p)))))
+  "The name of component K for an axis: PC1 (73.0%), or PCoA1 (41.2%) for a principal coordinate analysis."
+  (format nil "~A~D (~,1F%)" (if (pcoa-p p) "PCoA" "PC") k (* 100 (nth (%pca-index p k) (pca-explained p)))))
 
 (defun %pca-resolve (data columns scale color-by)
   "(values pca labels groups) for the plots: the PCA of DATA (a data frame, matrix or PCA structure), and, if COLOR-BY is given, the
@@ -109,4 +114,73 @@ when there are no groups, fewer than two, as many as observations, or P-VALUE is
 is then used as it is."
   (cond ((htest-p p-value) p-value)
         ((and p-value labels (>= (length groups) 2) (> (pca-nobs p) (length groups)))
-         (ignore-errors (permanova (pca-scores p) labels :permutations permutations :rng (make-rng seed))))))
+         (ignore-errors (if (pcoa-p p)
+                            (permanova (pcoa-distances p) labels :distances t :permutations permutations :rng (make-rng seed))
+                            (permanova (pca-scores p) labels :permutations permutations :rng (make-rng seed)))))))
+
+;;; ---- principal coordinate analysis ----------------------------------------------------------------------------------------
+
+(defstruct (pcoa (:include pca) (:constructor %make-pcoa) (:copier nil))
+  distances method negative)
+;;; A PCOA is a PCA whose EIGENVALUES are the positive eigenvalues of the doubly centred matrix, SCORES the coordinates of the
+;;; observations on those axes, LOADINGS and NAMES NIL.  DISTANCES is the matrix analysed, METHOD the distance (NIL when the matrix
+;;; was given) and NEGATIVE the eigenvalues below zero, which distances that are not Euclidean (Bray-Curtis, ...) leave.
+
+(defun pcoa (data &key (method :euclidean) columns distances)
+  "Principal coordinate analysis (classical multidimensional scaling, Gower 1966): place the observations of DATA on axes such that
+their Euclidean distances come as close as possible to the distances between them.  DATA is a data frame (its numeric COLUMNS,
+default all of them), a matrix with a row per observation, or with DISTANCES true a square matrix of distances; otherwise the
+distances are those of METHOD (:euclidean, :bray-curtis, :jaccard, ...: see DISTANCE-MATRIX).  With Euclidean distances the result
+is the same as PCA without scaling, up to the sign of each axis.  Returns a PCOA structure, which is also a PCA: PCA-SCORES (a row per
+observation, a column per axis), PCA-EIGENVALUES and PCA-EXPLAINED (shares of the sum of the positive eigenvalues).  Distances that
+are not Euclidean also give negative eigenvalues, PCOA-NEGATIVE, which no axis stands for.  PLOT-PCOA and GRAPH-PCOA draw it.
+A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
+  (when (%named-distances-p data) (setq distances t))
+  (multiple-value-bind (d kept total)
+      (if distances
+          (let ((m (%check-distances data "PCOA"))) (values m (loop for i below (matrix-rows m) collect i) (matrix-rows m)))
+          (multiple-value-bind (m kept) (distance-matrix data :method method :columns columns)
+            (values m kept (cond ((dframe-p data) (df-nrow data)) ((matrix-p data) (matrix-rows data)) (t (length data))))))
+    (let* ((n (matrix-rows d)) (b (make-matrix n n)) (rowm (make-array n :initial-element 0.0)) (all 0.0))
+      (when (< n 2) (error "PCOA needs at least two observations (there are ~D)" n))
+      ;; B = -1/2 J D^2 J, J the centring matrix: subtract the row and column means of -1/2 D^2 and add back the grand mean
+      (dotimes (i n) (dotimes (j n) (setf (mref b i j) (* -0.5 (square (mref d i j))))))
+      (dotimes (i n) (setf (aref rowm i) (/ (loop for j below n sum (mref b i j)) n)) (incf all (aref rowm i)))
+      (setq all (/ all n))
+      (dotimes (i n) (dotimes (j n) (setf (mref b i j) (+ (- (mref b i j) (aref rowm i) (aref rowm j)) all))))
+      (multiple-value-bind (vals vecs) (eigen-symmetric b)
+        (let* ((top (if (> n 0) (abs (aref vals 0)) 0.0)) (tol (* 1e-9 (max top 1e-300)))
+               (k (count-if (lambda (v) (> v tol)) vals))
+               (scores (make-matrix n k)))
+          (dotimes (j k) (let ((s (sqrt (aref vals j)))) (dotimes (i n) (setf (mref scores i j) (* s (mref vecs i j))))))
+          (%make-pcoa :names nil :eigenvalues (subseq vals 0 k) :loadings nil :scores scores :rows kept :nobs n :total total
+                      :scale nil :distances d :method (if distances nil method)
+                      :negative (remove-if-not (lambda (v) (< v (- tol))) (coerce vals 'list))))))))
+
+(defun pcoa-summary (p)
+  "A table of the axes of the principal coordinate analysis P: eigenvalue, proportion and cumulative proportion."
+  (let* ((k (length (pca-eigenvalues p))) (shown (min k 5)) (prop (pca-explained p)) (cum 0.0) (out nil) (lw 11))
+    (push (format nil "PCoA of ~D observations (~A distances): ~D axes" (pca-nobs p) (%distance-name (pcoa-method p)) k) out)
+    (push (%string-concat (%pad-right "" (+ lw 1)) (apply #'%string-concat (loop for j from 1 to shown collect (%pad-left (format nil "PCoA~D" j) 9)))) out)
+    (push (%string-concat (%pad-right "Eigenvalue" (+ lw 1))
+                          (apply #'%string-concat (loop for j from 0 below shown collect (%pad-left (%short-num (aref (pca-eigenvalues p) j)) 9)))) out)
+    (push (%string-concat (%pad-right "Proportion" (+ lw 1))
+                          (apply #'%string-concat (loop for j from 0 below shown collect (%pad-left (format nil "~,3F" (nth j prop)) 9)))) out)
+    (push (%string-concat (%pad-right "Cumulative" (+ lw 1))
+                          (apply #'%string-concat (loop for j from 0 below shown collect (progn (setq cum (+ cum (nth j prop))) (%pad-left (format nil "~,3F" cum) 9))))) out)
+    (when (pcoa-negative p)
+      (push (format nil "~D negative eigenvalues (sum ~A): the distances are not Euclidean, and the proportions are of the positive ones"
+                    (length (pcoa-negative p)) (%short-num (reduce #'+ (pcoa-negative p)))) out))
+    (join-lines (reverse out))))
+
+(defmethod print-object ((p pcoa) stream) (write-string (pcoa-summary p) stream))
+
+(defun %pcoa-for-plot (data columns method distances color-by)
+  "(values pcoa color-by) for PLOT-PCOA and GRAPH-PCOA: the analysis of DATA (or DATA itself if it is one), and COLOR-BY with a column
+name turned into that column's values, since the plots of a PCA only look a name up in a data frame they analysed themselves."
+  (values (if (pcoa-p data) data (pcoa data :method method :columns columns :distances distances))
+          (if (and color-by (or (stringp color-by) (symbolp color-by)))
+              (if (dframe-p data)
+                  (df-col data (%df-column-name data color-by))
+                  (error "A column name to colour by needs the data frame itself: give a sequence of values instead"))
+              color-by)))

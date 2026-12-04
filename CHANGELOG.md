@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+* **Distances, principal coordinates and hierarchical clustering.** `(distance-matrix iris :method :bray-curtis)` gives the matrix of
+  distances between the rows of a data frame or matrix: Euclidean, Manhattan, maximum, Canberra, Bray-Curtis, Jaccard (presence/absence),
+  one minus the correlation, or a function of two vectors; rows with a missing value are left out. Given DNA sequences it is the bio
+  toolkit's evolutionary distance as before (that function is now `%sequence-distance-matrix`), and its named `dmatrix` is accepted by
+  `hclust`, `pcoa` and `permanova`. `pcoa` is principal coordinate analysis (classical scaling): a PCA structure too, so `plot-pcoa` and
+  `graph-pcoa` draw it like the PCA plots, axes `PCoA1 (80.6%)`, with the PERMANOVA run on the distances analysed; negative eigenvalues
+  of non-Euclidean distances are kept and reported. `hclust` joins clusters with single, complete, average (UPGMA) or Ward (`ward.D2`)
+  linkage; `cut-tree` cuts the tree by `:k` or `:height`, numbering groups as R's `cutree`; `plot-dendrogram` draws it on its side in
+  box characters and `graph-dendrogram` upright in pixels, `:k` marking the cut and colouring the groups. Iris with average linkage
+  splits 50/64/36, as in R. New file `lisp/math/67-distance.lisp`, tests `tests/lisp/cluster-tests.lisp`, manual section
+  "Distances, ordination and clustering".
+
+* **`eigen-symmetric` by Householder and QL.** Cyclic Jacobi rotations on a generic matrix took 157 s for a 150 x 150 matrix (what PCoA
+  of iris needs); Householder tridiagonalisation and the implicit QL algorithm on typed float arrays take 0.15 s. Each eigenvector is
+  now returned with its largest component positive.
+
 * **Notebook window.** `:notebook [file.md]` (or F9 N) opens a notebook: cells one under another, the active one edited in place
   with the normal editor (Lisp mode, undo, search), the rest drawn as text. Lisp cells run with output captured under the cell:
   printed text, then each value as a clickable presentation; errors show in the cell instead of the debugger. Results are saved

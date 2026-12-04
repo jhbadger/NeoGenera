@@ -226,6 +226,55 @@ COLUMNS and SCALE are those of PCA.  Drawn in pixels where the terminal can, els
                          :xmin xmin :xmax xmax :ymin ymin :ymax ymax :xlabel xlabel :ylabel ylabel :test test
                          :text (plot-pca p :color-by labels :x x :y y :title title :width width :height height :p-value test))))))))
 
+(defun graph-pcoa (data &key color-by columns (method :euclidean) distances (x 1) (y 2) title (width 60) (height 16)
+                         (colors *graph-category-colors*) (p-value t) (permutations 999) (seed 1))
+  "A scatter graph of axes X and Y (counted from 1) of the principal coordinate analysis of DATA (see PCOA and PLOT-PCOA), drawn as
+GRAPH-PCA draws components: COLOR-BY colours the groups, with a legend and the p-value of a PERMANOVA of them on the same distances."
+  (multiple-value-bind (p groups) (%pcoa-for-plot data columns method distances color-by)
+    (graph-pca p :color-by groups :x x :y y :title title :width width :height height :colors colors
+                 :p-value p-value :permutations permutations :seed seed)))
+
+(defun graph-dendrogram (data &key k (linkage :average) (method :euclidean) columns distances labels title (width 60) (height 16)
+                               (colors *graph-category-colors*))
+  "A dendrogram of the hierarchical clustering of DATA (the result of HCLUST, or data to cluster: see PLOT-DENDROGRAM), upright: the
+observations along the bottom, named there when their labels fit, and each join as high as the distance at which it was made.
+With K the tree is cut into K groups: the branches of each are drawn in a colour of their own, named in a legend, and a dashed line
+marks the cut.  Drawn in pixels where the terminal can, else it prints as PLOT-DENDROGRAM."
+  (let* ((h (%dendrogram-tree data k linkage method columns distances labels "GRAPH-DENDROGRAM"))
+         (n (hclust-nobs h)) (merges (hclust-merges h)) (hmax (let ((m (reduce #'max (hclust-heights h)))) (if (> m 0) m 1.0)))
+         (groups (and k (cut-tree h :k k)))
+         (legend (and k (loop for g from 1 to k collect (cons (format nil "group ~D" g) (nth (mod (- g 1) (length colors)) colors)))))
+         (labs (map 'list (lambda (i) (aref (hclust-labels h) i)) (hclust-order h)))
+         (fits (<= (* n (reduce #'max (mapcar #'length labs))) (- width n)))
+         (ticks (if fits
+                    (loop for l in labs for i from 0 collect (cons (/ (+ i 0.5) n) l))
+                    (list (cons 0 ""))))
+         (xlabel (format nil "~A linkage, ~A distances" (string-capitalize (%linkage-name (hclust-linkage h))) (%distance-name (hclust-method h)))))
+    (multiple-value-bind (img box tcols trows) (%graph-canvas width height title xlabel "height" 0 (- n 1) 0 hmax :xticks ticks :legend legend)
+      (multiple-value-bind (pos ht) (%dendrogram-layout h)
+        (let* ((bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20))) (slot (/ (gbox-w box) n))
+               (px (lambda (node) (+ (gbox-x box) (* (+ (aref pos node) 0.5) slot))))
+               (pad (max 4 (* 0.04 (gbox-h box))))
+               (py (lambda (v) (- (+ (gbox-y box) (gbox-h box)) pad (* (/ v hmax) (- (gbox-h box) pad pad)))))
+               (first-leaf (make-array (+ n n -1))))
+          (dotimes (i n) (setf (aref first-leaf i) i))
+          (loop for m across merges for j from 0 do (setf (aref first-leaf (+ n j)) (aref first-leaf (car m))))
+          (let ((cut (and k (%hclust-cut-height h k))))
+            (when cut
+              (let ((y (funcall py cut)) (x0 (gbox-x box)) (x1 (+ (gbox-x box) (gbox-w box) -1)) (dash 6))
+                (loop for x from x0 below x1 by (* 2 dash)
+                      do (image-line img x y (min x1 (+ x dash)) y (%mix bg ink 0.45) 1))))
+            (loop for m across merges for j from 0
+                  do (let* ((node (+ n j)) (color (if (and k (< j (- n k))) (cdr (nth (- (aref groups (aref first-leaf node)) 1) legend)) ink))
+                            (y (funcall py (aref ht node))) (thick (if (> slot 6) 2 1)))
+                       (dolist (child (list (car m) (cdr m)))
+                         (let ((cx (funcall px child)))
+                           (image-line img cx (funcall py (aref ht child)) cx y color thick)))
+                       (image-line img (funcall px (car m)) y (funcall px (cdr m)) y color thick))))
+          (%make-graph :kind :dendrogram :title title :image img :cols tcols :rows trows :pcols width :prows height
+                       :xmin 0 :xmax (- n 1) :ymin 0 :ymax hmax :xlabel xlabel :ylabel "height"
+                       :text (plot-dendrogram h :k k :title title :width width)))))))
+
 (defun %viridis (f)
   "A colour from dark blue (0) through green to yellow (1)."
   (let* ((stops (list (rgb 68 1 84) (rgb 59 82 139) (rgb 33 145 140) (rgb 94 201 98) (rgb 253 231 37)))

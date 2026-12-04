@@ -2,7 +2,7 @@
 ;;;;
 ;;;; A MATRIX is a row-major simple vector of floats with row and column counts.  Vectors are ordinary Lisp
 ;;;; vectors (lists are accepted where noted).  Factorisations: LU (partial pivoting), Householder QR, Cholesky,
-;;;; Jacobi eigen-decomposition (symmetric), one-sided Jacobi SVD, shifted-QR eigenvalues (general).
+;;;; Householder-QL eigen-decomposition (symmetric), one-sided Jacobi SVD, shifted-QR eigenvalues (general).
 
 (in-package :cl)
 
@@ -263,35 +263,131 @@ n x n upper triangle and the vector is the first n entries of Q^T RHS.  Memory a
 
 ;;; ---- symmetric eigenproblem (Jacobi) ----------------------------------------------------------------------------
 
+;;; Householder reduction to tridiagonal form, then the implicit QL algorithm (the EISPACK routines tred2 and tql2, as in JAMA),
+;;; on specialised float arrays so that the arithmetic is compiled to float instructions: O(n^3), a 150 x 150 matrix in well under a
+;;; second, where cyclic Jacobi rotations on a generic matrix took minutes.
+
+(defun %hypot (a b)
+  (declare (double-float a b))
+  (let ((x (abs a)) (y (abs b)))
+    (declare (double-float x y))
+    (cond ((> x y) (let ((r (/ y x))) (declare (double-float r)) (* x (sqrt (+ 1d0 (* r r))))))
+          ((> y 0d0) (let ((r (/ x y))) (declare (double-float r)) (* y (sqrt (+ 1d0 (* r r))))))
+          (t 0d0))))
+
+(defun %tred2 (v d e n)
+  "Reduce the symmetric matrix in V (n x n) to tridiagonal form: diagonal D, subdiagonal E, and V the orthogonal transformation."
+  (declare (type (simple-array double-float (* *)) v) (type (simple-array double-float (*)) d e) (fixnum n))
+  (dotimes (j n) (setf (aref d j) (aref v (- n 1) j)))
+  (loop for i fixnum from (- n 1) downto 1
+        do (let ((scale 0d0) (h 0d0))
+             (declare (double-float scale h))
+             (dotimes (k i) (setq scale (+ scale (abs (aref d k)))))
+             (if (= scale 0d0)
+                 (progn (setf (aref e i) (aref d (- i 1)))
+                        (dotimes (j i) (setf (aref d j) (aref v (- i 1) j) (aref v i j) 0d0 (aref v j i) 0d0)))
+                 (let ((f 0d0) (g 0d0) (hh 0d0))
+                   (declare (double-float f g hh))
+                   (dotimes (k i) (setf (aref d k) (/ (aref d k) scale)) (setq h (+ h (* (aref d k) (aref d k)))))
+                   (setq f (aref d (- i 1)) g (sqrt h))
+                   (when (> f 0d0) (setq g (- g)))
+                   (setf (aref e i) (* scale g))
+                   (setq h (- h (* f g)))
+                   (setf (aref d (- i 1)) (- f g))
+                   (dotimes (j i) (setf (aref e j) 0d0))
+                   (dotimes (j i)
+                     (setq f (aref d j))
+                     (setf (aref v j i) f)
+                     (setq g (+ (aref e j) (* (aref v j j) f)))
+                     (loop for k fixnum from (+ j 1) below i
+                           do (setq g (+ g (* (aref v k j) (aref d k))))
+                              (setf (aref e k) (+ (aref e k) (* (aref v k j) f))))
+                     (setf (aref e j) g))
+                   (setq f 0d0)
+                   (dotimes (j i) (setf (aref e j) (/ (aref e j) h)) (setq f (+ f (* (aref e j) (aref d j)))))
+                   (setq hh (/ f (+ h h)))
+                   (dotimes (j i) (setf (aref e j) (- (aref e j) (* hh (aref d j)))))
+                   (dotimes (j i)
+                     (setq f (aref d j) g (aref e j))
+                     (loop for k fixnum from j below i
+                           do (setf (aref v k j) (- (aref v k j) (+ (* f (aref e k)) (* g (aref d k))))))
+                     (setf (aref d j) (aref v (- i 1) j) (aref v i j) 0d0))))
+             (setf (aref d i) h)))
+  (loop for i fixnum from 0 below (- n 1)
+        do (setf (aref v (- n 1) i) (aref v i i) (aref v i i) 1d0)
+           (let ((h (aref d (+ i 1))))
+             (declare (double-float h))
+             (when (/= h 0d0)
+               (loop for k fixnum from 0 to i do (setf (aref d k) (/ (aref v k (+ i 1)) h)))
+               (loop for j fixnum from 0 to i
+                     do (let ((g 0d0))
+                          (declare (double-float g))
+                          (loop for k fixnum from 0 to i do (setq g (+ g (* (aref v k (+ i 1)) (aref v k j)))))
+                          (loop for k fixnum from 0 to i do (setf (aref v k j) (- (aref v k j) (* g (aref d k)))))))))
+           (loop for k fixnum from 0 to i do (setf (aref v k (+ i 1)) 0d0)))
+  (dotimes (j n) (setf (aref d j) (aref v (- n 1) j) (aref v (- n 1) j) 0d0))
+  (setf (aref v (- n 1) (- n 1)) 1d0 (aref e 0) 0d0))
+
+(defun %tql2 (v d e n)
+  "The eigenvalues (in D) and eigenvectors (the columns of V) of the symmetric tridiagonal matrix left by %TRED2."
+  (declare (type (simple-array double-float (* *)) v) (type (simple-array double-float (*)) d e) (fixnum n))
+  (loop for i fixnum from 1 below n do (setf (aref e (- i 1)) (aref e i)))
+  (setf (aref e (- n 1)) 0d0)
+  (let ((f 0d0) (tst1 0d0) (eps (expt 2d0 -52)))
+    (declare (double-float f tst1 eps))
+    (dotimes (l n)
+      (setq tst1 (max tst1 (+ (abs (aref d l)) (abs (aref e l)))))
+      (let ((m l))
+        (declare (fixnum m))
+        (loop while (and (< m n) (> (abs (aref e m)) (* eps tst1))) do (setq m (+ m 1)))
+        (when (> m l)
+          (loop for iter fixnum from 0
+                do (when (> iter 100) (error "EIGEN-SYMMETRIC: the QL iteration did not converge"))
+                   (let* ((g (aref d l)) (p (/ (- (aref d (+ l 1)) g) (* 2d0 (aref e l)))) (r (%hypot p 1d0)))
+                     (declare (double-float g p r))
+                     (when (< p 0d0) (setq r (- r)))
+                     (setf (aref d l) (/ (aref e l) (+ p r)) (aref d (+ l 1)) (* (aref e l) (+ p r)))
+                     (let ((dl1 (aref d (+ l 1))) (h (- g (aref d l))))
+                       (declare (double-float dl1 h))
+                       (loop for i fixnum from (+ l 2) below n do (setf (aref d i) (- (aref d i) h)))
+                       (setq f (+ f h))
+                       (setq p (aref d m))
+                       (let ((c 1d0) (c2 1d0) (c3 1d0) (el1 (aref e (+ l 1))) (s 0d0) (s2 0d0))
+                         (declare (double-float c c2 c3 el1 s s2))
+                         (loop for i fixnum from (- m 1) downto l
+                               do (setq c3 c2 c2 c s2 s)
+                                  (setq g (* c (aref e i)) h (* c p) r (%hypot p (aref e i)))
+                                  (setf (aref e (+ i 1)) (* s r))
+                                  (setq s (/ (aref e i) r) c (/ p r))
+                                  (setq p (- (* c (aref d i)) (* s g)))
+                                  (setf (aref d (+ i 1)) (+ h (* s (+ (* c g) (* s (aref d i))))))
+                                  (dotimes (k n)
+                                    (let ((vk1 (aref v k (+ i 1))) (vk (aref v k i)))
+                                      (declare (double-float vk1 vk))
+                                      (setf (aref v k (+ i 1)) (+ (* s vk) (* c vk1)) (aref v k i) (- (* c vk) (* s vk1))))))
+                         (setq p (/ (* (- s) s2 c3 el1 (aref e l)) dl1))
+                         (setf (aref e l) (* s p) (aref d l) (* c p)))))
+                   (unless (> (abs (aref e l)) (* eps tst1)) (return)))))
+      (setf (aref d l) (+ (aref d l) f) (aref e l) 0d0))))
+
 (defun eigen-symmetric (a)
-  "Eigen-decomposition of the symmetric matrix A by cyclic Jacobi rotations.
-Returns (values eigenvalues eigenvectors): a vector sorted in decreasing order and a matrix whose columns are the vectors."
-  (let* ((n (matrix-rows a)) (m (matrix-copy a)) (v (identity-matrix n)))
-    (dotimes (sweep 100)
-      (let ((off 0.0))
-        (dotimes (i n) (dotimes (j i) (setq off (+ off (* (mref m i j) (mref m i j))))))
-        (when (< off 1e-30) (return))
-        (dotimes (p n)
-          (loop for q from (+ p 1) below n
-                do (let ((apq (mref m p q)))
-                     (when (> (abs apq) 1e-300)
-                       (let* ((theta (/ (- (mref m q q) (mref m p p)) (* 2.0 apq)))
-                              (tt (/ (if (>= theta 0) 1.0 -1.0) (+ (abs theta) (sqrt (+ (* theta theta) 1.0)))))
-                              (c (/ 1.0 (sqrt (+ (* tt tt) 1.0)))) (s (* tt c)))
-                         (dotimes (k n)
-                           (let ((akp (mref m k p)) (akq (mref m k q)))
-                             (setf (mref m k p) (- (* c akp) (* s akq))) (setf (mref m k q) (+ (* s akp) (* c akq)))))
-                         (dotimes (k n)
-                           (let ((apk (mref m p k)) (aqk (mref m q k)))
-                             (setf (mref m p k) (- (* c apk) (* s aqk))) (setf (mref m q k) (+ (* s apk) (* c aqk)))))
-                         (dotimes (k n)
-                           (let ((vkp (mref v k p)) (vkq (mref v k q)))
-                             (setf (mref v k p) (- (* c vkp) (* s vkq))) (setf (mref v k q) (+ (* s vkp) (* c vkq))))))))))))
-    (let* ((order (sort (loop for i from 0 below n collect i) (lambda (i j) (> (mref m i i) (mref m j j)))))
+  "Eigen-decomposition of the symmetric matrix A (Householder tridiagonalisation and the implicit QL algorithm).
+Returns (values eigenvalues eigenvectors): a vector sorted in decreasing order and a matrix whose columns are the vectors, each of
+unit length with its largest component positive."
+  (let* ((n (matrix-rows a)) (v (make-array (list n n) :element-type 'double-float :initial-element 0d0))
+         (d (make-array n :element-type 'double-float :initial-element 0d0)) (e (make-array n :element-type 'double-float :initial-element 0d0)))
+    (unless (= n (matrix-cols a)) (error "EIGEN-SYMMETRIC needs a square matrix, not ~D x ~D" n (matrix-cols a)))
+    (when (= n 0) (return-from eigen-symmetric (values (vector) (make-matrix 0 0))))
+    (dotimes (i n) (dotimes (j n) (setf (aref v i j) (float (* 0.5 (+ (mref a i j) (mref a j i))) 1d0))))
+    (%tred2 v d e n)
+    (%tql2 v d e n)
+    (let* ((order (sort (loop for i from 0 below n collect i) (lambda (i j) (> (aref d i) (aref d j)))))
            (vals (make-array n :initial-element 0.0)) (vecs (make-matrix n n)) (c 0))
       (dolist (i order)
-        (setf (aref vals c) (mref m i i))
-        (dotimes (k n) (setf (mref vecs k c) (mref v k i)))
+        (setf (aref vals c) (aref d i))
+        (let ((best 0)) (dotimes (k n) (when (> (abs (aref v k i)) (+ (abs (aref v best i)) 1e-12)) (setq best k)))
+          (let ((sign (if (< (aref v best i) 0) -1d0 1d0)))
+            (dotimes (k n) (setf (mref vecs k c) (* sign (aref v k i))))))
         (setq c (+ c 1)))
       (values vals vecs))))
 

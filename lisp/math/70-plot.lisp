@@ -199,6 +199,82 @@ two shown, and PERMUTATIONS and SEED make it repeatable); P-VALUE NIL leaves it 
           (join-lines (cons (%frame-plot-fixed lines width ymin ymax xmin xmax title xlabel ylabel)
                             (append key-lines (when test (list (%test-note test)))))))))))
 
+(defun plot-pcoa (data &key color-by columns (method :euclidean) distances (x 1) (y 2) title (width 60) (height 16) (p-value t)
+                        (permutations 999) (seed 1))
+  "A text scatter plot of axes X and Y (counted from 1) of the principal coordinate analysis of DATA (see PCOA: a data frame, a matrix,
+with DISTANCES true a matrix of distances, or the result of PCOA), with the share of the variation on each axis.  METHOD and COLUMNS
+are those of PCOA.  COLOR-BY marks the groups and adds the p-value of a PERMANOVA of them on the same distances, as in PLOT-PCA."
+  (multiple-value-bind (p colors) (%pcoa-for-plot data columns method distances color-by)
+    (plot-pca p :color-by colors :x x :y y :title title :width width :height height :p-value p-value :permutations permutations :seed seed)))
+
+;;; ---- dendrograms ----------------------------------------------------------------------------------------------------------
+
+(defun %dendrogram-tree (data k linkage method columns distances labels who)
+  "The HCLUST of DATA (or DATA itself if it is one), checking K."
+  (let ((h (if (hclust-p data) data (hclust data :linkage linkage :method method :columns columns :distances distances :labels labels))))
+    (when (and k (not (and (integerp k) (<= 1 k (hclust-nobs h)))))
+      (error "~A: K must be a whole number from 1 to ~D, not ~S" who (hclust-nobs h) k))
+    h))
+
+(defun %dendrogram-layout (h)
+  "(values position height) for the tree H: vectors indexed by node (an observation below N, join K at N + K) with its place across
+the leaves (the leaves at 0, 1, ... in drawing order, a join midway between its two branches) and its height (0 for a leaf)."
+  (let* ((n (hclust-nobs h)) (pos (make-array (+ n n -1) :initial-element 0.0)) (ht (make-array (+ n n -1) :initial-element 0.0)))
+    (loop for leaf across (hclust-order h) for i from 0 do (setf (aref pos leaf) (float i)))
+    (loop for m across (hclust-merges h) for k from 0
+          do (setf (aref pos (+ n k)) (* 0.5 (+ (aref pos (car m)) (aref pos (cdr m))))
+                   (aref ht (+ n k)) (aref (hclust-heights h) k)))
+    (values pos ht)))
+
+(defun plot-dendrogram (data &key k (linkage :average) (method :euclidean) columns distances labels title (width 60))
+  "A text dendrogram of the hierarchical clustering of DATA (the result of HCLUST, or data to cluster with LINKAGE, METHOD, COLUMNS,
+DISTANCES and LABELS: see HCLUST), on its side: an observation on each row, labelled, and the joins further to the right the
+higher they are, across WIDTH characters.  With K the tree is cut into K groups: a dotted line marks the cut, and the group of each
+observation (as CUT-TREE numbers them) comes before its label."
+  (let* ((h (%dendrogram-tree data k linkage method columns distances labels "PLOT-DENDROGRAM"))
+         (n (hclust-nobs h)) (order (hclust-order h)) (merges (hclust-merges h))
+         (hmax (let ((m (reduce #'max (hclust-heights h)))) (if (> m 0) m 1.0)))
+         (col-of (lambda (height) (round (* (/ height hmax) (- width 1)))))
+         (cells (make-array (* n width) :initial-element 0))     ; directions of the lines through each cell: 1 left 2 right 4 up 8 down
+         (groups (and k (cut-tree h :k k)))
+         (lab (lambda (i) (let ((s (aref (hclust-labels h) i))) (if (> (length s) 20) (subseq s 0 20) s))))
+         (labw (reduce #'max (map 'list (lambda (i) (length (funcall lab i))) order)))
+         (gw (if k (length (format nil "~D" k)) 0)))
+    (multiple-value-bind (pos ht) (%dendrogram-layout h)
+      (flet ((mark (r c bits) (setf (aref cells (+ (* r width) c)) (logior (aref cells (+ (* r width) c)) bits)))
+             (row-of (node) (floor (aref pos node))))
+        (loop for m across merges for j from 0
+              do (let* ((node (+ n j)) (c (funcall col-of (aref ht node))) (r (row-of node))
+                        (ra (row-of (car m))) (rb (row-of (cdr m))))
+                   (dolist (child (list (car m) (cdr m)))
+                     (let ((rc (row-of child)) (cc (funcall col-of (aref ht child))))
+                       (when (< child n) (mark rc 0 1))
+                       (loop for x from cc below c do (mark rc x 2) (mark rc (+ x 1) 1))))
+                   (loop for y from (min ra rb) below (max ra rb) do (mark y c 8) (mark (+ y 1) c 4))
+                   (when (= j (- n 2)) (mark r c 2))))
+        (let* ((cut (and k (%hclust-cut-height h k))) (cutc (and cut (funcall col-of cut)))
+               (chars (let ((v (make-array 16 :initial-element " ")))
+                        (loop for (bits cp) in '((1 9472) (2 9472) (3 9472) (4 9474) (8 9474) (12 9474) (9 9488) (5 9496) (10 9484) (6 9492)
+                                                 (13 9508) (14 9500) (11 9516) (7 9524) (15 9532))
+                              do (setf (aref v bits) (%cp-string cp)))
+                        v))
+               (dotted (%cp-string 8942))
+               (lines (loop for leaf across order for r from 0
+                            collect (%string-concat
+                                     (if k (%string-concat (%pad-left (format nil "~D" (aref groups leaf)) gw) " ") "")
+                                     (%pad-left (funcall lab leaf) labw) " "
+                                     (apply #'%string-concat
+                                            (loop for c from 0 below width
+                                                  collect (let ((bits (aref cells (+ (* r width) c))))
+                                                            (if (and (= bits 0) cutc (= c cutc)) dotted (aref chars bits)))))))))
+          (join-lines
+           (append (when title (list title))
+                   lines
+                   (list (%string-concat (make-string (+ labw 1 (if k (+ gw 1) 0)) :initial-element #\Space)
+                                         (%pad-right "0" (- width (length (%short-num hmax)))) (%short-num hmax))
+                         (format nil "~A~A linkage, ~A distances~@[; cut into ~D groups~]" (make-string (+ labw 1 (if k (+ gw 1) 0)) :initial-element #\Space)
+                                 (string-capitalize (%linkage-name (hclust-linkage h))) (%distance-name (hclust-method h)) k)))))))))
+
 (defun plot-heatmap (m &key title)
   "A shaded text heatmap of the matrix M (two characters per cell)."
   (let* ((lo (reduce #'min (coerce (matrix-data m) 'list))) (hi (reduce #'max (coerce (matrix-data m) 'list))) (span (if (= lo hi) 1.0 (- hi lo)))
