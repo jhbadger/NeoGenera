@@ -208,6 +208,55 @@ export says `picture not available`, but nothing else is lost; run the cell agai
 of the notebook's folder that no result refers to any more, and `C-x C-w` (save as) writes the pictures beside the new name. The
 files are ordinary PNGs that any viewer opens.
 
+## Reports: cell options, inline values, tables
+
+A notebook can be written as a report, in the manner of R Markdown. Three things make it one.
+
+**Cell options.** Words after the language on a cell's opening fence, written `name=value`, say how the cell is run and what an
+export shows of it. For example a fence that opens with `lisp echo=false results=hide` marks a cell that computes something and
+shows nothing. The window always shows everything; the options act on the **HTML and PDF exports**, and `eval` on running.
+
+| Option | Effect |
+|--------|--------|
+| `echo=false` | the cell's code is left out of exports |
+| `results=hide` | what the cell printed is left out, but its pictures stay |
+| `results=asis` | what the cell prints is treated as Markdown (so a cell can print a table or a paragraph); such a cell does not echo its values, only what it prints |
+| `output=false` | the whole result, pictures too, is left out |
+| `include=false` | code and result are both left out (the cell is still run) |
+| `eval=false` | the cell is not run, by `C-c C-r` or by RUN-NOTEBOOK; its code is shown as an example |
+
+`false`, `no`, `0` and `off` all mean false. The options go together with `name=` (see Using an earlier result) and `no-tangle`.
+Tangling ignores them.
+
+**Inline values.** In commentary, a code span that begins with `r` and a space, a backtick, `r (length rows)`, a backtick, is an
+**inline expression**. Once the notebook has been run (`C-c C-r`, or any cell run by itself) every such span is replaced, when the
+commentary is shown and when it is exported, by the value of the Lisp expression in it, worked out in the notebook's package as the
+cells have left it: variables and functions the code cells defined are there, and `cell-value` works. A string is used as it is (so it
+may hold Markdown), `NIL` is `NA`, an integer is itself, other numbers have seven significant digits, and anything else is printed.
+An expression that fails shows `[error: ...]` where its value should be. The file keeps the expressions, not the values;
+commentary you edit shows its source until the next run, and a notebook exported without running shows the spans as code.
+`(format-number p)` writes a number the way reports do (three decimals, and scientific notation for tiny p-values: `4.3e-05`);
+`format-number` and the others of the data frame section are ordinary functions, so a cell can define whatever helper it likes.
+
+**Tables.** [df->markdown](fn:df->markdown) turns a data frame into a Markdown table: `(princ (df->markdown top :columns '("marker" "p")
+:caption "Top markers"))` in a cell with `results=asis` becomes a real table in the exports and a table of text in the window.
+`:digits`, `:names`, `:formats`, `:max-rows` and `:na` shape it. A table can also be put in a paragraph of its own by an inline
+expression, `r (df->markdown top)` in a backtick span.
+
+## Running without a window
+
+[run-notebook](fn:run-notebook) does what knitting does for an R Markdown file: it runs every code cell of a notebook file in order, in
+a fresh package, works out the inline expressions, writes the results back to the file (with the pictures in its `_files` folder) and
+exports it. It needs no terminal, so it runs from a shell script or a scheduled job:
+
+```
+neogenera --no-toplevel --eval '(exit (if (run-notebook "report.md" :export (list "html" "pdf")) 0 1))'
+```
+
+`:export` is a format or a list of formats (`"html"`, `"pdf"`, or a language to tangle). `:save nil` leaves the notebook file alone.
+It stops at the first cell that fails; the error is saved in that cell's result, nothing is exported, and the second value says which
+cell failed, so the exit status above is nonzero. From the Listener, `:run-notebook report.md pdf` does the same.
+
 ## Tangling and exporting
 
 `C-c C-w` asks for a format (`html`, `pdf`, or a language) and writes the file next to the notebook's own, so `demo.md` gives
@@ -222,7 +271,7 @@ files are ordinary PNGs that any viewer opens.
   cells as comments in that language, so the file reads as the notebook did. The file is ordinary source that you can load,
   compile or hand to someone without NeoGenera. Cells with the `no-tangle` attribute are left out. Results are never included.
 
-From Lisp: `(export-notebook cells path format)` writes the file and returns its name, and `tangle-notebook`, `notebook->html`
+The cell options (above) decide what the HTML and PDF show of each cell. From Lisp: `(export-notebook cells path format)` writes the file and returns its name, and `tangle-notebook`, `notebook->html`
 and `notebook->pdf` give the pieces. All take the list of cells that `read-notebook` returns.
 
 ## Limits

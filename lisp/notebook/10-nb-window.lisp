@@ -23,6 +23,8 @@
 
 (defvar *current-notebook* nil "The notebook window whose cell is being run, so CELL-VALUE can find the other cells.")
 
+(defvar *nb-defer-inline* nil "True while several cells are being run in a row: inline expressions are worked out once, at the end.")
+
 (defstruct (nbw-cell (:conc-name nbx-) (:constructor %make-nbx) (:copier nil))
   cell buffer (obuf (make-obuf)) (count nil) (state nil) (ran-source nil) (values nil) (md-key nil) (md-rows nil))
 
@@ -215,10 +217,12 @@ result pane cleared first.  An error is shown in the pane.  Returns the state, :
                 (unless (= 0 (ob-current-column (nbx-obuf x))) (terpri out))
                 (setq *** ** ** * * (car vals))
                 (dolist (v vals) (setq *result-history* (cons v *result-history*)))
-                (if (null vals)
-                    (with-style (out :dim) (format out "; No values~%"))
-                    (dolist (v vals)
-                      (with-style (out :value) (write-string "=> " out) (present v :stream out) (terpri out))))))))))))
+                ;; a cell with results=asis shows only what it prints: its values are not echoed
+                (unless (eq (nb-cell-results (nbx-cell x)) :asis)
+                  (if (null vals)
+                      (with-style (out :dim) (format out "; No values~%"))
+                      (dolist (v vals)
+                        (with-style (out :value) (write-string "=> " out) (present v :stream out) (terpri out)))))))))))))
 
 (defun %nb-names-string (names)
   (format nil "~{~A~^, ~}" (mapcar (lambda (n) (string-downcase (princ-to-string n))) names)))
@@ -402,6 +406,8 @@ stop) is a query to run, everything else is consulted."
              (let ((c (nbx-cell x)))
                (cond ((not (%nb-runnable-p (nbc-lang c)))
                       (%nb-message nb "No evaluator for ~A cells yet (they can be written and saved)" (nbc-lang c)) nil)
+                     ((not (nb-cell-eval-p c))
+                      (%nb-message nb "This cell has eval=false: it is not run") nil)
                      (t (let ((changed (and (nbx-ran-source x) (string/= (nbx-ran-source x) (nbc-source c)))))
                           (let ((state (let ((prior (nbx-state x)))
                                          (setf (nbx-state x) :running)
@@ -415,9 +421,10 @@ stop) is a query to run, everything else is consulted."
                             (when changed
                               (dolist (y (nthcdr (+ n 1) (nb-cells nb)))
                                 (when (member (nbx-state y) '(:ok :error)) (setf (nbx-state y) :stale))))
+                            (unless (or *current-notebook* *nb-defer-inline*) (nb-update-inline nb))
                             state)))))))))
 
-(defun nb-run-all (nb)
+(defun %nb-run-all-1 (nb)
   "Run every code cell in order in a fresh package; stops at the first error."
   (let* ((name (format nil "NOTEBOOK-~D" (+ 1 (nb-counter nb))))
          (cl-user (find-package "COMMON-LISP-USER")))
@@ -425,13 +432,66 @@ stop) is a query to run, everything else is consulted."
     (dolist (x (nb-cells nb)) (setf (nbx-ran-source x) nil))
     (let ((i 0) (ran 0))
       (dolist (x (nb-cells nb))
-        (when (and (eq (nbc-kind (nbx-cell x)) :code) (%nb-runnable-p (nbc-lang (nbx-cell x))))
+        (when (and (eq (nbc-kind (nbx-cell x)) :code) (%nb-runnable-p (nbc-lang (nbx-cell x))) (nb-cell-eval-p (nbx-cell x)))
           (let ((s (nb-run-cell nb i)))
             (setq ran (+ ran 1))
-            (when (eq s :error) (nb-select nb i) (%nb-message nb "Stopped at an error in cell ~D" (+ i 1)) (return-from nb-run-all nil))))
+            (when (eq s :error) (nb-select nb i) (%nb-message nb "Stopped at an error in cell ~D" (+ i 1)) (return-from %nb-run-all-1 nil))))
         (setq i (+ i 1)))
       (%nb-message nb "Ran ~D cell~:P in package ~A" ran name)
       ran)))
+
+(defun %nb-inline-string (v)
+  "The text an inline expression's value V is shown as: strings as they are, NIL as NA, floats to seven significant digits."
+  (cond ((null v) "NA")
+        ((stringp v) v)
+        ((integerp v) (format nil "~D" v))
+        ((realp v)
+         (let ((x (float v)))
+           (cond ((= x 0.0) "0")
+                 ((or (< (abs x) 1e-4) (>= (abs x) 1e15)) (%scientific-number x 6))
+                 (t (let* ((e (floor (/ (log (abs x)) (log 10.0)))) (d (max 0 (min 15 (- 6 e)))) (s (%fixed-number x d)))
+                      (if (find #\. s)
+                          (let ((end (length s))) (loop (if (char= (char s (- end 1)) #\0) (setq end (- end 1)) (return)))
+                            (when (char= (char s (- end 1)) #\.) (setq end (- end 1)))
+                            (subseq s 0 end))
+                          s))))))
+        (t (princ-to-string v))))
+
+(defun %nb-eval-inline (nb expr)
+  "Evaluate the inline expression text EXPR in notebook NB's package and return its value as text; an error becomes [error: ...]."
+  (handler-case
+      (let ((*package* (nb-package nb)) (*current-notebook* nb) (*wm* (or (window-wm nb) *wm*)) (*standard-output* (make-string-output-stream)))
+        (multiple-value-bind (form p) (%read-from-string expr 0)
+          (declare (ignore p))
+          (if (eq form (%eof-object)) "" (%nb-inline-string (eval form)))))
+    (error (e) (format nil "[error: ~A]" e))))
+
+(defun nb-update-inline (nb)
+  "Work out the inline expressions (`r expr`) of every commentary cell of notebook NB, in its package as the cells have left it, and keep the
+text for showing and exporting.  Returns the number of expressions."
+  (let ((n 0))
+    (dolist (x (nb-cells nb))
+      (let ((c (nbx-cell x)))
+        (when (eq (nbc-kind c) :markdown)
+          (nb-sync x)
+          (if (search "`r " (nbc-source c))
+              (multiple-value-bind (text count) (nb-expand-inline (nbc-source c) (lambda (e) (%nb-eval-inline nb e)))
+                (setf (nbc-rendered c) (if (> count 0) (cons (nbc-source c) text) nil))
+                (setq n (+ n count)))
+              (setf (nbc-rendered c) nil)))))
+    n))
+
+(defun nb-run-all (nb)
+  "Run every code cell in order in a fresh package (cells with eval=false are skipped); stops at the first error.  Afterwards the
+inline expressions of the commentary are worked out."
+  (let ((result (let ((*nb-defer-inline* t)) (%nb-run-all-1 nb))))
+    (nb-update-inline nb)
+    result))
+
+(defun %nb-shown-text (x)
+  "The text drawn for the inactive cell wrapper X: for commentary, with its inline expressions' values if they were worked out."
+  (let ((src (buffer-string (nbx-buffer x))) (r (nbc-rendered (nbx-cell x))))
+    (if (and r (eq (nbc-kind (nbx-cell x)) :markdown) (string= (car r) src)) (cdr r) src)))
 
 ;;; ---- drawing -----------------------------------------------------------------------------------------------------
 
@@ -528,7 +588,7 @@ stop) is a query to run, everything else is consulted."
         (dolist (x (nb-cells nb))
           (let* ((active (= i (nb-active nb))) (c (nbx-cell x))
                  (head (if (or active (eq (nbc-kind c) :code)) 1 0))
-                 (body-rows (if active nil (%nb-static-rows x (buffer-string (nbx-buffer x)) (- iw 2) (nbc-kind c))))
+                 (body-rows (if active nil (%nb-static-rows x (%nb-shown-text x) (- iw 2) (nbc-kind c))))
                  (body-h (if active (%nb-editor-height nb x view-h) (length body-rows)))
                  (results (%nb-result-rows x iw)))
             (setq blocks (cons (list i top head body-h results body-rows) blocks))

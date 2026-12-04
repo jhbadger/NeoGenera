@@ -116,8 +116,19 @@
 (defun %md-item-text (line)
   (let* ((tr (string-left-trim " " line)) (p (%string-position-char tr #\Space 0))) (%md-trim (subseq tr (+ p 1)))))
 
+(defun %md-split-bars (tr)
+  "TR split at the vertical bars that are not escaped; an escaped bar (backslash, bar) stays in its cell as a bar."
+  (let ((parts nil) (cur (make-string-output-stream)) (i 0) (n (length tr)))
+    (loop (when (>= i n) (return))
+          (let ((c (char tr i)))
+            (cond ((and (char= c #\\) (< (+ i 1) n) (char= (char tr (+ i 1)) #\|)) (write-char #\| cur) (setq i (+ i 1)))
+                  ((char= c #\|) (setq parts (cons (get-output-stream-string cur) parts)))
+                  (t (write-char c cur))))
+          (setq i (+ i 1)))
+    (reverse (cons (get-output-stream-string cur) parts))))
+
 (defun %md-table-cells (line)
-  (let* ((tr (%md-trim line)) (parts (%split-string tr #\|)))
+  (let* ((tr (%md-trim line)) (parts (%md-split-bars tr)))
     (when (and parts (string= (car parts) "")) (setq parts (cdr parts)))
     (when (and parts (string= (car (last parts)) "")) (setq parts (butlast parts)))
     (mapcar (lambda (c) (%md-inline (%md-trim c))) parts)))

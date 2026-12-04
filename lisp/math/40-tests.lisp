@@ -190,9 +190,14 @@ A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
         (dotimes (u (+ maxu 1)) (setf (aref counts u) (f n1 n2 u)))
         counts))))
 
-(defun mann-whitney (x y &key (alternative :two-sided) (exact nil exact-p) (correct t))
-  "Wilcoxon rank sum (Mann-Whitney U) test of X against Y.  Exact p-values are used for samples under 50 without ties."
-  (let* ((a (%seq->list x)) (b (%seq->list y)) (n1 (length a)) (n2 (length b)) (rk (ranks (append a b)))
+(defun %drop-nil (seq) (remove nil (%seq->list seq)))
+
+(defun mann-whitney (x y &key (alternative :two-sided) (exact nil exact-p) (correct t) ignore-nil)
+  "Wilcoxon rank sum (Mann-Whitney U) test of X against Y, as R's wilcox.test.  Exact p-values are used for samples under 50 without
+ties (EXACT overrides); otherwise the normal approximation with tie correction and, if CORRECT, a continuity correction.  With
+IGNORE-NIL, missing values (NIL) are left out of both samples.  The statistic is W, the sum of the ranks of X minus n1(n1+1)/2."
+  (let* ((a (if ignore-nil (%drop-nil x) (%seq->list x))) (b (if ignore-nil (%drop-nil y) (%seq->list y)))
+         (n1 (length a)) (n2 (length b)) (rk (ranks (append a b)))
          (w (- (sum (subseq rk 0 n1)) (/ (* n1 (+ n1 1.0)) 2.0)))
          (ties (< (length (remove-duplicates (append a b))) (+ n1 n2)))
          (use-exact (if exact-p exact (and (< n1 50) (< n2 50) (not ties)))) p)
@@ -209,13 +214,21 @@ A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
           (setq p (%p-from-stat alternative (pnorm z) (pnorm z :lower nil) (min 1.0 (* 2.0 (pnorm (- (abs z)))))))))
     (%make-htest :name "difference in location" :statistic w :p-value p :alternative alternative :method (if (and use-exact (not ties)) "Wilcoxon rank sum exact test" "Wilcoxon rank sum test with continuity correction"))))
 
-(defun wilcoxon-signed-rank (x &key y (mu 0.0) (alternative :two-sided))
-  "Wilcoxon signed rank test of X (or the paired differences X - Y) against MU (exact for n < 50 without ties or zeros)."
-  (let* ((d (remove-if #'zerop (mapcar (lambda (v) (- v mu)) (if y (mapcar #'- (%seq->list x) (%seq->list y)) (%seq->list x)))))
+(defun wilcoxon-signed-rank (x &key y (mu 0.0) (alternative :two-sided) ignore-nil)
+  "Wilcoxon signed rank test of X (or the paired differences X - Y) against MU, as R's wilcox.test.  Differences of zero are dropped;
+the p-value is exact for fewer than 50 differences without ties or zeros, and otherwise the normal approximation with tie and
+continuity corrections.  With IGNORE-NIL, missing values (NIL) are left out (for paired data, pairs with a missing value).
+The statistic is V, the sum of the ranks of the positive differences."
+  (let* ((raw (let ((xs (%seq->list x)) (ys (and y (%seq->list y))))
+                (if y
+                    (loop for a in xs for b in ys unless (and ignore-nil (or (null a) (null b))) collect (- a b))
+                    (if ignore-nil (remove nil xs) xs))))
+         (shifted (mapcar (lambda (v) (- v mu)) raw)) (zeros (some #'zerop shifted))
+         (d (remove-if #'zerop shifted))
          (n (length d)) (rk (ranks (mapcar #'abs d)))
          (v (sum (loop for di in d for r in rk when (> di 0) collect r)))
          (ties (< (length (remove-duplicates (mapcar #'abs d))) n)) p)
-    (if (and (< n 50) (not ties))
+    (if (and (< n 50) (not ties) (not zeros))
         (let ((counts (make-array (+ 1 (/ (* n (+ n 1)) 2)) :initial-element 0)))
           (setf (aref counts 0) 1)
           (loop for r from 1 to n do (loop for s from (- (length counts) 1) downto r do (incf (aref counts s) (aref counts (- s r)))))
@@ -246,16 +259,27 @@ A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
     (%make-htest :name "probability of success" :statistic x :p-value (min 1.0 (%p-from-stat alternative lower upper two))
                  :estimate (/ (float x) n) :alternative alternative :method "Exact binomial test")))
 
-(defun cor-test (x y &key (method :pearson) (alternative :two-sided))
-  "Test of association between X and Y: :pearson (t distribution), or :spearman (t approximation to the rank correlation)."
-  (let* ((r (if (eq method :spearman) (spearman x y) (correlation x y))) (n (length (%seq->list x))) (df (- n 2))
-         (tstat (/ (* r (sqrt (float df))) (sqrt (- 1.0 (* r r))))) (lower (pt tstat df)) (upper (pt tstat df :lower nil)))
-    (%make-htest :name "correlation" :statistic tstat :df df :estimate r :alternative alternative
-                 :p-value (%p-from-stat alternative lower upper (min 1.0 (* 2.0 (min lower upper))))
-                 :method (if (eq method :spearman) "Spearman's rank correlation" "Pearson's product-moment correlation")
-                 :conf-int (when (and (eq method :pearson) (> n 3) (< (abs r) 1.0))
-                             (let* ((z (atanh r)) (se (/ 1.0 (sqrt (- n 3.0)))) (q (qnorm 0.975)))
-                               (list (tanh (- z (* q se))) (tanh (+ z (* q se)))))))))
+(defun cor-test (x y &key (method :pearson) (alternative :two-sided) ignore-nil)
+  "Test of association between X and Y: :pearson (t distribution), or :spearman (t approximation to the rank correlation, R's
+exact = FALSE; ties get average ranks).  With IGNORE-NIL, pairs where either value is NIL are left out.  A perfect correlation
+gives p-value 0 (R's too).  With fewer than 3 pairs, or when X or Y is constant, the correlation is undefined: the result has NIL
+(R's NA) for the estimate, statistic and p-value, which P-ADJUST passes through."
+  (multiple-value-bind (xa ya) (if ignore-nil (%paired-data x y t) (values x y))
+    (let* ((xl (%seq->list xa)) (yl (%seq->list ya)) (n (length xl))
+           (mname (if (eq method :spearman) "Spearman's rank correlation" "Pearson's product-moment correlation")))
+      (if (or (< n 3) (zerop (std-dev xl)) (zerop (std-dev yl)))
+          (%make-htest :name "correlation" :alternative alternative :method mname :df (max 0 (- n 2)))
+          (let* ((r (if (eq method :spearman) (spearman xa ya) (correlation xa ya))) (df (- n 2))
+                 (perfect (> (* r r) (- 1.0 1e-14)))
+                 (tstat (if perfect (if (> r 0) +infinity+ -infinity+) (/ (* r (sqrt (float df))) (sqrt (- 1.0 (* r r))))))
+                 (lower (if perfect (if (> r 0) 1.0 0.0) (pt tstat df))) (upper (- 1.0 lower)))
+            (unless perfect (setq upper (pt tstat df :lower nil)))
+            (%make-htest :name "correlation" :statistic tstat :df df :estimate r :alternative alternative
+                         :p-value (%p-from-stat alternative lower upper (min 1.0 (* 2.0 (min lower upper))))
+                         :method mname
+                         :conf-int (when (and (eq method :pearson) (> n 3) (not perfect))
+                                     (let* ((z (atanh r)) (se (/ 1.0 (sqrt (- n 3.0)))) (q (qnorm 0.975)))
+                                       (list (tanh (- z (* q se))) (tanh (+ z (* q se))))))))))))
 
 (defun ks-test (x y &key (alternative :two-sided))
   "Two-sample Kolmogorov-Smirnov test (asymptotic p-value)."
@@ -273,7 +297,15 @@ A DMATRIX (DISTANCE-MATRIX of DNA sequences) is taken as distances."
 ;;; ---- multiple testing -------------------------------------------------------------------------------------------------
 
 (defun p-adjust (p-values &optional (method :holm))
-  "Adjust a list of P-VALUES for multiple testing.  METHOD is :bonferroni, :holm, :hochberg, :bh (Benjamini-Hochberg) or :by."
+  "Adjust a list of P-VALUES for multiple testing.  METHOD is :bonferroni, :holm, :hochberg, :bh (Benjamini-Hochberg) or :by.
+Missing p-values (NIL, as R's NA) stay NIL and are not counted in the number of tests, exactly as R's p.adjust."
+  (let* ((all (%seq->list p-values)) (present (remove nil all)))
+    (if (= (length present) (length all))
+        (%p-adjust-present present method)
+        (let ((adj (%p-adjust-present present method)))
+          (mapcar (lambda (p) (and p (pop adj))) all)))))
+
+(defun %p-adjust-present (p-values method)
   (let* ((ps (coerce (%seq->list p-values) 'vector)) (n (length ps))
          (order (sort (loop for i from 0 below n collect i) (lambda (i j) (< (aref ps i) (aref ps j)))))
          (out (make-array n :initial-element 0.0)) (ov (coerce order 'vector)))

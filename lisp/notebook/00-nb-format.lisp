@@ -27,7 +27,9 @@
   "The languages a notebook code cell can be written in: the first word of a code fence's info string.")
 
 (defstruct (nb-cell (:conc-name nbc-) (:constructor %make-nb-cell) (:copier nil))
-  kind lang source output attrs)
+  kind lang source output attrs (rendered nil))
+;;; RENDERED is (source . text) for a commentary cell whose inline expressions have been evaluated: TEXT is SOURCE with each
+;;; `r expr` replaced by its value.  It is only used while SOURCE is still what it was when it was made.  It is not saved.
 
 (defmethod print-object ((c nb-cell) stream)
   (format stream "#<NB-CELL ~A~A>" (nbc-kind c) (if (eq (nbc-kind c) :code) (format nil " ~A" (nbc-lang c)) "")))
@@ -191,3 +193,77 @@ string of a backtick fence cannot itself contain a backtick."
       (dolist (l (split-lines (nbc-source c)))
         (when (and (> (length l) 2) (char= (char l 0) #\#) (char= (char l 1) #\Space))
           (return-from notebook-title (string-trim '(#\Space #\Tab) (subseq l 2))))))))
+
+;;; ---- cell options -------------------------------------------------------------------------------------------------------
+;;; Words of a code fence after the language, written NAME=VALUE, steer how a cell is run and exported (as chunk options do in R
+;;; Markdown):  echo=false hides its code in HTML and PDF exports;  results=hide hides what it printed (pictures stay);
+;;; results=asis treats what it printed as Markdown;  output=false hides all of its result;  include=false hides code and result;
+;;; eval=false stops it from being run.  The window always shows everything.
+
+(defun nb-cell-option (cell name)
+  "The value (a string) of the option NAME=value on code cell CELL's fence, or NIL."
+  (let ((prefix (%string-concat name "=")))
+    (dolist (w (%split-string (or (nbc-attrs cell) "") #\Space) nil)
+      (when (and (> (length w) (length prefix)) (string-equal (subseq w 0 (length prefix)) prefix))
+        (return (subseq w (length prefix)))))))
+
+(defun %nb-option-false-p (cell name)
+  (let ((v (nb-cell-option cell name))) (and v (member (string-downcase v) '("false" "no" "0" "f" "off") :test #'string=) t)))
+
+(defun nb-cell-echo-p (cell)
+  "True if CELL's code is shown in exports (not echo=false or include=false)."
+  (not (or (%nb-option-false-p cell "echo") (%nb-option-false-p cell "include"))))
+
+(defun nb-cell-eval-p (cell)
+  "True if CELL is run when the notebook runs (not eval=false)."
+  (not (%nb-option-false-p cell "eval")))
+
+(defun nb-cell-results (cell)
+  "What exports show of CELL's result: :SHOW, :HIDE (pictures only), :ASIS (printed text is Markdown) or :NONE."
+  (cond ((or (%nb-option-false-p cell "include") (%nb-option-false-p cell "output")) :none)
+        ((string-equal (or (nb-cell-option cell "results") "") "hide") :hide)
+        ((string-equal (or (nb-cell-option cell "results") "") "asis") :asis)
+        (t :show)))
+
+;;; ---- inline expressions ---------------------------------------------------------------------------------------------------
+;;; In commentary, a code span that starts with r and a space, `r (length xs)`, is an inline expression: a notebook that has been
+;;; run shows and exports its value in place of the span.  Spans inside fenced blocks are left alone.
+
+(defun nb-expand-inline (text fn)
+  "TEXT with every inline expression span `r EXPR` replaced by (funcall FN \"EXPR\"), a string.  Returns (values new-text count)."
+  (let ((out (make-string-output-stream)) (count 0) (lines (split-lines text)) (fence nil) (first t))
+    (dolist (line lines)
+      (unless first (write-char #\Newline out))
+      (setq first nil)
+      (multiple-value-bind (n info) (%nb-fence-open line)
+        (declare (ignore info))
+        (cond ((and fence (%nb-fence-close-p line fence)) (setq fence nil) (write-string line out))
+              (fence (write-string line out))
+              (n (setq fence n) (write-string line out))
+              (t (let ((i 0) (len (length line)))
+                   (loop (when (>= i len) (return))
+                         (let ((c (char line i)))
+                           (if (char= c #\`)
+                               (let* ((run (let ((k i)) (loop (if (and (< k len) (char= (char line k) #\`)) (setq k (+ k 1)) (return))) (- k i)))
+                                      (close (let ((k (+ i run)) (found nil))
+                                               (loop (when (>= k len) (return))
+                                                     (if (char= (char line k) #\`)
+                                                         (let ((r (let ((m k)) (loop (if (and (< m len) (char= (char line m) #\`)) (setq m (+ m 1)) (return))) (- m k))))
+                                                           (if (= r run) (progn (setq found k) (return)) (setq k (+ k r))))
+                                                         (setq k (+ k 1))))
+                                               found)))
+                                 (if (null close)
+                                     (progn (write-string (subseq line i (+ i run)) out) (setq i (+ i run)))
+                                     (let ((body (subseq line (+ i run) close)))
+                                       (if (and (= run 1) (> (length body) 2) (char= (char body 0) #\r) (char= (char body 1) #\Space))
+                                           (progn (write-string (funcall fn (string-trim " " (subseq body 2))) out) (setq count (+ count 1)))
+                                           (write-string (subseq line i (+ close run)) out))
+                                       (setq i (+ close run)))))
+                               (progn (write-char c out) (setq i (+ i 1)))))))))))
+    (values (get-output-stream-string out) count)))
+
+(defun nb-cell-display-text (cell)
+  "The text of commentary CELL as it is shown and exported: its inline expressions' values if they have been worked out for the
+cell as it is now, else its source."
+  (let ((r (nbc-rendered cell)))
+    (if (and r (string= (car r) (nbc-source cell))) (cdr r) (nbc-source cell))))

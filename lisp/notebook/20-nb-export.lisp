@@ -38,16 +38,50 @@ commentary cells are included as comments, and a header line names TITLE."
 
 ;;; ---- export ---------------------------------------------------------------------------------------------------
 
+(defun %nb-figures-only (text)
+  "The lines of the result TEXT that belong to pictures, as bare markers (the text beside the rows dropped), or NIL if there are none."
+  (let ((lines nil))
+    (dolist (l (split-lines text))
+      (multiple-value-bind (before ref row rows cols after) (nb-parse-image-line l)
+        (declare (ignore before after))
+        (when ref (setq lines (cons (nb-image-marker ref row rows cols) lines)))))
+    (and lines (join-lines (reverse lines)))))
+
+(defun nb-output-parts (cell)
+  "What an export shows of the result of code CELL, as a list of (:OUTPUT text) and (:MARKDOWN text) parts, according to its
+results option: all of it, only its pictures (results=hide), its printed text read as Markdown (results=asis: such a cell does not
+echo its values, only what it prints), or nothing."
+  (let ((text (nbc-output cell)))
+    (if (null text)
+        nil
+        (case (nb-cell-results cell)
+          (:none nil)
+          (:hide (let ((f (%nb-figures-only text))) (and f (list (list :output f)))))
+          (:asis (let ((parts nil) (md nil))
+                   (flet ((flush () (when md (setq parts (cons (list :markdown (join-lines (reverse md))) parts) md nil))))
+                     (dolist (item (nb-output-items text))
+                       (if (eq (car item) :text)
+                           (setq md (cons (cadr item) md))
+                           (progn (flush) (setq parts (cons (list :output (join-lines (loop for r from 0 below (third item)
+                                                                                              collect (nb-image-marker (second item) r (third item) (fourth item)))))
+                                                            parts)))))
+                     (flush))
+                   (reverse parts)))
+          (t (list (list :output text)))))))
+
 (defun notebook->nodes (cells)
-  "The documentation nodes of a notebook: its commentary parsed as Markdown, each code cell an (:example source language) and
-each saved result an (:example text \"output\")."
+  "The documentation nodes of a notebook: its commentary parsed as Markdown (with inline expressions as evaluated, if the notebook
+was run), each code cell an (:example source language) unless echo=false, and each saved result an (:example text \"output\"),
+as the cell's options say (see NB-CELL-RESULTS)."
   (let ((nodes nil))
     (dolist (c cells)
       (if (eq (nbc-kind c) :markdown)
-          (dolist (n (markdown->nodes (nbc-source c))) (setq nodes (cons n nodes)))
-          (progn (setq nodes (cons (list :example (nbc-source c) (nbc-lang c)) nodes))
-                 (when (nbc-output c)
-                   (setq nodes (cons (if (search "![](" (nbc-output c)) (list :nb-output (nbc-output c)) (list :example (nbc-output c) "output")) nodes))))))
+          (dolist (n (markdown->nodes (nb-cell-display-text c))) (setq nodes (cons n nodes)))
+          (progn (when (nb-cell-echo-p c) (setq nodes (cons (list :example (nbc-source c) (nbc-lang c)) nodes)))
+                 (dolist (part (nb-output-parts c))
+                   (if (eq (car part) :markdown)
+                       (dolist (n (markdown->nodes (cadr part))) (setq nodes (cons n nodes)))
+                       (setq nodes (cons (if (search "![](" (cadr part)) (list :nb-output (cadr part)) (list :example (cadr part) "output")) nodes)))))))
     (nreverse nodes)))
 
 (defparameter *notebook-html-style*
@@ -117,29 +151,44 @@ results are read from, if they are not in memory); the pictures are embedded in 
                 (setq pieces (cons (subseq line pos end) pieces) pos end)))
         (nreverse pieces))))
 
+(defun %nb-pdf-markdown-lines (title text width)
+  "The PDF lines of the Markdown TEXT."
+  (nthcdr 2 (doc->lines (%make-doc :name :notebook :title title :nodes (markdown->nodes text)) width)))
+
+(defun %nb-pdf-output-lines (text)
+  "The PDF lines of the saved result TEXT: its text lines after a marker, its pictures as (:IMAGE image rows cols prefixes) lines."
+  (let ((out nil))
+    (dolist (item (nb-output-items text))
+      (if (eq (car item) :text)
+          (dolist (piece (%nb-pdf-pieces (cadr item) 86))
+            (setq out (cons (cons :code (%string-concat "  > " piece)) out)))
+          (destructuring-bind (ref rows cols prefixes suffixes) (cdr item)
+            (declare (ignore suffixes))
+            (let ((img (nb-resolve-image ref *nb-export-dir*)))
+              (setq out (cons (if img
+                                  (cons :image (list img rows cols prefixes))
+                                  (cons :code (format nil "  > [picture not available: ~A]" ref)))
+                              out))))))
+    (reverse out)))
+
 (defun notebook->pdf-lines (cells &optional (width 90) dir)
   "The lines (style . text) of the notebook CELLS for WRITE-PDF; a picture in a result is a line (:IMAGE image rows cols prefixes).
-DIR is the directory of the notebook file, where pictures not in memory are read from."
-  (let ((lines (list (cons :title (notebook-title cells)) (cons :blank ""))) (*nb-export-dir* (or dir *nb-export-dir*)))
+DIR is the directory of the notebook file, where pictures not in memory are read from.  Code with echo=false and results the
+cell's options hide are left out, as in the HTML."
+  (let ((title (notebook-title cells)) (lines nil) (*nb-export-dir* (or dir *nb-export-dir*)))
+    (setq lines (list (cons :title title) (cons :blank "")))
     (dolist (c cells)
       (if (eq (nbc-kind c) :markdown)
-          (setq lines (append lines (nthcdr 2 (doc->lines (%make-doc :name :notebook :title (notebook-title cells) :nodes (markdown->nodes (nbc-source c))) width))))
+          (setq lines (append lines (%nb-pdf-markdown-lines title (nb-cell-display-text c) width)))
           (progn
-            (dolist (l (split-lines (nbc-source c)))
-              (dolist (piece (%nb-pdf-pieces l 86)) (setq lines (append lines (list (cons :code (%string-concat "    " piece)))))))
-            (setq lines (append lines (list (cons :blank ""))))
-            (when (nbc-output c)
-              (dolist (item (nb-output-items (nbc-output c)))
-                (if (eq (car item) :text)
-                    (dolist (piece (%nb-pdf-pieces (cadr item) 86))
-                      (setq lines (append lines (list (cons :code (%string-concat "  > " piece))))))
-                    (destructuring-bind (ref rows cols prefixes suffixes) (cdr item)
-                      (declare (ignore suffixes))
-                      (let ((img (nb-resolve-image ref *nb-export-dir*)))
-                        (setq lines (append lines (list (if img
-                                                            (cons :image (list img rows cols prefixes))
-                                                            (cons :code (format nil "  > [picture not available: ~A]" ref))))))))))
-              (setq lines (append lines (list (cons :blank ""))))))))
+            (when (nb-cell-echo-p c)
+              (dolist (l (split-lines (nbc-source c)))
+                (dolist (piece (%nb-pdf-pieces l 86)) (setq lines (append lines (list (cons :code (%string-concat "    " piece)))))))
+              (setq lines (append lines (list (cons :blank "")))))
+            (dolist (part (nb-output-parts c))
+              (if (eq (car part) :markdown)
+                  (setq lines (append lines (%nb-pdf-markdown-lines title (cadr part) width)))
+                  (setq lines (append lines (%nb-pdf-output-lines (cadr part)) (list (cons :blank "")))))))))
     lines))
 
 (defun notebook->pdf (cells path &optional dir)

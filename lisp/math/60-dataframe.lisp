@@ -189,18 +189,21 @@ For instance (df-typical iris) or (df-typical (species \"setosa\") :n 3)."
                                  specs)))))
 
 (defun df-join (a b key &key (type :inner))
-  "Join A and B on the column KEY.  TYPE is :inner or :left.  Columns of B that clash with A's are suffixed \"_y\"."
-  (let* ((index (make-hash-table :test 'equal)) (bnames (remove key (dframe-names b) :test #'string=))
+  "Join A and B on the column KEY (a name, or a list of names to match on several columns at once).  TYPE is :inner or :left.
+Columns of B that clash with A's are suffixed \"_y\"."
+  (let* ((keys (if (listp key) key (list key))) (index (make-hash-table :test 'equal))
+         (bnames (remove-if (lambda (n) (member n keys :test #'string=)) (dframe-names b)))
          (out-rows nil))
-    (dotimes (j (df-nrow b)) (let ((k (df-ref b j key))) (setf (gethash k index) (append (gethash k index) (list j)))))
+    (flet ((key-of (d i) (if (cdr keys) (mapcar (lambda (k) (df-ref d i k)) keys) (df-ref d i (car keys)))))
+    (dotimes (j (df-nrow b)) (let ((k (key-of b j))) (setf (gethash k index) (append (gethash k index) (list j)))))
     (dotimes (i (df-nrow a))
-      (let ((matches (gethash (df-ref a i key) index)))
+      (let ((matches (gethash (key-of a i) index)))
         (cond (matches (dolist (j matches) (setq out-rows (cons (cons i j) out-rows))))
               ((eq type :left) (setq out-rows (cons (cons i nil) out-rows))))))
     (setq out-rows (reverse out-rows))
     (make-dframe (append (dframe-names a) (mapcar (lambda (n) (if (member n (dframe-names a) :test #'string=) (%string-concat n "_y") n)) bnames))
                  (append (mapcar (lambda (c) (map 'vector (lambda (r) (aref c (car r))) out-rows)) (dframe-columns a))
-                         (mapcar (lambda (n) (let ((c (df-col b n))) (map 'vector (lambda (r) (and (cdr r) (aref c (cdr r)))) out-rows))) bnames)))))
+                         (mapcar (lambda (n) (let ((c (df-col b n))) (map 'vector (lambda (r) (and (cdr r) (aref c (cdr r)))) out-rows))) bnames))))))
 
 (defun df-column-stats (d)
   "A data frame summarising the numeric columns of D (n, mean, sd, min, median, max)."

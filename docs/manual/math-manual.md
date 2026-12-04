@@ -197,6 +197,43 @@ joins and statements that change data (`INSERT`, `UPDATE`) are not there; use [d
 functions for those. Equality joins run in time proportional to the table sizes; a comma join or `CROSS JOIN` builds every pair of rows
 before `WHERE` looks at them, so give a large join an `ON`.
 
+### Reshaping, binding and per-group functions
+
+A table of results is often built by doing the same thing to every group of a long table. [df-pivot-longer](fn:df-pivot-longer) stacks
+columns (`(df-pivot-longer d '("W1" "W3") :names-to "time" :values-to "npx")` turns one column per time point into a time column and a value
+column) and [df-pivot-wider](fn:df-pivot-wider) does the reverse (`:names-from`, `:values-from`, and `:id-cols` for the columns that identify a
+row; a missing combination is `NIL`, and two rows with the same id and name are an error). [df-group-modify](fn:df-group-modify) calls a
+function on every group of rows that agree in some columns and binds the results: the function receives the group as a data frame and its key,
+and returns a data frame, an association list `((name . value) ...)` for one row, or `NIL` to leave the group out. [df-group-transform](fn:df-group-transform)
+replaces a column group by group, for instance centring each batch on its median. [df-bind-rows](fn:df-bind-rows) puts frames one under the
+other (columns are matched by name, a missing one is `NIL`), [df-from-rows](fn:df-from-rows) makes a frame from a list of rows,
+[df->markdown](fn:df->markdown) writes a frame as a Markdown table for a report and [format-number](fn:format-number) writes one number the way reports do (see the notebook manual), [df-set-column](fn:df-set-column) replaces or adds a column, [df-rename](fn:df-rename), [df-drop](fn:df-drop) and [df-distinct](fn:df-distinct) do what
+their names say, and [coalesce](fn:coalesce) is the first value that is not missing. [df-join](fn:df-join) takes a list of columns as its key.
+
+The rank tests and corrections take missing values the way R does. [mann-whitney](fn:mann-whitney), [wilcoxon-signed-rank](fn:wilcoxon-signed-rank) and
+[cor-test](fn:cor-test) take `:ignore-nil t` (for paired data, pairs with a missing value are dropped) and give R's numbers: the Wilcoxon
+tests use the exact distribution for fewer than 50 values without ties (and, for the signed rank test, without zero differences) and the normal
+approximation with continuity and tie corrections otherwise; `cor-test :method :spearman` is R's `exact = FALSE` (a t distribution, ties
+ranked by their average). A correlation that cannot be computed, because a variable is constant or there are fewer than three pairs, is a result
+whose estimate and p-value are `NIL`, as R's `NA`, and [p-adjust](fn:p-adjust) leaves such `NIL`s out of the count and returns them as `NIL`, as R's
+`p.adjust` does. This is what makes a screen of many markers possible with one expression:
+
+```
+(setq mtcars (load-dataset "mtcars"))
+(defparameter long
+  (df-pivot-longer mtcars '("mpg" "disp" "hp" "drat" "wt" "qsec") :names-to "variable" :values-to "value"))
+(defparameter screen
+  (df-group-modify long '("variable")
+    (lambda (g key)
+      (let* ((v (coerce (df-col g "value") 'list)) (am (coerce (df-col g "am") 'list))
+             (auto (loop for x in v for m in am when (= m 0) collect x))
+             (manual (loop for x in v for m in am when (= m 1) collect x)))
+        (list (cons "log2fc" (/ (log (/ (mean manual) (mean auto))) (log 2.0)))
+              (cons "p" (htest-p-value (mann-whitney manual auto))))))))
+(setq screen (df-set-column screen "FDR" (p-adjust (coerce (df-col screen "p") 'list) :bh)))
+screen                                       ; one row per variable; wt: p = 4.347e-05, as R's wilcox.test
+```
+
 ## Distances, ordination and clustering
 
 [distance-matrix](fn:distance-matrix) gives the square matrix of distances between the rows of a data frame (its numeric columns, or
@@ -241,6 +278,67 @@ of the axes and their labels are drawn into its margins, so it stays whole when 
 Anywhere else it prints as the matching text plot, so code that makes graphs works on every terminal.
 `(graph-function #'sin 0 10 :title "sine")` is a quick try. `graph-image` is the whole picture, margins included, an image you can
 also draw on; `graph-pcols` and `graph-prows` are the size of the plot inside it in cells, `graph-cols` and `graph-rows` that of the picture.
+
+## Grammar of graphics
+
+[ggplot](fn:ggplot) builds a plot the way R's ggplot2 does: from data, **mappings** that say which column drives which aesthetic ([aes](fn:aes)),
+**layers** that draw it, **scales**, **facets** and a **theme**, added in any order. Nothing is drawn until the plot is shown, so a plot is a
+value you can keep, extend with [gg+](fn:gg+) and draw several ways. Returned to the Listener, or put in a notebook cell, a plot appears as an
+image (in kitty and Ghostty as a real picture, elsewhere in half blocks); [ggsave](fn:ggsave) writes it to a PNG or, if the name ends in
+`.svg`, to an SVG drawing with real text, and [gg-render](fn:gg-render) gives the picture as a graph (the size is `:width` and `:height` in pixels, default 640 x 420).
+
+```
+(setq iris (load-dataset "iris"))
+(ggplot iris (aes :x "Sepal.Length" :y "Petal.Length" :colour "Species")
+        (geom-point)
+        (geom-smooth :method :lm)
+        (labs :title "Iris" :x "sepal length"))
+```
+
+**Mappings.** An aesthetic is `:x :y :colour :fill :size :shape :alpha :group :label :linetype`, or one of the position helpers `:ymin :ymax :xmin
+:xmax :xend :yend :xintercept :yintercept`. Its value is the name of a column, a function of a row accessor to compute a value
+(`(lambda (r) (- (log (funcall r "p"))))`), a sequence with a value per row, or `(:value v)`. Mappings given to `ggplot` are inherited by
+every layer, a layer can add its own, and a constant parameter such as `(geom-point :colour "red")` overrides a mapped aesthetic of that name.
+
+**Layers.** [geom-point](fn:geom-point), [geom-jitter](fn:geom-jitter), [geom-line](fn:geom-line), [geom-path](fn:geom-path), [geom-col](fn:geom-col),
+[geom-bar](fn:geom-bar) (counts), [geom-histogram](fn:geom-histogram), [geom-density](fn:geom-density), [geom-boxplot](fn:geom-boxplot), [geom-errorbar](fn:geom-errorbar),
+[geom-smooth](fn:geom-smooth) (a least squares line with its confidence band), [geom-hline](fn:geom-hline), [geom-vline](fn:geom-vline), [geom-abline](fn:geom-abline),
+[geom-text](fn:geom-text), [geom-text-repel](fn:geom-text-repel) (labels kept apart from each other and from the points), [geom-segment](fn:geom-segment),
+[geom-tile](fn:geom-tile), [geom-ribbon](fn:geom-ribbon) and [geom-area](fn:geom-area). A layer is a geom, a *statistic* that first transforms the data (counting, binning,
+fitting, summarising; `:stat` names it) and a *position* (`:identity`, `:stack`, `:dodge`, `:jitter`; `:position` names it). [stat-summary](fn:stat-summary) computes the mean
+of y at each x with its standard error, standard deviation or t interval, and draws it as bars, an error bar, a point or a point range;
+the usual bar plot with error bars and the individual points is three layers: `(stat-summary :geom :col)`, `(stat-summary :geom :errorbar)` and
+`(geom-jitter)`. A layer can have its own `:data`, a data frame or a function of the plot's data, which is how a few points get labels.
+
+**Scales.** The default scales make an x or y axis continuous for numbers and discrete for text (levels in alphabetical order; give the
+order with `:limits`), and colours from a ten colour palette. Replace them with [scale-x-continuous](fn:scale-x-continuous), [scale-y-continuous](fn:scale-y-continuous),
+[scale-x-discrete](fn:scale-x-discrete), [scale-y-discrete](fn:scale-y-discrete), [scale-x-log10](fn:scale-x-log10), [scale-y-log10](fn:scale-y-log10), [scale-x-reverse](fn:scale-x-reverse) and [scale-y-reverse](fn:scale-y-reverse) (keys `:name :limits :trans :breaks :labels :expand`),
+[xlim](fn:xlim) and [ylim](fn:ylim); for colour and fill by [scale-colour-manual](fn:scale-colour-manual) (`:values` a list of colours or an alist `(("MPR" . "#B2182B") ...)`), [scale-colour-discrete](fn:scale-colour-discrete),
+[scale-colour-gradient](fn:scale-colour-gradient), [scale-colour-gradient2](fn:scale-colour-gradient2) (diverging, around `:midpoint`) and [scale-colour-viridis](fn:scale-colour-viridis), each also as `scale-color-...`
+and `scale-fill-...`; for size and shape by [scale-size](fn:scale-size), [scale-size-manual](fn:scale-size-manual) and [scale-shape-manual](fn:scale-shape-manual). Colours are `"#RRGGBB"`, `"#RGB"`, names such as `"steelblue"`
+and `"grey80"`, or what `rgb` makes ([gg-color](fn:gg-color)). A discrete variable that is a number (a dose) is made discrete by giving its scale: `(scale-colour-discrete)`.
+
+**Facets and labels.** [facet-wrap](fn:facet-wrap) splits the plot into panels by the values of one or more columns (`:nrow`, `:ncol`, `:scales :free`, `:free-x` or `:free-y`, and a `:labeller` function) and [facet-grid](fn:facet-grid) lays
+the panels out with a column for rows and another for columns. [labs](fn:labs) sets `:title :subtitle :caption :x :y` and the legend titles (`(labs :colour nil)` removes one);
+[theme-minimal](fn:theme-minimal) (the default), [theme-gray](fn:theme-gray), [theme-bw](fn:theme-bw), [theme-classic](fn:theme-classic) and [theme-dark](fn:theme-dark) set the look and [theme](fn:theme) adjusts it
+(`:legend-position :bottom`, `:base-size 9`).
+
+The same plot, laid out once, is drawn on two backends, so the PNG and the SVG agree: [gg-draw](fn:gg-draw) returns the display list
+(rectangles, lines, circles, polygons and text), which [gg-raster](fn:gg-raster) turns into an image and [gg-svg](fn:gg-svg) into SVG text. Not done:
+rotated text (the y axis title sits above the axis), `coord_flip`, loess smoothing, violins, and mapped transparency (a constant `:alpha` is mixed
+with the background).
+
+```
+(setq screen (df-set-column screen "mlog10p" (lambda (r) (- (/ (log (funcall r "p")) (log 10.0))))))
+(setq screen (df-set-column screen "significant" (lambda (r) (if (< (funcall r "FDR") 0.05) "FDR < 0.05" "not significant"))))
+(ggplot screen (aes :x "log2fc" :y "mlog10p" :colour "significant" :label "variable")
+        (geom-vline :xintercept 0 :colour "grey70")
+        (geom-point :size 3)
+        (geom-text-repel :size 3)
+        (scale-colour-manual :values '(("FDR < 0.05" . "#B2182B") ("not significant" . "grey55")) :name nil)
+        (labs :title "mtcars: manual vs automatic" :x "log2 fold-change (manual / automatic)" :y "-log10 p")
+        (theme :legend-position :bottom))
+```
 
 ## Symbolic mathematics
 

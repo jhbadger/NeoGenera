@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+* **Notebooks as reports.** Cell options on a code fence (`lisp echo=false results=hide`): `echo=false` leaves the code out of the HTML and PDF
+  exports, `results=hide` the printed result (pictures stay), `results=asis` treats what the cell prints as Markdown, `output=false` hides all of
+  the result, `include=false` code and result, `eval=false` stops the cell from running (also in Run All). **Inline expressions**: in commentary, a
+  code span `` `r expr` `` is replaced, when shown and exported, by the value of the Lisp expression, worked out after cells run (`nb-update-inline`);
+  the file keeps the expressions; errors show `[error: ...]`. **`df->markdown`** (data frame to Markdown table: digits, names, formats, caption) and
+  **`format-number`** (`4.3e-05` style). **`run-notebook`** runs a notebook file without a window or terminal: all cells, inline values, save, export
+  html/pdf (`neogenera --no-toplevel --eval '(exit (if (run-notebook "r.md" :export (list "html" "pdf")) 0 1))'`; also `:run-notebook`). The Markdown
+  table reader now understands an escaped bar `\|` in a cell. New file `lisp/notebook/30-nb-batch.lisp`, tests `tests/lisp/notebook-report-tests.lisp`,
+  notebook manual section "Reports".
+
+* **A grammar of graphics** (`lisp/math/76-gg-canvas.lisp` ... `79-gg-render.lisp`), modelled on ggplot2. `(ggplot df (aes :x "a" :y "b" :colour "g")
+  (geom-point) (geom-smooth) (facet-wrap "h") (labs :title "T"))` builds a plot value; nothing is drawn until it is shown, so plots can be
+  kept and extended with `gg+`. Layers: point, jitter, line, path, col, bar, histogram, density, boxplot, errorbar, smooth (least squares with
+  a confidence band), hline/vline/abline, text, text-repel (labels kept off each other and the points), segment, tile, ribbon, area, and
+  `stat-summary` (mean with SE/SD/CI as bars, error bars, points or point ranges); statistics count, bin, density, smooth, boxplot, summary;
+  positions identity, stack, dodge, jitter. Scales: continuous and discrete x/y (log10, log2, sqrt, reverse, limits, breaks, labels), colour and fill
+  (manual, discrete, gradient, diverging gradient, viridis), size and shape; `facet-wrap` and `facet-grid` with fixed or free scales; `labs`,
+  five themes and `theme`; merged legends, colour bars. The layout is drawn once into a display list that two renderers replay, to pixels
+  (the terminal, notebooks, PNG) and to SVG (`ggsave "plot.svg" p`), so the two agree. A plot returned to the Listener or a notebook cell shows
+  as an image. Statistics are checked against R's numbers for mtcars and ToothGrowth. Not done: rotated text, `coord_flip`, loess, violins,
+  mapped alpha. Tests `tests/lisp/gg-tests.lisp`, manual section "Grammar of graphics".
+* **Data frame verbs for screens and reshaping** (`lisp/math/63-wrangle.lisp`): `df-pivot-longer`, `df-pivot-wider`, `df-group-modify` (one
+  function per group, results bound), `df-group-transform`, `df-bind-rows`, `df-from-rows`, `df-set-column`, `df-rename`, `df-drop`,
+  `df-distinct`, `coalesce`; `df-join` accepts several key columns. Tests `tests/lisp/wrangle-tests.lisp`.
+* **Rank tests and `p-adjust` as R's.** `mann-whitney`, `wilcoxon-signed-rank` and `cor-test` take `:ignore-nil`; the signed rank test now uses the
+  normal approximation (as R) when there are zero differences, not the exact distribution; `cor-test` of a constant variable or fewer than three
+  pairs returns NIL estimate and p-value (R's NA) instead of dividing by zero, and a perfect correlation has p = 0; `p-adjust` leaves NIL (NA) p-values
+  out of the count and returns them as NIL. Checked against R (`wilcox.test` of airquality Ozone, May vs August: W = 127.5, p = 0.0001208).
+
 * **Optimizers, regression diagnostics and an XLISP-STAT compatibility package** (from reading Tierney's *Lisp-Stat*).
   `lisp/math/35-optimize.lisp`: `numgrad`, `numhess`, `newtonmax` (Newton with a safeguarded Cholesky direction and backtracking; analytic
   gradient/Hessian optional; `:return-derivs`) and `nelmeadmax` (Nelder-Mead; also starts from a simplex). `lm` gains `:weights` and
