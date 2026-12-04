@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **Optimizers, regression diagnostics and an XLISP-STAT compatibility package** (from reading Tierney's *Lisp-Stat*).
+  `lisp/math/35-optimize.lisp`: `numgrad`, `numhess`, `newtonmax` (Newton with a safeguarded Cholesky direction and backtracking; analytic
+  gradient/Hessian optional; `:return-derivs`) and `nelmeadmax` (Nelder-Mead; also starts from a simplex). `lm` gains `:weights` and
+  `:included`; new `lm-refit`, `lm-exclude`, `lm-leverages`, `lm-studentized-residuals`, `lm-externally-studentized-residuals`,
+  `lm-cooks-distances` and `lm-diagnostics` (a data frame), checked against an independent numpy implementation. `lisp/math/90-xlispstat.lisp`:
+  the package `XLISP-STAT` (nickname `XLS`, listener command Set Lisp Context XLisp-Stat) with vectorized arithmetic on lists, vectors, matrices
+  and arrays, the data idioms (`iseq rseq repeat select which if-else order rank def ...`), the distribution functions including new Cauchy and
+  `bivnorm-cdf`, matrix functions, `regression-model` with `send` messages, and static plots; Tierney's chapter 12 runs unchanged. Tests
+  `optimize-tests`, `regression-diag-tests`, `xlispstat-tests`. Not done: prototype objects (`defproto`), interactive/linked/spinning plots,
+  menus and dialogs, `nreg-model`, `bayes-model`.
 * **`read-xlsx`: Excel workbooks into data frames.** `(read-xlsx "data.xlsx")` reads the first sheet; `:sheet` takes a number or a name,
   `:start-row`/`:end-row` (Excel row numbers, inclusive) and `:start-column`/`:end-column` (numbers or letters) pick out one table when a
   sheet holds several, and `:header nil` gives `V1`, `V2`, ... names. `(xlsx-sheet-names path)` lists the sheets. Numbers, text, shared and

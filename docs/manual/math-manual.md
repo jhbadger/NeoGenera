@@ -80,6 +80,47 @@ whether groups differ in several variables at once.
 [lm-confint](fn:lm-confint) and [glm-predict](fn:glm-predict) round it out. The results match R on the reference problems in the test suite
 (the `women` regression, Dobson's Poisson example, NIST Wampler 1).
 
+### Weights, left-out cases and diagnostics
+
+[lm](fn:lm) takes `:weights` (one non-negative weight per case; the error variances are taken to be inversely proportional to them) and
+`:included` (a list of case numbers, counting from 0, or one true/false value per case). The cases left out are not used in the fit but still
+get fitted values and residuals, so an outlier you removed shows you how far off the line it sits. [lm-refit](fn:lm-refit) and
+[lm-exclude](fn:lm-exclude) refit an existing model with other weights or fewer cases.
+
+The usual case diagnostics are functions of the fit, each returning a vector with one entry per case:
+[lm-leverages](fn:lm-leverages) (the diagonal of the hat matrix), [lm-studentized-residuals](fn:lm-studentized-residuals),
+[lm-externally-studentized-residuals](fn:lm-externally-studentized-residuals) and [lm-cooks-distances](fn:lm-cooks-distances).
+[lm-diagnostics](fn:lm-diagnostics) puts them all in a data frame. A case that was left out has no Cook's distance (`NIL`), and its
+studentized residual is divided by sigma times the square root of 1 + leverage, since the case did not help estimate sigma.
+
+```
+(def fit (lm separation travel-space))
+(lm-cooks-distances fit)                     ; the 10th case, 0.84, stands out
+(def fit2 (lm-exclude fit 9))                ; refit without it
+(lm-diagnostics fit2)                        ; a data frame; case 9 now has included = NIL and cooks.d = NIL
+```
+
+## Optimization
+
+[newtonmax](fn:newtonmax) and [nelmeadmax](fn:nelmeadmax) maximize a function of several variables, and [numgrad](fn:numgrad) and [numhess](fn:numhess)
+differentiate one numerically. The function takes the parameters as one list (or vector, whichever you start from) and returns a number; to
+minimize, maximize its negative. The calling conventions are XLISP-STAT's.
+
+`newtonmax` is Newton's method with backtracking, after Dennis and Schnabel. The Hessian is made safe (the step is computed from -H plus
+a multiple of the identity when -H is not positive definite), so it also climbs out of regions where the function is not concave.
+The function may instead return `(value gradient)` or `(value gradient hessian)` when you have analytic derivatives. `:return-derivs t`
+returns `(location value gradient hessian)`, and the standard errors of a maximum likelihood estimate are the square roots of the diagonal of
+the inverse of the negative Hessian. `nelmeadmax` is the derivative-free Nelder-Mead simplex method, for functions that are not smooth.
+
+```
+(defun gllik (theta) ...)                     ; the log likelihood of a gamma sample, parameters (mu beta)
+(newtonmax #'gllik (list 83.6 1.4))           ; prints the iterations; => (83.5172 1.67099)
+(numgrad #'gllik '(83.5172 1.67099))          ; ~ (0 0): it is a maximum
+(let ((h (numhess #'gllik '(83.5172 1.67099)))) ; standard errors (11.9976 0.402648)
+  (mapcar #'sqrt (list (mref (matrix-inverse (mat-scale h -1.0)) 0 0) (mref (matrix-inverse (mat-scale h -1.0)) 1 1))))
+(nelmeadmax #'gllik (list 83.6 1.4) :size '(6 .2) :verbose nil)
+```
+
 ## Data frames
 
 A data frame ([make-dframe](fn:make-dframe)) holds named columns. [read-csv](fn:read-csv) and [read-tsv](fn:read-tsv) infer integer, float and string columns and treat empty cells and `NA` as missing.
@@ -211,6 +252,49 @@ Expressions are ordinary Lisp lists such as `(+ (expt x 2) (* 3 x))`. [simplify]
 (differentiate '(* (sin x) (exp x)) 'x)
 (integrate '(+ (expt x 2) 2) 'x)
 ```
+
+## XLISP-STAT compatibility
+
+XLISP-STAT (Tierney's *Lisp-Stat*) made arithmetic work on whole data sets: `(+ x y)`, `(sqrt x)` and `(normal-cdf x)` accept lists and
+vectors and return lists and vectors. NeoGenera has the same idioms in the package `XLISP-STAT` (nickname `XLS`), which uses `COMMON-LISP` but
+shadows the arithmetic functions. Type `(in-package :xlisp-stat)` or run the listener command **Set Lisp Context XLisp-Stat**, and the examples in the book
+run as written (except that the interactive plots, prototype objects and menus and dialogs are not there).
+
+```
+(in-package :xlisp-stat)
+(def x '(90 10 60 186 61 49 14 24 56 20 79 84 44 59 29 118 25 156 310 76 26 44 23 62 130 208 70 101 208))
+(/ (- x (mean x)) (standard-deviation x))      ; standardised: a list
+(^ (/ (mean x) (standard-deviation x)) 2)      ; 1.39128
+(newtonmax #'gllik (list 83.6 1.4))            ; Chapter 12 of the book, unchanged
+(sqrt (diagonal (inverse (- (numhess #'gllik '(83.5172 1.67099))))))
+```
+
+A vectorized function applied to compound data (lists, vectors, matrices and two-dimensional arrays, nested to any depth) applies to
+corresponding elements; a scalar stands for itself everywhere; the result is a list if the first compound argument is a list, a vector if it
+is a vector. Compound arguments must have the same length. The vectorized functions are `+ - * / ^ ** expt`, the comparisons
+`< <= = /= >= >`, `abs sqrt exp log sin cos tan asin acos atan floor ceiling round truncate rem mod float random log-gamma pmax pmin map-elements`;
+`sum prod max min count-elements` reduce over every element of every argument.
+
+Also in the package, with the book's meanings:
+
+* data: `iseq rseq repeat select which if-else order rank sort-data difference copy-vector`, and `def`, `undef`, `variables`, `*variables*`;
+  `read-data-file` and `read-data-columns` read text files of numbers;
+* statistics: `standard-deviation interquartile-range fivnum quantile covariance-matrix` (`mean` and `median` are the usual ones);
+* distributions, all vectorized in their parameters: `normal- t- chisq- f- gamma- beta- cauchy-` with `-cdf -dens -quant -rand`,
+  `binomial-` and `poisson-` with `-cdf -pmf -quant -rand`, `uniform-rand`, and `bivnorm-cdf` (the standard bivariate normal distribution
+  function, computed by Plackett's identity and Gauss-Legendre quadrature; accurate to about 1e-10);
+* matrices (the results are NeoGenera `matrix` structures; lists of rows and two-dimensional arrays are accepted as arguments):
+  `matrix matrixp transpose inverse determinant solve matmult diagonal inner-product outer-product cross-product bind-columns bind-rows
+  column-list row-list`;
+* regression: `(regression-model x y :intercept :print :weights :included :predictor-names)` prints the book's summary and returns an `lm` fit,
+  and `(send model :coef-estimates)`, `:residuals`, `:leverages`, `:cooks-distances`, `:studentized-residuals`, `:included` (which changes the
+  cases in the model, in place) and the other regression messages work on it; `(send model :help)` lists them. `send` understands only
+  regression models;
+* static plots: `plot-points plot-lines histogram boxplot quantile-plot plot-function` draw once, as the rest of NeoGenera's plots do.
+
+Two honest differences: `(/ 1 3)` is the exact ratio 1/3, as in Common Lisp, and the book's own numbers for the bicycle regression
+(sigma-hat 0.6821, a standard error of 1.0667) and the aircraft example (maximum at 83.6173, criterion -166.347) contain digit typos in the text:
+the true values, which NeoGenera reproduces, are 0.5821, 1.0567, 83.5172 and -155.347.
 
 ## Walkthrough: data analysis in Lisp
 
