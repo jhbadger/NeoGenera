@@ -94,6 +94,24 @@ sorting and column summaries ([inspect-dframe](fn:inspect-dframe)).
   (lm (df-col d "response") (df-col d "dose")))
 ```
 
+**Excel workbooks.** [read-xlsx](fn:read-xlsx) reads a table from an `.xlsx` file into a data frame, with no outside help (the ZIP
+container, the compression and the XML are all handled in Lisp). It reads the first sheet unless you say otherwise, and
+[xlsx-sheet-names](fn:xlsx-sheet-names) lists the sheets. Keywords pick out one table when a sheet holds several: `:sheet` is a number
+(1 is the first sheet) or a name; `:start-row` and `:end-row` are the row numbers Excel shows, both included; `:start-column` and
+`:end-column` are numbers or letters. By default the first row read gives the column names (`:header nil` names them `V1`, `V2`, ...),
+rows without values are skipped, and the columns are those that hold data.
+
+```
+(read-xlsx "survey.xlsx")                                   ; the first sheet, all of it
+(read-xlsx "survey.xlsx" :sheet 2 :start-row 5 :end-row 40) ; rows 5-40 of the second sheet; row 5 has the names
+(read-xlsx "survey.xlsx" :sheet "Counts" :start-row 3
+                         :start-column "B" :end-column "F") ; a table that does not start in column A
+```
+
+Numbers become integers or floats (a column with a float in it is all floats, as with `read-csv`), text stays text, and empty cells and
+errors such as `#N/A` become `NIL`. Booleans arrive as `"TRUE"` and `"FALSE"`; formulas give their last calculated value; dates are
+Excel's day numbers. Old `.xls` files are not supported: save them as `.xlsx`.
+
 **Built-in datasets.** Four classic datasets are part of the world, for learning, examples and tests: `iris` (Fisher's and
 Anderson's iris measurements), `mtcars` (the 1974 Motor Trend road tests), `airquality` (New York, 1973, with missing values)
 and `toothgrowth` (vitamin C and guinea-pig teeth). [load-dataset](fn:load-dataset) returns a fresh data frame,

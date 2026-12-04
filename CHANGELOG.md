@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **`read-xlsx`: Excel workbooks into data frames.** `(read-xlsx "data.xlsx")` reads the first sheet; `:sheet` takes a number or a name,
+  `:start-row`/`:end-row` (Excel row numbers, inclusive) and `:start-column`/`:end-column` (numbers or letters) pick out one table when a
+  sheet holds several, and `:header nil` gives `V1`, `V2`, ... names. `(xlsx-sheet-names path)` lists the sheets. Numbers, text, shared and
+  inline strings, booleans, errors and formulas' cached values are understood; empty cells are `NIL`. Self-contained: a ZIP directory
+  reader, a complete inflate (stored, fixed and dynamic Huffman) and an XML scanner, in `lisp/math/61-xlsx.lisp`. Tests
+  `tests/lisp/xlsx-tests.lisp` with fixtures `tests/data/{tiny,handmade}.xlsx` (regenerate with `make_xlsx_fixtures.py`). Not done: `.xls`,
+  date formatting (dates are Excel day numbers), password-protected or ZIP64 files.
+
 * **`sqldf`: SQL queries on data frames,** as R's sqldf package does. `(sqldf "SELECT * FROM iris WHERE Species = 'virginica' AND
   Petal.Length < 5")` returns a new data frame; a table in `FROM` is a variable holding a data frame (any case), a `:tables` entry, a `WITH`
   name or a built-in dataset. SQLite's dialect: joins (`INNER`, `LEFT`, `CROSS`, comma; `ON` and `USING`, equality joins hashed), `WHERE`,
