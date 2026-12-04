@@ -165,6 +165,7 @@
     "lisp/math/40-tests.lisp"
     "lisp/math/50-models.lisp"
     "lisp/math/60-dataframe.lisp"
+    "lisp/math/62-sqldf.lisp"
     "lisp/math/65-datasets.lisp"
     "lisp/math/66-dframe-inspector.lisp"
     "lisp/math/67-distance.lisp"

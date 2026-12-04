@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* **`sqldf`: SQL queries on data frames,** as R's sqldf package does. `(sqldf "SELECT * FROM iris WHERE Species = 'virginica' AND
+  Petal.Length < 5")` returns a new data frame; a table in `FROM` is a variable holding a data frame (any case), a `:tables` entry, a `WITH`
+  name or a built-in dataset. SQLite's dialect: joins (`INNER`, `LEFT`, `CROSS`, comma; `ON` and `USING`, equality joins hashed), `WHERE`,
+  `GROUP BY`/`HAVING` with `COUNT SUM TOTAL AVG MIN MAX GROUP_CONCAT MEDIAN STDDEV VARIANCE`, `ORDER BY` names/aliases/positions with
+  `NULLS FIRST/LAST`, `LIMIT/OFFSET`, `DISTINCT`, `UNION/INTERSECT/EXCEPT`, `WITH`, subqueries (uncorrelated) in `FROM`/`IN`/`EXISTS`/value
+  position, `CASE`, `CAST`, `LIKE`, `BETWEEN`, three-valued NULL logic and about 40 scalar functions. Dotted column names
+  (`Petal.Length`) work unquoted. Expressions are compiled to closures, so a 100,000-row group-by or join takes about a tenth of a
+  second. New file `lisp/math/62-sqldf.lisp`, tests `tests/lisp/sqldf-tests.lisp`, manual section "SQL queries" under Data frames.
+
 * **Distances, principal coordinates and hierarchical clustering.** `(distance-matrix iris :method :bray-curtis)` gives the matrix of
   distances between the rows of a data frame or matrix: Euclidean, Manhattan, maximum, Canberra, Bray-Curtis, Jaccard (presence/absence),
   one minus the correlation, or a function of two vectors; rows with a missing value are left out. Given DNA sequences it is the bio

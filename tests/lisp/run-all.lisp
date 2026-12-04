@@ -34,6 +34,7 @@
 (load "tests/lisp/settings-tests.lisp")
 (load "tests/lisp/math-tests.lisp")
 (load "tests/lisp/dataset-tests.lisp")
+(load "tests/lisp/sqldf-tests.lisp")
 (load "tests/lisp/dframe-inspector-tests.lisp")
 (load "tests/lisp/pca-tests.lisp")
 (load "tests/lisp/cluster-tests.lisp")

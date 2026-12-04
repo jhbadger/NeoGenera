@@ -101,6 +101,43 @@ and `toothgrowth` (vitamin C and guinea-pig teeth). [load-dataset](fn:load-datas
 [describe-dataset](fn:describe-dataset) (or `:Describe Dataset iris`) explains the columns and gives the source. The values are those
 of R's `datasets` package. The walkthrough below uses all four.
 
+**SQL queries.** [sqldf](fn:sqldf) runs a SQL query on data frames and returns a new data frame, as R's `sqldf` package does. A table
+named in `FROM` is a variable that holds a data frame (in any case, and `my_data` finds `my-data`), or else a built-in dataset, so with
+`iris` in memory, or not:
+
+```
+(sqldf "SELECT * FROM iris WHERE Species = 'virginica' AND Petal.Length < 5")
+; 6 rows: the virginica flowers with short petals
+
+(sqldf "SELECT Species, COUNT(*) AS n, ROUND(AVG(Petal.Length), 2) AS mean_petal
+        FROM iris GROUP BY Species ORDER BY mean_petal DESC")
+;    Species  n mean_petal
+;  virginica 50       5.55
+; versicolor 50       4.26
+;     setosa 50       1.46
+
+(sqldf "SELECT model, mpg FROM mtcars WHERE mpg > (SELECT AVG(mpg) FROM mtcars) ORDER BY mpg DESC LIMIT 3")
+(sqldf "SELECT m.model, s.avg_mpg FROM mtcars m
+        JOIN (SELECT cyl, AVG(mpg) AS avg_mpg FROM mtcars GROUP BY cyl) s ON m.cyl = s.cyl
+        WHERE m.mpg > s.avg_mpg + 5")
+(sqldf "SELECT * FROM t WHERE x > 1" :tables (list (cons "t" some-frame)))   ; tables by name, whatever the variables
+```
+
+The dialect is SQLite's, which is what R's `sqldf` uses: `SELECT [DISTINCT]` with expressions, aliases and `*`; joins (`JOIN`, `INNER`,
+`LEFT`, `CROSS`, comma, with `ON` or `USING`) and subqueries in `FROM`; `WHERE` with `AND OR NOT IN BETWEEN LIKE IS NULL EXISTS` and
+`CASE`; `GROUP BY` and `HAVING` with `COUNT SUM TOTAL AVG MIN MAX GROUP_CONCAT MEDIAN STDDEV VARIANCE` (and `COUNT(DISTINCT x)`);
+`ORDER BY` a name, an alias, a position or an expression, with `DESC` and `NULLS FIRST/LAST`; `LIMIT` and `OFFSET`; `UNION [ALL]`,
+`INTERSECT`, `EXCEPT`; `WITH`; `CAST`; and scalar functions such as `ROUND ABS SQRT LN POWER UPPER LOWER SUBSTR TRIM REPLACE COALESCE
+IFNULL NULLIF IIF TYPEOF`. Names are not case sensitive. A name with dots, like `Petal.Length`, is an ordinary column name; a name with
+spaces or other awkward characters is quoted as `"Name"`, `` `Name` `` or `[Name]`. Missing values are SQL's `NULL`, so a comparison with
+one is neither true nor false and `WHERE` drops the row; `IS NULL` finds them, `COUNT(x)` skips them and `COUNT(*)` does not. As in
+SQLite, `7 / 2` is `3` (write `7 / 2.0` for `3.5`), text compares by its characters, `LIKE` ignores case, and a column that is neither
+grouped nor aggregated takes its value from the group's first row. A mistake is an error that says what and where:
+`syntax error near "FROM iris": unexpected FROM`. Subqueries cannot refer to columns of the query around them, and `RIGHT` and `FULL`
+joins and statements that change data (`INSERT`, `UPDATE`) are not there; use [df-add-column](fn:df-add-column) and the other `df-`
+functions for those. Equality joins run in time proportional to the table sizes; a comma join or `CROSS JOIN` builds every pair of rows
+before `WHERE` looks at them, so give a large join an `ON`.
+
 ## Distances, ordination and clustering
 
 [distance-matrix](fn:distance-matrix) gives the square matrix of distances between the rows of a data frame (its numeric columns, or
