@@ -370,9 +370,16 @@ Mines is drawn in text rather than an image, so its numbers are sharp in every t
 stacking, a combat results table, supply, fog of war and victory points for the places that matter. Play either side
 against the computer, two players at one screen, or watch the computer play itself. The first battle is **Cowpens**
 (South Carolina, 17 January 1781): Morgan's riflemen and militia fire their two volleys and fall back behind the
-Continentals on the rise while Tarleton's tired men attack, and Washington's horse waits out of sight. In kitty and
+Continentals on the rise while Tarleton's tired men attack, and Washington's horse waits out of sight. The second is
+**Nightspire**, a fantasy: men, elves and dwarves march on the Witch-King's citadel against orcs, trolls, a wyvern and the
+walking dead. Its heroes are officers, as Morgan is at Cowpens: they don't fight alone and don't count for stacking, but an
+attack made from a hero's square gains a column, a square a hero defends loses one, each turn a hero rallies a worn unit
+of their own people nearby, and a people whose hero falls attack a column worse. Three of the Dark Host's heroes are
+sorcerers, who gather power and spend it at the start of each Dark Host turn: Bolt, Raise (skeletons) and Sheep, which
+turns a regiment into a sheep until Lady Elowen sings the spell away or the sorcerer dies. At night only elves see past the
+next square. The Alliance wins at once by holding Nightspire at the end of a turn, or else by finishing 12 points ahead. In kitty and
 Ghostty the map is a picture, the counters showing NATO symbols or (`P`) little pictures: soldiers, a horse and rider, a
-cannon, a tank, a flag for a headquarters; elsewhere it is drawn in coloured text, each square four
+cannon, a tank, a flag for a headquarters, and in Nightspire heroes, wizards, trolls, a wyvern, skeletons and sheep; elsewhere it is drawn in coloured text, each square four
 cells by two (three by one when space is short), a counter showing its symbol, name and attack-defence. Every counter is in its side's colours (in Cowpens, red for the British and blue for the Americans), which a scenario sets with `:colour` and `:ink` in its `:sides`.
 
 Each turn every side moves, then fights. A square has eight neighbours; a diagonal step costs half as much again (not
@@ -409,7 +416,9 @@ edges, the units (attack, defence, movement, steps, where they start or when the
 functions: `:on-turn`, `:combat-shifts`, `:can-support`, `:victory`, `:ai-score` for the computer player and more (listed
 in `lisp/ui/87-grognard.lisp`). `:style :pictures` starts a battle with pictures rather than NATO symbols, and a unit type's
 `:picture` chooses its picture (`:infantry`, `:horse`, `:artillery`, `:armor`, `:mech`, `:recon`, `:antitank`, `:engineer`,
-`:hq`). The engine (`grognard:grog-new-engine`, `grog-move`, `grog-resolve`...) and the computer player
+`:hq`, `:archer`, `:hero`, `:wizard`, `:troll`, `:wyvern`, `:undead`, `:sheep`). A unit type that moves `:fly` crosses
+anything, water and mountains too, and the `:spot` hook says how far a unit sees (less at night).
+`lisp/ui/87-grognard-nightspire.lisp` shows heroes, spells and sudden-death victory built from hooks. The engine (`grognard:grog-new-engine`, `grog-move`, `grog-resolve`...) and the computer player
 (`grog-make-ai`, `grog-play-out`) need no window, so a battle can be balanced by playing it against itself.
 
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`

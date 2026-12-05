@@ -27,6 +27,16 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard: Nightspire, a fantasy battle.** The second scenario, after the Python Grognard's: the Alliance of men, elves and
+  dwarves against the Witch-King's horde, twelve turns of dawn, day, dusk and night on an 18 by 12 map, from Aldermere over
+  the Greywater to Nightspire, which can be attacked from only three squares. Heroes work like Morgan at Cowpens: they lead
+  attacks from their square (a column), stiffen the square they defend, rally a worn unit of their people each turn, and their
+  people lose heart if they fall. The Dark Host's sorcerers gather power for Bolt, Raise and Sheep, the last undone by Lady
+  Elowen or the sorcerer's death. Elves move freely in Silverwood and dwarves in the Ironhills; the wyvern flies; at night only
+  elves see past the next square. Computer against computer it is even (15 games in 30). New pictures for archers, heroes,
+  wizards, trolls, wyverns, skeletons and sheep (with text characters); the engine gains the `:fly` movement class and a
+  `:spot` hook; choosing a battle now opens it in its own style. Test `grognard-nightspire`.
+
 * **Grognard waits for you.** A combat phase with nothing to attack no longer ends by itself: it says so and waits for `E` or
   `[End phase]`. Each move or attack of the computer's is drawn, described in the panel and waits for a key, a click or `[Continue]`
   (in a game the computer plays against itself too); moves out of the player's sight neither show nor wait. `[Faster]`/`[Slower]` are gone.

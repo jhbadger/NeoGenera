@@ -172,7 +172,9 @@
     (:trail :name "Trail" :colour "#c8b088" :edge "#6a5438" :width 1 :cost (:foot 1 :track 1 :wheel 1))))
 
 ;;; Unit types: :symbol (the NATO symbol on the counter), :picture (what it shows in the :pictures style, if not the
-;;; picture of its symbol: :infantry :horse :artillery :armor :mech :recon :antitank :engineer :hq), :move (movement class), :zoc (NIL: no zone of control),
+;;; picture of its symbol: :infantry :horse :artillery :armor :mech :recon :antitank :engineer :hq, and for other
+;;; ages and worlds :archer :hero :wizard :troll :wyvern :undead :sheep), :move (movement class: :foot :track
+;;; :wheel, or :fly, which crosses anything), :zoc (NIL: no zone of control),
 ;;; :support (fires into fights within its range instead of attacking), :armor (gains a column attacking into open
 ;;; ground), :at (cancels that), :spot (how far it sees), :stack (how much of the stacking limit it takes), :fate
 ;;; (what the log says when it is lost).  A scenario adds or changes types with :UNIT-TYPES.
@@ -220,6 +222,7 @@
 ;;;   :ai-score (ai unit square score)     -> the computer player's score for a square, adjusted
 ;;;   :turn-name (turn)                    -> (values date time)
 ;;;   :unit-notes (e unit)                 -> lines the info panel adds about a unit (ammunition left...)
+;;;   :spot (e unit)                       -> how far the unit sees now (by default its :spot; less at night...)
 
 ;;; A scenario's :SIDES is a list of plists, one a side:
 ;;;   :id        a keyword (:br)                  :name, :adj  "British", "British"
@@ -331,6 +334,10 @@
 (defun grog-at-p (u) (grog-get u :at))
 (defun grog-stack (u) (grog-get u :stack 1))
 (defun grog-spot (u) (grog-get u :spot 2))
+
+(defun grog-spot-in (e u)
+  "How far U sees now: its :spot, or what the scenario's :spot hook says (night...)."
+  (let ((hook (grog-hook e :spot))) (if hook (funcall hook e u) (grog-spot u))))
 
 (defun grog-values (u)
   "What the counter's bottom line says: attack-defence-movement, with the range for units that fire from afar."
@@ -518,11 +525,13 @@
 ;;; ---- movement -------------------------------------------------------------------------------------------------
 
 (defun grog-enter-cost (e u a b &optional (mclass (and u (grog-move-class u))))
-  "Movement points for unit U (of MCLASS) to go from A into its neighbour B, or NIL if it can't."
+  "Movement points for unit U (of MCLASS) to go from A into its neighbour B, or NIL if it can't.  A unit of class
+:FLY goes anywhere on the map, water and mountains too, at 1 a square (1.5 diagonally), roads or no roads."
   (let ((tr (grog-terrain e b)))
-    (when (and tr (not (getf tr :impassable)))
-      (let* ((road (grog-road e a b))
+    (when (and tr (or (eq mclass :fly) (not (getf tr :impassable))))
+      (let* ((road (and (not (eq mclass :fly)) (grog-road e a b)))
              (c (and road (getf (getf (cdr (assoc road (grog-engine-road-types e))) :cost) mclass))))
+        (when (eq mclass :fly) (setq c (if (grog-diagonal-p a b) 1.5 1)))
         (unless c
           (let ((m (getf tr :move)))
             (setq c (if (%grog-has-key-p m mclass) (getf m mclass) (getf m :foot)))
@@ -928,7 +937,7 @@ the bonus (units destroyed that were worth points)."
                              (let ((los (getf (grog-terrain e (grog-unit-square u)) :los t)))
                                (dolist (v mine)
                                  (let ((d (grog-distance (grog-unit-square u) (grog-unit-square v))))
-                                   (when (or (<= d 1) (and los (<= d (grog-spot v))))
+                                   (when (or (<= d 1) (and los (<= d (grog-spot-in e v))))
                                      (setf (gethash u out) t)
                                      (return)))))))))))))
 

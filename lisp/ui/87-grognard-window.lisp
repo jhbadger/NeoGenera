@@ -326,7 +326,7 @@ panel, for a click or key (GW-WAITING), so it can be followed."
       (:style (setf (gw-style w) (if (eq (gw-current-style w) :pictures) :nato :pictures)) (game-changed w))
       (:continue (gw-continue w))
       (t (when (and (consp action) (eq (car action) :scenario))
-           (setf (gw-scenario w) (cdr action))
+           (setf (gw-scenario w) (cdr action) (gw-style w) nil)   ; each battle opens in its own style
            (game-fit-window w)
            (game-changed w))))))
 
@@ -542,6 +542,64 @@ panel, for a click or key (GW-WAITING), so it can be followed."
            (poly light 0.3 0.18 0.6 0.24 0.3 0.32)
            (disc 0.3 0.02 0.06)
            t)
+          ;; other ages and worlds
+          (:archer                           ; a bowman drawing his bow
+           (disc 0.36 0.13 0.11)
+           (poly ink 0.29 0.27 0.43 0.27 0.44 0.64 0.28 0.64)
+           (ln 0.32 0.62 0.28 1.0 0.1) (ln 0.4 0.62 0.44 1.0 0.1)
+           (ln 0.42 0.34 0.7 0.36 0.08)
+           (ln 0.64 0.0 0.76 0.18 0.06) (ln 0.76 0.18 0.8 0.38 0.06) (ln 0.8 0.38 0.76 0.58 0.06) (ln 0.76 0.58 0.64 0.76 0.06)
+           (ln 0.64 0.0 0.5 0.37 0.03 light) (ln 0.5 0.37 0.64 0.76 0.03 light)
+           t)
+          (:hero                             ; a cloaked figure, sword raised
+           (poly light 0.3 0.26 0.46 0.26 0.4 0.98 0.12 0.98)
+           (disc 0.42 0.12 0.11)
+           (poly ink 0.35 0.27 0.5 0.27 0.52 0.64 0.33 0.64)
+           (ln 0.38 0.62 0.32 1.0 0.1) (ln 0.47 0.62 0.53 1.0 0.1)
+           (ln 0.5 0.32 0.64 0.36 0.08)
+           (ln 0.62 0.42 0.84 -0.02 0.08)
+           (ln 0.56 0.32 0.72 0.42 0.06)
+           t)
+          (:wizard                           ; a pointed hat, a robe and a staff with a light on it
+           (poly ink 0.26 0.24 0.64 0.24 0.5 -0.06)
+           (disc 0.45 0.32 0.09)
+           (poly ink 0.36 0.38 0.56 0.38 0.7 1.0 0.22 1.0)
+           (ln 0.56 0.46 0.78 0.5 0.07)
+           (ln 0.8 0.1 0.8 1.0 0.06)
+           (disc 0.8 0.08 0.1 light)
+           t)
+          (:troll                            ; a great hunched brute with a club
+           (image-fill-polygon img (mapcar (lambda (p) (pt (car p) (cdr p))) (%gw-ellipse 0.44 0.52 0.24 0.3)) ink)
+           (disc 0.62 0.22 0.11)
+           (ln 0.34 0.74 0.3 1.0 0.16) (ln 0.54 0.74 0.58 1.0 0.16)
+           (ln 0.58 0.46 0.74 0.6 0.12)
+           (ln 0.74 0.66 0.92 0.02 0.16)
+           (disc 0.9 0.06 0.1)
+           t)
+          (:wyvern                           ; wings spread, the tail behind
+           (poly light 0.3 0.56 0.52 0.56 0.14 -0.02)
+           (image-fill-polygon img (mapcar (lambda (p) (pt (car p) (cdr p))) (%gw-ellipse 0.46 0.62 0.22 0.11)) ink)
+           (poly ink 0.38 0.58 0.62 0.58 0.66 -0.02)
+           (ln 0.62 0.58 0.82 0.34 0.09)
+           (poly ink 0.78 0.28 0.98 0.36 0.82 0.42)
+           (ln 0.26 0.64 0.04 0.88 0.07)
+           (ln 0.4 0.7 0.38 0.94 0.06) (ln 0.52 0.7 0.56 0.94 0.06)
+           t)
+          (:undead                           ; a skeleton with a spear
+           (disc 0.42 0.12 0.11)
+           (disc 0.39 0.1 0.03 light) (disc 0.46 0.1 0.03 light)
+           (ln 0.42 0.22 0.42 0.62 0.05)
+           (dotimes (i 3) (ln 0.34 (+ 0.32 (* i 0.09)) 0.5 (+ 0.32 (* i 0.09)) 0.04))
+           (ln 0.42 0.62 0.34 1.0 0.05) (ln 0.42 0.62 0.52 1.0 0.05)
+           (ln 0.36 0.28 0.3 0.56 0.04) (ln 0.48 0.28 0.6 0.46 0.04)
+           (ln 0.62 -0.02 0.58 0.96 0.04)
+           t)
+          (:sheep                            ; a woolly sheep, bewildered
+           (dolist (c '((0.32 0.5) (0.46 0.44) (0.6 0.5) (0.38 0.62) (0.54 0.62) (0.24 0.58) (0.66 0.6)))
+             (disc (first c) (second c) 0.17))
+           (disc 0.8 0.44 0.11 light)
+           (ln 0.3 0.7 0.3 1.0 0.07) (ln 0.42 0.72 0.42 1.0 0.07) (ln 0.54 0.72 0.54 1.0 0.07) (ln 0.64 0.7 0.64 1.0 0.07)
+           t)
           (t nil))))))
 
 (defun gw-draw-symbol (img sym x y bw bh ink)
@@ -701,7 +759,8 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 
 (defparameter *gw-text-pictures*
   '((:infantry . "♟") (:horse . "♞") (:artillery . "¤") (:armor . "■") (:mech . "▪") (:recon . "◦")
-    (:antitank . "⊥") (:engineer . "Ψ") (:hq . "♜"))
+    (:antitank . "⊥") (:engineer . "Ψ") (:hq . "♜")
+    (:archer . ")") (:hero . "♔") (:wizard . "Δ") (:troll . "Ω") (:wyvern . "Ж") (:undead . "†") (:sheep . "ω"))
   "The characters standing for the pictures in text.")
 
 (defparameter *gw-text-symbols*

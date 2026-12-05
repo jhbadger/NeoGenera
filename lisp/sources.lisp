@@ -76,6 +76,7 @@
     "lisp/ui/87-grognard.lisp"
     "lisp/ui/87-grognard-window.lisp"
     "lisp/ui/87-grognard-cowpens.lisp"
+    "lisp/ui/87-grognard-nightspire.lisp"
     "lisp/ui/88-window-demonstrations.lisp"
     "lisp/pascal/00-lexer.lisp"
     "lisp/pascal/10-parser.lisp"
