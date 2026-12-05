@@ -258,6 +258,7 @@ def games_session():
     s.send(":games grognard\r")
     check("Grognard opens on its choice of battle", s.wait_for("Grognard: battles on squares") and s.wait_for("[Cowpens]"))
     check("Nightspire is on the list of battles", s.term.has("[Nightspire]"))
+    check("Pickett's Charge is on the list of battles", s.term.has("[Pickett's Charge]"))
     sent = len([a for a in s.term.apcs if a.startswith("Ga=T")])
     s.send("1")                                       # play the British: the computer moves the Americans first
     end = time.time() + 60                            # its moves in sight of the British wait for a key

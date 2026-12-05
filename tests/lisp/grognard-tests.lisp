@@ -194,6 +194,7 @@
         (is (screen-has wm "Choose a battle"))
         ;; Nightspire: chosen, watched for a while, its map drawn as a picture
         (is (screen-has wm "[Nightspire]"))
+        (is (screen-has wm "[Pickett's Charge]"))
         (game-action w (cons :scenario (grog-find-scenario 'nightspire)))
         (wm-draw wm)
         (is (screen-has wm "Witch-King"))
@@ -281,4 +282,50 @@
   (let* ((e (grog-new-engine 'nightspire)) (ais (list (grog-make-ai e :al) (grog-make-ai e :dh))))
     (is (member (grog-play-out e ais) '(:al :dh)))
     (is (grog-engine-over e))
+    (is (search "victory" (grog-engine-result e)))))
+
+(deftest grognard-pickett
+  (let ((e (grog-new-engine 'pickett)))
+    (flet ((u (id) (grog-unit e id))
+           (shift (o name) (find name (getf o :shifts) :key #'cdr :test #'string=)))
+      (is (eq :cs (grog-side e)))
+      (is-equal "2:00 PM" (nth-value 1 (pickett-turn-name 1)))
+      (is-equal "4:15 PM" (nth-value 1 (pickett-turn-name 10)))
+      ;; the stone wall, with its angle, as edges of the squares behind it
+      (is (member '(:wall . :n) (grog-edges e 1306) :test #'equal))
+      (is (grog-across-p e 1206 1306 :wall))              ; from the west
+      (is (grog-across-p e 1305 1306 :wall))              ; into the Angle from the north
+      (is (grog-across-p e 1205 1306 :wall))              ; and diagonally
+      (is (not (grog-across-p e 1406 1306 :wall)))        ; from behind it
+      (is (not (grog-across-p e 1305 1306 :fence)))
+      ;; the fences along the Emmitsburg Road cost a point to cross it, but not along it
+      (let* ((r (find-if (lambda (r) (let ((n (+ r 100)))
+                                       (and (%pickett-east-p n) (grog-on-map-p e n) (not (grog-road e r n))
+                                            (not (getf (grog-terrain e n) :impassable)))))
+                         *pickett-road*))
+             (n (+ r 100)) (base (getf (getf (grog-terrain e n) :move) :foot)))
+        (is-equal (+ 1 base) (grog-enter-cost e (u :kemper) r n))
+        (is (not (%pickett-east-p (- r 100))))
+        (is-equal (getf (getf (grog-terrain e r) :move) :foot) (grog-enter-cost e (u :kemper) (- r 100) r)))
+      ;; the infantry wait in the woods for the cannonade; the guns don't
+      (is (grog-held-p e (u :kemper)))
+      (is (not (grog-held-p e (u :alex1))))
+      (is (= 0 (hash-table-count (grog-reachable e (u :kemper)))))
+      ;; the wall and canister in an assault; range in a bombardment
+      (setf (grog-unit-square (u :kemper)) 1206)
+      (grog-changed e)
+      (is (shift (grog-odds e 1306 (list (u :kemper))) "the stone wall"))
+      (is (null (shift (grog-odds e 1306 (list (u :kemper))) "canister")))
+      (is (shift (grog-odds e 1307 (list (u :kemper))) "canister"))
+      (is (equal '(-3 . "long range") (shift (grog-odds e 1306 nil (list (u :alex1))) "long range")))
+      ;; one defending battery fires back
+      (is-equal 1 (length (getf (grog-odds e 1306 (list (u :kemper))) :backing)))
+      ;; after the cannonade the Confederate guns fire every other turn
+      (is (grog-can-support-p e (u :alex1)))
+      (setf (grog-engine-turn e) 3)
+      (is (not (eq (pickett-short-p e (u :alex1)) (progn (setf (grog-engine-turn e) 4) (pickett-short-p e (u :alex1))))))
+      (is (search "ammunition" (format nil "~{~A~}" (pickett-unit-notes e (u :alex1)))))))
+  ;; computer against computer, to the end
+  (let* ((e (grog-new-engine 'pickett)) (ais (list (grog-make-ai e :cs) (grog-make-ai e :us))))
+    (is (member (grog-play-out e ais) '(:cs :us)))
     (is (search "victory" (grog-engine-result e)))))

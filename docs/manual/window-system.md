@@ -371,6 +371,11 @@ stacking, a combat results table, supply, fog of war and victory points for the 
 against the computer, two players at one screen, or watch the computer play itself. The first battle is **Cowpens**
 (South Carolina, 17 January 1781): Morgan's riflemen and militia fire their two volleys and fall back behind the
 Continentals on the rise while Tarleton's tired men attack, and Washington's horse waits out of sight. The second is
+**Pickett's Charge** (Gettysburg, 3 July 1863): for two turns the Confederate guns try to silence the Union batteries on
+Cemetery Ridge while the infantry wait in the woods; then three divisions cross the open fields, climb the fences along
+the Emmitsburg Road and go at the copse of trees behind the stone wall. An attack made only across the wall costs a column,
+canister from a battery in the square attacked another, and after the cannonade the Confederate guns, short of ammunition,
+fire every other turn. The Confederates must finish 2 points ahead. The third is
 **Nightspire**, a fantasy: men, elves and dwarves march on the Witch-King's citadel against orcs, trolls, a wyvern and the
 walking dead. Its heroes are officers, as Morgan is at Cowpens: they don't fight alone and don't count for stacking, but an
 attack made from a hero's square gains a column, a square a hero defends loses one, each turn a hero rallies a worn unit
@@ -419,7 +424,10 @@ in `lisp/ui/87-grognard.lisp`). `:style :pictures` starts a battle with pictures
 `:picture` chooses its picture (`:infantry`, `:horse`, `:artillery`, `:armor`, `:mech`, `:recon`, `:antitank`, `:engineer`,
 `:hq`, `:archer`, `:hero`, `:wizard`, `:troll`, `:wyvern`, `:undead`, `:sheep`). A unit type that moves `:fly` crosses
 anything, water and mountains too, and the `:spot` hook says how far a unit sees (less at night).
-`lisp/ui/87-grognard-nightspire.lisp` shows heroes, spells and sudden-death victory built from hooks. The engine (`grognard:grog-new-engine`, `grog-move`, `grog-resolve`...) and the computer player
+`lisp/ui/87-grognard-nightspire.lisp` shows heroes, spells and sudden-death victory built from hooks. `:edges` puts walls
+and fences along the sides of squares, as `(:wall "1306" :n :w)`; they are drawn on the map (in text, a bar at a square's
+west or east side), and `grog-across-p` tells a hook whether a step or an attack crosses one
+(`lisp/ui/87-grognard-pickett.lisp` makes the stone wall cost a column). The engine (`grognard:grog-new-engine`, `grog-move`, `grog-resolve`...) and the computer player
 (`grog-make-ai`, `grog-play-out`) need no window, so a battle can be balanced by playing it against itself.
 
 A new game is a subclass of `game-window`: `game-layout` says where its images ("views") go in the window, `game-render`

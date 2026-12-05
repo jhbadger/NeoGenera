@@ -27,6 +27,15 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard: Pickett's Charge.** A third battle, after the Python Grognard's: Gettysburg, 3 July 1863, ten turns of
+  fifteen minutes. The cannonade first, the Confederate infantry held in the woods for two turns; then Pickett's, Pettigrew's
+  and Trimble's brigades across the fields, over the fences along the Emmitsburg Road (a point to cross) and up to the stone
+  wall and its Angle (a column, if every attacker comes over it), into canister (another) and the guns of the II Corps, with
+  Union help arriving from turn 4. The Confederate guns, short of ammunition, fire every other turn once the infantry go. Its
+  own bloodier combat table. The Confederates must finish 2 ahead: computer against computer the Union holds 27 games in 40.
+  The engine gains `:edges`, walls and fences along the sides of squares, drawn on the map (in text, a bar at a square's west
+  or east side) and named on the mouse line, with `grog-across-p` for hooks. Test `grognard-pickett`.
+
 * **Grognard: look at any unit with a click.** A click (or a touch, or Enter on the cursor) on a square that isn't a move or an
   attack shows its unit's strengths beside the map, the enemy's included; a second click shows the next unit in the stack. Before,
   only hovering the mouse did, so a touch screen could not see enemy strengths. A planned attack now lists the defenders too.

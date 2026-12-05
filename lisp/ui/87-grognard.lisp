@@ -167,6 +167,14 @@
     (#\m . :marsh) (#\t . :town) (#\C . :city) (#\~ . :water) (#\Space . nil))
   "Map characters -> terrain (NIL: off the map).  A scenario adds its own with :LEGEND.")
 
+;;; Edges: a scenario's :EDGES lists walls and fences along the sides of squares, each (kind square side...), the
+;;; sides :n :e :s :w; for example (:wall "1306" :n :w).  The engine only records them: GROG-ACROSS-P says whether
+;;; a step or an attack from one square to its neighbour crosses one, for a scenario's hooks to give it a meaning
+;;; (a column in combat, a point to climb).  The window draws them.
+(defparameter *grog-edge-types*
+  '((:wall :name "Stone wall" :colour "#d4ccb8" :edge "#5a544a")
+    (:fence :name "Fence" :colour "#9a7448" :edge "#4a3420")))
+
 (defparameter *grog-road-types*
   '((:road :name "Road" :colour "#d8c8a0" :edge "#4a3a28" :width 2 :cost (:foot 0.5 :track 0.5 :wheel 0.5))
     (:trail :name "Trail" :colour "#c8b088" :edge "#6a5438" :width 1 :cost (:foot 1 :track 1 :wheel 1))))
@@ -233,7 +241,7 @@
 
 (defstruct grog-scenario
   id title subtitle intro sides order (turns 10) (stack 2) fog (defensive-fire 2) (step-vp 0)
-  legend terrain map roads labels objectives supply unit-types units help hooks (crt nil) (style :nato))
+  legend terrain map roads labels objectives supply unit-types units help hooks (crt nil) (style :nato) edges)
 
 (defvar *grog-scenarios* nil "Scenarios, in the order they were defined.")
 
@@ -350,7 +358,7 @@
 ;;; ---- the engine -----------------------------------------------------------------------------------------------
 
 (defstruct grog-engine
-  scenario cols rows terrain tdefs roads road-types objectives labels units unit-table types legend
+  scenario cols rows terrain tdefs roads road-types objectives labels units unit-table types legend edges
   (turn 1) (active 0) (phase :move) control lost bonus log over winner result hit flags cache rng events)
 
 (defun grog-hook (e key) (getf (grog-scenario-hooks (grog-engine-scenario e)) key))
@@ -398,6 +406,11 @@
       (let* ((pts (mapcar #'grog-parse (cdr rd))) (path (list (car pts))))
         (dolist (p (cdr pts)) (setq path (append path (cdr (grog-line (car (last path)) p)))))
         (loop for (a b) on path while b do (setf (gethash (%grog-road-key a b) (grog-engine-roads e)) (car rd)))))
+    ;; edges: walls and fences along the sides of squares
+    (setf (grog-engine-edges e) (make-hash-table))
+    (dolist (ed (grog-scenario-edges sc))
+      (destructuring-bind (kind square &rest sides) ed
+        (dolist (side sides) (push (cons kind side) (gethash (grog-parse square) (grog-engine-edges e))))))
     (setf (grog-engine-labels e) (mapcar (lambda (l) (cons (grog-parse (car l)) (cdr l))) (grog-scenario-labels sc)))
     (dolist (o (grog-scenario-objectives sc))
       (let ((s (grog-parse (car o))) (spec (cdr o)))
@@ -466,6 +479,19 @@
 (defun grog-road (e a b) (gethash (%grog-road-key a b) (grog-engine-roads e)))
 (defun grog-has-road-p (e square) (some (lambda (n) (grog-road e square n)) (grog-neighbours square)))
 (defun grog-objective (e square) (gethash square (grog-engine-objectives e)))
+
+(defun grog-edges (e square)
+  "The walls and fences along SQUARE's sides: a list of (kind . side)."
+  (gethash square (grog-engine-edges e)))
+
+(defun grog-across-p (e from to &optional kind)
+  "Whether going from FROM to its neighbour TO crosses an edge (of KIND, if given): one along TO's side facing FROM,
+or FROM's side facing TO.  A diagonal step faces two sides of each."
+  (let ((dc (- (grog-col to) (grog-col from))) (dr (- (grog-row to) (grog-row from))))
+    (flet ((faces (square sides)
+             (some (lambda (ed) (and (or (null kind) (eq (car ed) kind)) (member (cdr ed) sides))) (grog-edges e square))))
+      (or (faces to (append (cond ((> dc 0) '(:w)) ((< dc 0) '(:e))) (cond ((> dr 0) '(:n)) ((< dr 0) '(:s)))))
+          (faces from (append (cond ((> dc 0) '(:e)) ((< dc 0) '(:w))) (cond ((> dr 0) '(:s)) ((< dr 0) '(:n)))))))))
 (defun grog-control (e square) (gethash square (grog-engine-control e)))
 
 (defun grog-place (e square)

@@ -383,9 +383,14 @@ panel, for a click or key (GW-WAITING), so it can be followed."
   "What the mouse line says about square SQ."
   (let* ((e (gw-engine w)) (tr (grog-terrain e square)) (o (grog-objective e square))
          (units (gw-shown-units w square))
-         (text (format nil "~A~@[ ~A~]: ~A~@[; ~A~]~{, ~A~}" (grog-square-name square)
+         (text (format nil "~A~@[ ~A~]: ~A~@[ (~A)~]~@[; ~A~]~{, ~A~}" (grog-square-name square)
                        (let ((p (grog-place e square))) (and (string/= p (grog-square-name square)) p))
                        (getf tr :name)
+                       (let ((eds (grog-edges e square)))
+                         (and eds (format nil "~{~A~^, ~}"
+                                          (mapcar (lambda (ed) (format nil "~(~A~) on the ~A" (getf (cdr (assoc (car ed) *grog-edge-types*)) :name)
+                                                                       (ecase (cdr ed) (:n "north") (:s "south") (:e "east") (:w "west"))))
+                                                  eds))))
                        (and o (format nil "~A ~D VP" (grog-side-name e (grog-control e square)) (getf o :vp)))
                        (mapcar (lambda (u) (format nil "~A ~A" (grog-unit-name u) (grog-values u))) units))))
     (cond ((not (gw-human-turn-p w)) text)
@@ -727,6 +732,20 @@ panel, for a click or key (GW-WAITING), so it can be followed."
                        (image-disc img (cx a) (cy a) (/ wd 2.0) (grog-colour (getf rt :colour)))
                        (image-disc img (cx b) (cy b) (/ wd 2.0) (grog-colour (getf rt :colour)))))
                    (grog-engine-roads e))
+          ;; walls and fences along the sides of squares
+          (maphash (lambda (square eds)
+                     (dolist (ed eds)
+                       (let* ((et (cdr (assoc (car ed) *grog-edge-types*))) (th (max 2 (floor m 9)))
+                              (x0 (sx square)) (y0 (sy square)) (x1 (+ (sx square) (sw square))) (y1 (+ (sy square) (sh square))))
+                         (multiple-value-bind (ax ay bx by)
+                             (ecase (cdr ed) (:n (values x0 y0 x1 y0)) (:s (values x0 y1 x1 y1)) (:w (values x0 y0 x0 y1)) (:e (values x1 y0 x1 y1)))
+                           (image-line img ax ay bx by (grog-colour (getf et :edge)) (+ th 2))
+                           (image-line img ax ay bx by (grog-colour (getf et :colour)) th)
+                           ;; the stones
+                           (loop for i from 1 below 6
+                                 do (image-disc img (+ ax (* i (/ (- bx ax) 6.0))) (+ ay (* i (/ (- by ay) 6.0))) (/ th 4.0)
+                                                (grog-colour (getf et :edge))))))))
+                   (grog-engine-edges e))
           ;; where the chosen unit can go
           (when (gw-reach w)
             (maphash (lambda (square v) (declare (ignore v))
@@ -869,7 +888,14 @@ panel, for a click or key (GW-WAITING), so it can be followed."
           (if (grog-on-map-p e square)
               (multiple-value-bind (lines fg bg attr) (gw-square-text w square sw sh)
                 (loop for line in lines for k from 0
-                      do (game-text screen (+ iy (* r sh) k) (+ ix (* c sw)) line fg bg attr (+ ix (* ncols sw)))))
+                      do (game-text screen (+ iy (* r sh) k) (+ ix (* c sw)) line fg bg attr (+ ix (* ncols sw))))
+                ;; a wall or fence along the west or east side: a bar at that edge of the square
+                (dolist (ed (grog-edges e square))
+                  (when (member (cdr ed) '(:w :e))
+                    (let ((col (+ ix (* c sw) (if (eq (cdr ed) :w) 0 (- sw 1))))
+                          (ink (grog-colour (getf (cdr (assoc (car ed) *grog-edge-types*)) :colour))))
+                      (dotimes (k sh)
+                        (game-text screen (+ iy (* r sh) k) col (if (eq (cdr ed) :w) "▌" "▐") ink bg +bold+ (+ ix (* ncols sw))))))))
               (dotimes (k sh) (game-text screen (+ iy (* r sh) k) (+ ix (* c sw)) (make-string sw :initial-element #\Space)
                                          (tc :fg) (tc :bg) 0 (+ ix (* ncols sw))))))))
     (* ncols sw)))
