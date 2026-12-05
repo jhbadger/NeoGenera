@@ -85,8 +85,12 @@ as the cell's options say (see NB-CELL-RESULTS)."
     (nreverse nodes)))
 
 (defparameter *notebook-html-style*
+  ;; Code is wrapped, never cut off or hidden behind a scrollbar, so the page alone is enough to repeat the analysis: the browser wraps
+  ;; it only on screen, and copied text keeps the original lines.  Results (wide tables) keep their columns and scroll, except in print.
   "pre.cell{background:#f6f6f0;border-left:4px solid #5b7fa6}pre.output{background:#fff;border-left:4px solid #bbb;color:#333;margin-top:-.4em}
 pre.cell,pre.output{padding:.6em .8em;overflow-x:auto}.lang{font:75% sans-serif;color:#668;margin:1em 0 0}
+body{max-width:60em}pre.cell{white-space:pre-wrap;overflow-wrap:anywhere}
+@media print{body{max-width:none}pre.cell,pre.output{white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}}
 .figure{display:flex;align-items:flex-start;margin:.4em 0}.figure img{display:block;max-width:100%}
 pre.axis{margin:0;padding:0 .4em;background:none;border:0;font-size:12px;text-align:right}")
 
@@ -142,12 +146,16 @@ results are read from, if they are not in memory); the pictures are embedded in 
             (apply #'%string-concat (mapcar #'%nb-node-html (notebook->nodes cells))))))
 
 (defun %nb-pdf-pieces (line width)
-  "LINE cut into pieces of at most WIDTH characters (a PDF page has no room for a longer line of code or output)."
+  "LINE cut into pieces of at most WIDTH characters (a PDF page has no room for a longer line of code or output).  A line is broken
+after a space when there is one in the second half of the piece, so a word or a symbol (df-col) is not split and the code read from
+the page still means what it did; only a run of more than WIDTH / 2 characters without a space is cut where it must be."
   (if (<= (length line) width)
       (list line)
-      (let ((pieces nil) (pos 0))
-        (loop (when (>= pos (length line)) (return))
-              (let ((end (min (length line) (+ pos width))))
+      (let ((pieces nil) (pos 0) (n (length line)))
+        (loop (when (>= pos n) (return))
+              (let* ((end (min n (+ pos width)))
+                     (sp (and (< end n) (position #\Space line :start (+ pos (floor width 2)) :end end :from-end t)))
+                     (end (if sp (+ sp 1) end)))
                 (setq pieces (cons (subseq line pos end) pieces) pos end)))
         (nreverse pieces))))
 

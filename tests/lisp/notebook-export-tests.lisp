@@ -40,7 +40,21 @@
     (is (search "<p class=\"lang\">c</p>" html))
     (is (search "<pre class=\"output\"><code>=&gt; 42 &lt; 43</code></pre>" html))
     (is (< (search "(defun twice" html) (search "More text" html) (search "(twice 21" html)))
-    (is (not (search "```" html)))))
+    (is (not (search "```" html))))
+  ;; a long line of code is in the page whole and wraps on screen and in print, never cut off or hidden behind a scrollbar
+  (let* ((long (format nil "(list ~{~A~^ ~})" (loop for i below 60 collect (format nil "item-~D" i))))
+         (html (notebook->html (parse-notebook (format nil "# L~%~%```lisp~%~A~%```~%" long)))))
+    (is (search (html-escape long) html))
+    (is (search "pre.cell{white-space:pre-wrap" html))
+    (is (search "@media print" html)))
+  ;; the PDF breaks long lines after a space, so no symbol is split, and loses nothing
+  (let* ((long (format nil "(list ~{~A~^ ~})" (loop for i below 40 collect (format nil "item-~D" i))))
+         (pieces (%nb-pdf-pieces long 86)))
+    (is (> (length pieces) 1))
+    (is (every (lambda (p) (<= (length p) 86)) pieces))
+    (is-equal long (apply #'%string-concat pieces))
+    (is (every (lambda (p) (char= #\Space (char p (1- (length p))))) (butlast pieces))))
+  (is-equal '("aaaa" "aaaa" "aa") (%nb-pdf-pieces "aaaaaaaaaa" 4)))
 
 (deftest notebook-pdf-export
   (let* ((cells (parse-notebook *nbe-sample*)) (path "/tmp/ng-notebook-export-test.pdf"))
