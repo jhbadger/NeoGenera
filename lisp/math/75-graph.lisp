@@ -5,7 +5,7 @@
 ;;;; the margins around the plot, drawn from outlines of Liberation Sans as in the grammar of graphics), so that it is one self-contained
 ;;;; image wherever it goes: the screen, a saved notebook, an HTML page or a PDF.  In the window system on a terminal that shows images (kitty,
 ;;;; Ghostty: see DETECT-GRAPHICS) a graph returned to the Listener, or shown with SHOW-PLOT, is drawn as that
-;;;; picture; everywhere else it prints as the corresponding text plot (PLOT-SCATTER, ...), so the same code
+;;;; picture, and so is one returned to the line Listener in kitty, Ghostty or a Sixel terminal (%LINE-PICTURE); everywhere else it prints as the corresponding text plot (PLOT-SCATTER, ...), so the same code
 ;;;; works on any terminal.
 
 (in-package :cl)
@@ -15,10 +15,9 @@
 ;;; COLS and ROWS are the cells the whole picture covers, margins included; PCOLS and PROWS those of the plot inside it.
 ;;; TEST is the result (an HTEST) of the test whose p-value the picture shows, if any.
 
-(defmethod print-object ((g graph) stream)
-  (if (and (%stream-terminal-p stream) (%line-graphics))
-      (draw-image (graph-image g) :stream stream :cols (graph-cols g) :rows (graph-rows g))
-      (write-string (graph-text g) stream)))
+(defmethod print-object ((g graph) stream) (write-string (graph-text g) stream))
+
+(defmethod %line-picture ((g graph)) (values (graph-image g) (graph-cols g) (graph-rows g)))
 
 (defparameter *graph-colors* (list (rgb 31 119 180) (rgb 255 127 14) (rgb 44 160 44) (rgb 214 39 40) (rgb 148 103 189))
   "Colours of the data series of graphs, in order.")

@@ -27,7 +27,10 @@
 (defun %print-values (vals)
   (if (null vals)
       (format t "~&; No values~%")
-      (dolist (v vals) (format t "~&~S~%" v))))
+      (dolist (v vals)
+        ;; pictures (images, graphs, ggplots) are drawn at the cursor where the terminal shows images (20-present.lisp)
+        (unless (and (fboundp '%draw-picture-value) (funcall '%draw-picture-value v))
+          (format t "~&~S~%" v)))))
 
 (defun %listener-command (cmd)
   (case cmd

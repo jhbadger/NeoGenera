@@ -228,6 +228,19 @@ streams it is printed."
 
 (defmethod present-graphically ((object image) stream) (draw-image object :stream stream) t)
 
+(defgeneric %line-picture (object)
+  (:documentation "The picture the line Listener draws OBJECT as, as (values image cols rows), or NIL when it is printed."))
+(defmethod %line-picture ((object t)) nil)
+(defmethod %line-picture ((object image)) (values object nil nil))
+
+(defun %draw-picture-value (value)
+  "In the line Listener on a terminal that shows images (see %LINE-GRAPHICS), draw VALUE at the cursor when it is a
+picture (an image, a graph, a ggplot) and return true.  The Listener asks this before printing a value, because
+PRINT-OBJECT writes to a string and so cannot draw."
+  (when (and (%stream-terminal-p *standard-output*) (%line-graphics))
+    (multiple-value-bind (image cols rows) (%line-picture value)
+      (when image (draw-image image :stream *standard-output* :cols cols :rows rows) t))))
+
 (defun draw-image-row (stream image row cols rows)
   "Write row ROW of IMAGE shown on COLS x ROWS cells to the pane STREAM, at the current column (no newline)."
   (ob-write (pane-stream-obuf stream) (%image-row-text cols) (list :image (image-placement-key image cols rows) row) (pane-stream-pres stream)))

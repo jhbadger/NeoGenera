@@ -249,7 +249,15 @@
   (is (not (%termux-sixel-p nil)))
   (unless (getenv "NG_GRAPHICS")
     (let ((*graphics-preference* :sixel)) (is-equal :sixel (%line-graphics)) (is (null (detect-graphics))))
-    (let ((*graphics-preference* :off)) (is (null (%line-graphics))))))
+    (let ((*graphics-preference* :off)) (is (null (%line-graphics)))))
+  ;; the line Listener draws returned pictures (PRINT-OBJECT writes to a string, so it cannot)
+  (let ((img (make-image 4 4)) (g (graph-function #'sin 0 10)))
+    (is (eq img (%line-picture img)))
+    (multiple-value-bind (i c r) (%line-picture g)
+      (is (eq i (graph-image g))) (is-equal (graph-cols g) c) (is-equal (graph-rows g) r))
+    (is (null (%line-picture 42)))
+    (is (null (%draw-picture-value img)))                          ; no terminal here
+    (is (search "-1.00" (prin1-to-string g)))))                   ; printed, a graph is still its text plot
 
 ;;; ---- palette images and the demos --------------------------------------------------------------------------
 

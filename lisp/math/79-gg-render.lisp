@@ -631,9 +631,10 @@ size, 640 x 420) times SCALE.  Returns PATH."
     path))
 
 (defmethod print-object ((p ggplot) stream)
-  (if (and (cl::%stream-terminal-p stream) (cl::%line-graphics))
-      (let ((g (gg-render p))) (draw-image (graph-image g) :stream stream :cols (graph-cols g) :rows (graph-rows g)))
-      (format stream "#<GGPLOT ~D layer~:P>" (length (ggplot-layers p)))))
+  (format stream "#<GGPLOT ~D layer~:P>" (length (ggplot-layers p))))
+
+(defmethod cl::%line-picture ((p ggplot))
+  (let ((g (gg-render p))) (values (graph-image g) (graph-cols g) (graph-rows g))))
 
 (defmethod present-graphically ((p ggplot) stream)
   (let ((g (gg-render p))) (draw-image (graph-image g) :stream stream :cols (graph-cols g) :rows (graph-rows g)) t))

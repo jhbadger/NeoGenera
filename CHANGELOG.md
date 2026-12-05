@@ -7,6 +7,8 @@
   `NG_GRAPHICS=sixel` or `:set graphics sixel`) they are now drawn at the cursor with Sixel, scaled to the cells they cover and reduced to at
   most 256 colours (median cut). The `graphics` setting now also applies to the line-mode Listener (`off` turns its pictures off). New primitives
   `%sixel-encode`, `%term-sixel-inline` and `%term-cell-pixels`. The window system still uses half blocks outside kitty and Ghostty.
+  This also fixes graphs and ggplots returned to the line-mode Listener in kitty and Ghostty, which printed as text: their `print-object` tested for the
+  terminal, but the printer always hands it a string stream. The Listener now draws returned pictures itself (`%line-picture`, `%draw-picture-value`).
 
 * **Notebook exports never hide code.** In the HTML export a code line longer than the 46em column ran off to the right, behind a scrollbar macOS hides, and was cut off
   when the page was printed; code cells now wrap (`white-space:pre-wrap`; copied text keeps the original lines), notebook pages are wider (60em), and in print results wrap too.
