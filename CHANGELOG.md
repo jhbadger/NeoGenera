@@ -5,6 +5,8 @@
 * **Notebook exports never hide code.** In the HTML export a code line longer than the 46em column ran off to the right, behind a scrollbar macOS hides, and was cut off
   when the page was printed; code cells now wrap (`white-space:pre-wrap`; copied text keeps the original lines), notebook pages are wider (60em), and in print results wrap too.
   The PDF export, which wrapped long lines at exactly 86 characters and so could split a symbol such as `df-col` in two, now breaks after a space where it can.
+  In PDFs (notebooks and the manual), text after a picture whose scaled height was not a whole number of points was positioned at a fraction such as `7509/19`, which PDF
+  readers reject, so those lines were piled up, overlapping, at the foot of the page; positions are now whole points.
 
 * **Plot fixes found by a notebook analysis.** Faceted histograms and densities with free x scales (`facet-wrap ... :scales :free` or `:free-x`) were binned over the range of all
   the panels' data, so a panel with a narrow range got one or two wide bars; they are now binned per panel, as in ggplot2 (fixed scales still share their bins). `run-notebook` saved
