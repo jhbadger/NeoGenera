@@ -27,6 +27,10 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard waits for you.** A combat phase with nothing to attack no longer ends by itself: it says so and waits for `E` or
+  `[End phase]`. Each move or attack of the computer's is drawn, described in the panel and waits for a key, a click or `[Continue]`
+  (in a game the computer plays against itself too); moves out of the player's sight neither show nor wait. `[Faster]`/`[Slower]` are gone.
+
 * **Grognard has its own package.** The wargame's engine, window and Cowpens scenario (`lisp/ui/87-grognard*.lisp`) are compiled in a package `GROGNARD`, so
   its few hundred internal names no longer sit in the general `CL` namespace (they had the prefix `gg-`, which also clashed in spirit with the grammar of graphics,
   and a bare `getf-p`). They are now `grog-...`, `gw-...` and `cowpens-...` inside `GROGNARD`. Exported for scenario authors and programs that play a battle:

@@ -26,12 +26,13 @@
    (guns :initform nil :accessor gw-support)
    (advance :initform nil :accessor gw-advance)          ; a fight won: may advance
    (last :initform nil :accessor gw-last)                ; the last move or fight, for the picture
+   (waiting :initform nil :accessor gw-waiting)          ; what the computer just did, shown until a click or key
    (cursor :initform nil :accessor gw-cursor)
    (show-cursor :initform nil :accessor gw-show-cursor)
    (hover :initform nil :accessor gw-hover)              ; the square under the mouse
    (view :initform (list 0 0) :accessor gw-view)         ; the first column and row shown in text
    (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
-   (speed :initform 160 :accessor gw-speed)              ; milliseconds per computer action
+   (speed :initform 160 :accessor gw-speed)              ; milliseconds between computer actions not waited on
    (help-page :initform 0 :accessor gw-help-page)
    (style :initform nil :accessor gw-style)
    ;; the log: how many lines it is scrolled back from the newest, and its size when last drawn
@@ -65,7 +66,7 @@
   (let ((e (grog-new-engine (gw-scenario w))))
     (setf (gw-engine w) e (gw-humans w) humans
           (gw-ais w) (mapcar (lambda (s) (grog-make-ai e s)) (remove-if (lambda (s) (member s humans)) (grog-side-ids e)))
-          (gw-state w) :play (gw-last w) nil (gw-log-back w) 0 (gw-log-lines w) 0 (gw-cursor w) nil (gw-view w) (list 0 0))
+          (gw-state w) :play (gw-last w) nil (gw-waiting w) nil (gw-log-back w) 0 (gw-log-lines w) 0 (gw-cursor w) nil (gw-view w) (list 0 0))
     (gw-clear w)
     (gw-after-change w)
     (game-changed w)))
@@ -91,12 +92,13 @@ when the computer plays both sides or the game is over."
     (remove-if-not (lambda (u) (grog-sees-p e v u)) (grog-at e square))))
 
 (defun gw-after-change (w)
-  "After a phase ends: a person's combat phase with nothing to attack ends by itself."
+  "After a phase ends: the computer's last move stops being shown once a person is playing.  (A person's combat
+phase with nothing to attack waits for them to end it: the panel says so.)"
+  (when (gw-human-turn-p w) (setf (gw-last w) nil)))
+
+(defun gw-nothing-to-attack-p (w)
   (let ((e (gw-engine w)))
-    (loop while (and (gw-human-turn-p w) (eq (grog-engine-phase e) :combat) (null (grog-targets e)) (null (gw-advance w)))
-          do (grog-say e "No attacks possible.")
-             (grog-end-phase e))
-    (when (gw-human-turn-p w) (setf (gw-last w) nil))))
+    (and (gw-human-turn-p w) (eq (grog-engine-phase e) :combat) (null (grog-targets e)) (null (gw-advance w)))))
 
 (defun gw-end-phase (w)
   (when (and (gw-human-turn-p w) (null (gw-advance w)))
@@ -185,15 +187,32 @@ when the computer plays both sides or the game is over."
       (game-changed w))))
 
 (defun gw-computer-step (w)
-  "The computer side whose turn it is does one thing."
+  "The computer side whose turn it is does one thing.  A move or attack the viewer can see waits, described in the
+panel, for a click or key (GW-WAITING), so it can be followed."
   (let* ((e (gw-engine w)) (ai (find (grog-side e) (gw-ais w) :key #'grog-ai-side)))
     (when ai
-      (let ((a (grog-ai-act ai)))
-        (setf (gw-last w) (case (car a)
-                            (:move (list :move (%gw-last-path e (second a))))
-                            (:attack (list :fight (second a)))
-                            (t (gw-last w))))
+      (let* ((v (gw-viewer w)) (before (length (grog-engine-log e)))
+             (seen (grog-visible e v))      ; who could be seen before: a table kept as it was, or :ALL
+             (a (grog-ai-act ai))
+             (news (reverse (subseq (grog-engine-log e) 0 (max 0 (- (length (grog-engine-log e)) before))))))
+        (case (car a)
+          (:move (let* ((u (second a)) (path (%gw-last-path e u)))
+                   ;; a move out of the viewer's sight both ways is neither shown nor waited on
+                   (if (or (eq seen :all) (gethash u seen) (grog-sees-p e v u))
+                       (setf (gw-last w) (list :move path)
+                             (gw-waiting w) (cons (format nil "~A moves to ~A." (grog-unit-long u) (grog-place e (third a))) news))
+                       (setf (gw-last w) nil))))
+          (:attack (setf (gw-last w) (list :fight (second a))
+                         (gw-waiting w) (cons (format nil "~A attack ~A." (grog-side-name e (grog-side e)) (grog-place e (second a)))
+                                              news))))
         (gw-after-change w)))))
+
+(defun gw-continue (w)
+  "Go on after a computer move shown and waited on."
+  (when (gw-waiting w)
+    (setf (gw-waiting w) nil)
+    (game-changed w)
+    t))
 
 (defun %gw-last-path (e u)
   "The path of U's last move, from the events."
@@ -222,10 +241,10 @@ when the computer plays both sides or the game is over."
 
 (defmethod game-interval ((w grognard))
   (let ((e (gw-engine w)))
-    (and (eq (gw-state w) :play) e (not (grog-engine-over e)) (not (gw-human-turn-p w)) (gw-speed w))))
+    (and (eq (gw-state w) :play) e (not (grog-engine-over e)) (not (gw-human-turn-p w)) (null (gw-waiting w)) (gw-speed w))))
 
 (defmethod game-tick ((w grognard))
-  (when (and (gw-engine w) (not (gw-human-turn-p w))) (gw-computer-step w) t))
+  (when (and (gw-engine w) (not (gw-human-turn-p w)) (null (gw-waiting w))) (gw-computer-step w) t))
 
 ;;; ---- input ----------------------------------------------------------------------------------------------------
 
@@ -252,7 +271,17 @@ when the computer plays both sides or the game is over."
                    ((eql ch #\h) (game-action w :back) t)
                    (t nil)))
       (t
-       (cond ((gw-advance w)
+       (cond ((gw-waiting w)
+              ;; the computer's move is on show: the log, help, pictures and a new game work as ever; anything else goes on
+              (cond ((eql ch #\h) (game-action w :help) t)
+                    ((eql ch #\p) (game-action w :style) t)
+                    ((eq c :pgup) (game-action w :log-older) t)
+                    ((eq c :pgdn) (game-action w :log-newer) t)
+                    ((eq c :end) (setf (gw-log-back w) 0) t)
+                    ((eql ch #\n) (game-action w :new) t)
+                    ((eql ch #\q) nil)
+                    (t (gw-continue w) t)))
+             ((gw-advance w)
               (cond ((eq c :return) (gw-do-advance w t) t)
                     ((eq c :escape) (gw-do-advance w nil) t)
                     (t nil)))
@@ -274,8 +303,6 @@ when the computer plays both sides or the game is over."
              ((eq c :pgdn) (game-action w :log-newer) t)
              ((eq c :end) (setf (gw-log-back w) 0) t)
              ((eql ch #\n) (game-action w :new) t)
-             ((eql ch #\+) (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))) t)
-             ((eql ch #\-) (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))) t)
              (t nil))))))
 
 (defmethod game-action ((w grognard) action)
@@ -297,8 +324,7 @@ when the computer plays both sides or the game is over."
       (:log-older (gw-scroll-log w (max 1 (- (gw-log-room w) 1))))
       (:log-newer (gw-scroll-log w (- (max 1 (- (gw-log-room w) 1)))))
       (:style (setf (gw-style w) (if (eq (gw-current-style w) :pictures) :nato :pictures)) (game-changed w))
-      (:faster (setf (gw-speed w) (max 20 (floor (gw-speed w) 2))))
-      (:slower (setf (gw-speed w) (min 1280 (* (gw-speed w) 2))))
+      (:continue (gw-continue w))
       (t (when (and (consp action) (eq (car action) :scenario))
            (setf (gw-scenario w) (cdr action))
            (game-fit-window w)
@@ -323,13 +349,15 @@ when the computer plays both sides or the game is over."
 (defmethod game-click ((w grognard) id px py kind button)
   (when (and (eq id :map) (eq kind :press) (eq (gw-state w) :play))
     (let ((square (%gw-square-at-pixel w px py)))
-      (when square (setf (gw-show-cursor w) nil) (gw-click-square w square button))))
+      (cond ((gw-waiting w) (gw-continue w))
+            (square (setf (gw-show-cursor w) nil) (gw-click-square w square button)))))
   t)
 
 (defmethod game-cell-click ((w grognard) lx ly kind button)
   (when (and (eq kind :press) (eq (gw-state w) :play) (gw-engine w))
     (let ((square (%gw-square-at-cell w lx ly)))
-      (when square (setf (gw-show-cursor w) nil) (gw-click-square w square button)))))
+      (cond ((gw-waiting w) (gw-continue w) t)
+            (square (setf (gw-show-cursor w) nil) (gw-click-square w square button))))))
 
 (defun gw-square-doc (w square)
   "What the mouse line says about square SQ."
@@ -363,9 +391,11 @@ when the computer plays both sides or the game is over."
   (case (gw-state w)
     (:choose "1-4 choose a game   H help   Q quit")
     (:help "Up/Down page   H or Escape back")
-    (t (if (and (gw-engine w) (grog-moving-p (gw-engine w)))
-           "Click a unit, then a square   Arrows Enter Tab  E end phase  P pictures  PgUp/PgDn log  H help"
-           "Click a target, your units to leave out, the target to attack   E end phase  H help  N new"))))
+    (t (cond ((gw-waiting w) "Click or press any key to continue   PgUp/PgDn log  P pictures  H help  N new")
+             ((gw-nothing-to-attack-p w) "Nothing to attack: E or [End phase] ends your turn   PgUp/PgDn log  H help  N new")
+             ((and (gw-engine w) (grog-moving-p (gw-engine w)))
+              "Click a unit, then a square   Arrows Enter Tab  E end phase  P pictures  PgUp/PgDn log  H help")
+             (t "Click a target, your units to leave out, the target to attack   E end phase  H help  N new")))))
 
 ;;; ---- the layout -----------------------------------------------------------------------------------------------
 
@@ -840,6 +870,9 @@ when the computer plays both sides or the game is over."
       (incf row)
       ;; the result, the attack being planned, an advance to decide, or the unit in question
       (let ((info (cond ((grog-engine-over e) (mapcar (lambda (l) (list l (logior +bold+ +reverse+))) (%gw-wrap (grog-engine-result e) pw)))
+                        ((gw-waiting w) (loop for msg in (gw-waiting w) for first = t then nil
+                                              append (mapcar (lambda (l) (list l (if first +bold+ 0))) (%gw-wrap msg pw))))
+                        ((gw-nothing-to-attack-p w) (list (list "Nothing to attack." +bold+) (list "End the phase to go on." 0)))
                         ((gw-advance w) (list (list "The square is clear." +bold+)))
                         ((gw-target w) (gw-odds-lines w pw))
                         (t (let ((u (or (gw-selected w)
@@ -847,7 +880,10 @@ when the computer plays both sides or the game is over."
                                           (and square (car (gw-shown-units w square)))))))
                              (and u (gw-unit-lines w u pw)))))))
         (dolist (l info) (line (%gw-pad (car l) pw) (cadr l)))
-        (cond ((gw-advance w)
+        (cond ((gw-waiting w)
+               (game-button w screen ix iy row tx "Continue" :continue limit)
+               (incf row))
+              ((gw-advance w)
                (let ((col (game-button w screen ix iy row tx "Advance" :advance limit)))
                  (game-button w screen ix iy row col "Stay" :stay limit))
                (incf row))
@@ -875,10 +911,8 @@ when the computer plays both sides or the game is over."
                          fg bg +dim+ limit)))))
       (let ((r (- ih 1)) (col tx))
         (unless (grog-engine-over e)
-          (if (gw-human-turn-p w)
-              (setq col (game-button w screen ix iy r col "End phase" :end-phase limit))
-              (progn (setq col (game-button w screen ix iy r col "Faster" :faster limit))
-                     (setq col (game-button w screen ix iy r col "Slower" :slower limit)))))
+          (when (gw-human-turn-p w)
+            (setq col (game-button w screen ix iy r col "End phase" :end-phase limit))))
         (setq col (game-button w screen ix iy r col (if (eq (gw-current-style w) :pictures) "NATO" "Icons") :style limit))
         (setq col (game-button w screen ix iy r col "Help" :help limit))
         (game-button w screen ix iy r col "New" :new limit)))))

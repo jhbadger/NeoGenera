@@ -382,18 +382,22 @@ target again. Odds and terrain pick a column, one die the result (`A1` attacker 
 and retreats, `EX` both, `DE` eliminated...). Artillery and skirmishers fire from a distance into attacks and against
 them.
 
+The computer plays one move or attack at a time, drawing it on the map and describing it beside the map, and waits for a
+key or a click before the next, also when it plays both sides. Moves it makes out of your sight are not shown and not waited
+on.
+
 | Key | Mouse | Does |
 |---|---|---|
 | `1` - `4` | the buttons | on the first page: play one side or the other, two players, or watch |
 | Arrows, Enter | left button | choose a unit, move it, plan an attack, add or remove an attacker, attack |
 | Tab | | the next unit with something to do |
-| `E` | `[End phase]` | end movement, or combat (combat ends by itself when there is nothing to attack) |
+| `E` | `[End phase]` | end movement, or combat (even with nothing to attack, combat waits for you to end it) |
 | `A` | `[Attack]` | make the attack planned |
 | Escape | right button, `[Cancel]` | drop the chosen unit or the attack |
 | Enter / Escape | `[Advance]` / `[Stay]` | take the square the defenders left, or not |
 | PgUp, PgDn, End; the wheel | `[Older]` `[Newer]` | scroll the log back to earlier events; End returns to the newest |
 | `P` | `[Icons]` / `[NATO]` | counters with pictures (in text: ♟ soldiers, ♞ horse, ¤ guns, ♜ headquarters) or NATO symbols |
-| `+` `-` | `[Faster]` `[Slower]` | how fast the computer plays |
+| any other key | any click, `[Continue]` | after each move or attack of the computer's: go on |
 | `H` | `[Help]` | the rules and the battle's own page |
 | `N` | `[New]` | back to the choice of battle |
 

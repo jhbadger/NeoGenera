@@ -259,7 +259,11 @@ def games_session():
     check("Grognard opens on its choice of battle", s.wait_for("Grognard: battles on squares") and s.wait_for("[Cowpens]"))
     sent = len([a for a in s.term.apcs if a.startswith("Ga=T")])
     s.send("1")                                       # play the British: the computer moves the Americans first
-    check("the computer plays the Americans, then it's the British turn", s.wait_for("British: movement (you)", 30))
+    end = time.time() + 60                            # its moves in sight of the British wait for a key
+    while time.time() < end and not s.term.has("British: movement (you)"):
+        if s.term.has("[Continue]"): s.send(" ")
+        s.pump(0.2)
+    check("the computer plays the Americans, then it's the British turn", s.wait_for("British: movement (you)", 2))
     check("the map is sent as an image", len([a for a in s.term.apcs if a.startswith("Ga=T")]) > sent)
     s.send("q")
     check("q closes Grognard", s.wait_for("CL-USER>") and not s.term.has("Grognard: battles"))
