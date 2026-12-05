@@ -27,6 +27,10 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard: look at any unit with a click.** A click (or a touch, or Enter on the cursor) on a square that isn't a move or an
+  attack shows its unit's strengths beside the map, the enemy's included; a second click shows the next unit in the stack. Before,
+  only hovering the mouse did, so a touch screen could not see enemy strengths. A planned attack now lists the defenders too.
+
 * **Grognard: Nightspire, a fantasy battle.** The second scenario, after the Python Grognard's: the Alliance of men, elves and
   dwarves against the Witch-King's horde, twelve turns of dawn, day, dusk and night on an 18 by 12 map, from Aldermere over
   the Greywater to Nightspire, which can be attacked from only three squares. Heroes work like Morgan at Cowpens: they lead

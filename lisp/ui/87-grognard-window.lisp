@@ -30,6 +30,7 @@
    (cursor :initform nil :accessor gw-cursor)
    (show-cursor :initform nil :accessor gw-show-cursor)
    (hover :initform nil :accessor gw-hover)              ; the square under the mouse
+   (inspect :initform nil :accessor gw-inspect)          ; (square . n): the Nth unit there, clicked to be looked at
    (view :initform (list 0 0) :accessor gw-view)         ; the first column and row shown in text
    (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
    (speed :initform 160 :accessor gw-speed)              ; milliseconds between computer actions not waited on
@@ -72,7 +73,7 @@
     (game-changed w)))
 
 (defun gw-clear (w)
-  (setf (gw-selected w) nil (gw-reach w) nil (gw-target w) nil (gw-attackers w) nil (gw-support w) nil))
+  (setf (gw-inspect w) nil (gw-selected w) nil (gw-reach w) nil (gw-target w) nil (gw-attackers w) nil (gw-support w) nil))
 
 (defun gw-human-turn-p (w)
   (let ((e (gw-engine w))) (and e (not (grog-engine-over e)) (member (grog-side e) (gw-humans w)) t)))
@@ -140,11 +141,28 @@ phase with nothing to attack waits for them to end it: the panel says so.)"
       (gw-after-change w)
       (game-changed w))))
 
+(defun gw-look-at (w square)
+  "Show the units at SQUARE in the panel, the way a touch screen (with no mouse to hover) or the keyboard can: a
+first click shows the top one, each click again the next in the stack."
+  (let ((n (length (gw-shown-units w square))) (cur (gw-inspect w)))
+    (setf (gw-inspect w) (cond ((= n 0) nil)
+                               ((and cur (eql (car cur) square)) (cons square (mod (+ 1 (cdr cur)) n)))
+                               (t (cons square 0))))
+    (game-changed w)))
+
+(defun gw-inspected (w)
+  "The unit clicked to be looked at, and (values unit index count)."
+  (let ((i (gw-inspect w)))
+    (when i
+      (let ((shown (gw-shown-units w (car i))))
+        (when shown
+          (let ((k (mod (cdr i) (length shown)))) (values (nth k shown) k (length shown))))))))
+
 (defun gw-click-square (w square &optional (button 0))
-  "A click on map square SQ."
+  "A click on map square SQ: a move, a choice of unit or of attack, or else a look at what is there."
   (let ((e (gw-engine w)))
     (setf (gw-cursor w) square)
-    (cond ((or (not (gw-human-turn-p w)) (gw-advance w)) nil)
+    (cond ((or (not (gw-human-turn-p w)) (gw-advance w)) (gw-look-at w square))
           ((/= button 0) (gw-clear w) (game-changed w))
           ((grog-moving-p e)
            (let* ((side (grog-side e)) (mine (grog-at e square side)) (sel (gw-selected w)))
@@ -155,8 +173,9 @@ phase with nothing to attack waits for them to end it: the panel says so.)"
                    (mine
                     ;; a second click on a stack picks the next unit in it
                     (let ((next (if (and sel (member sel mine)) (or (cadr (member sel mine)) (car mine)) (car mine))))
+                      (setf (gw-inspect w) nil)
                       (gw-select w next)))
-                   (t (gw-select w nil)))))
+                   (t (gw-select w nil) (gw-look-at w square)))))
           (t
            (let ((tg (gw-target w)))
              (cond ((and tg (eql square tg)) (gw-attack w))
@@ -170,8 +189,8 @@ phase with nothing to attack waits for them to end it: the panel says so.)"
                                 (gw-support w) (set-difference (gw-support w) all-s))
                           (setf (gw-attackers w) (append (gw-attackers w) all-a) (gw-support w) (append (gw-support w) all-s)))
                       (game-changed w)))
-                   ((member square (grog-targets e)) (gw-set-target w square))
-                   (t (gw-set-target w nil))))))))
+                   ((member square (grog-targets e)) (setf (gw-inspect w) nil) (gw-set-target w square))
+                   (t (gw-set-target w nil) (gw-look-at w square))))))))
 
 (defun gw-next-unit (w)
   "Put the cursor on the next unit that can still move (or attack)."
@@ -254,7 +273,8 @@ panel, for a click or key (GW-WAITING), so it can be followed."
       (let ((c (if (gw-cursor w) (grog-col (gw-cursor w)) (floor (+ cols 1) 2)))
             (r (if (gw-cursor w) (grog-row (gw-cursor w)) (floor (+ rows 1) 2))))
         (declare (ignore e))
-        (setf (gw-cursor w) (grog-sq (max 1 (min cols (+ c dc))) (max 1 (min rows (+ r dr)))) (gw-show-cursor w) t)
+        (setf (gw-cursor w) (grog-sq (max 1 (min cols (+ c dc))) (max 1 (min rows (+ r dr)))) (gw-show-cursor w) t
+              (gw-inspect w) nil)
         (game-changed w)
         t))))
 
@@ -378,13 +398,17 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 (defmethod game-hover ((w grognard) id px py)
   (when (and (eq id :map) (eq (gw-state w) :play))
     (let ((square (%gw-square-at-pixel w px py)))
-      (unless (eql square (gw-hover w)) (setf (gw-hover w) square))
+      (unless (eql square (gw-hover w))
+        (setf (gw-hover w) square)
+        (when (and (gw-inspect w) (not (eql square (car (gw-inspect w))))) (setf (gw-inspect w) nil)))
       (and square (gw-square-doc w square)))))
 
 (defmethod game-cell-hover ((w grognard) lx ly)
   (when (and (eq (gw-state w) :play) (gw-engine w))
     (let ((square (%gw-square-at-cell w lx ly)))
-      (setf (gw-hover w) square)
+      (unless (eql square (gw-hover w))
+        (setf (gw-hover w) square)
+        (when (and (gw-inspect w) (not (eql square (car (gw-inspect w))))) (setf (gw-inspect w) nil)))
       (and square (gw-square-doc w square)))))
 
 (defmethod game-help ((w grognard))
@@ -394,8 +418,8 @@ panel, for a click or key (GW-WAITING), so it can be followed."
     (t (cond ((gw-waiting w) "Click or press any key to continue   PgUp/PgDn log  P pictures  H help  N new")
              ((gw-nothing-to-attack-p w) "Nothing to attack: E or [End phase] ends your turn   PgUp/PgDn log  H help  N new")
              ((and (gw-engine w) (grog-moving-p (gw-engine w)))
-              "Click a unit, then a square   Arrows Enter Tab  E end phase  P pictures  PgUp/PgDn log  H help")
-             (t "Click a target, your units to leave out, the target to attack   E end phase  H help  N new")))))
+              "Click a unit, then a square; any other to look at it   Arrows Enter Tab  E end phase  P pictures  PgUp/PgDn log  H help")
+             (t "Click a target, your units to leave out, the target to attack; any other square to look at it   E end phase  H help  N new")))))
 
 ;;; ---- the layout -----------------------------------------------------------------------------------------------
 
@@ -884,8 +908,10 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 (defun gw-odds-lines (w width)
   (let* ((e (gw-engine w)) (square (gw-target w)) (o (grog-odds e square (gw-attackers w) (gw-support w))))
     (declare (ignore width))
-    (append (list (list (format nil "Attack on ~A" (grog-place e square)) +bold+)
-                  (list (format nil "~D to ~D: ~A~@[ (base ~A)~]" (getf o :att) (getf o :dfn) (getf o :label)
+    (append (list (list (format nil "Attack on ~A" (grog-place e square)) +bold+))
+            (mapcar (lambda (u) (list (format nil " ~A ~A ~A" (grog-unit-name u) (grog-unit-type-name u) (grog-values u)) 0))
+                    (remove (grog-side e) (gw-shown-units w square) :key #'grog-unit-side))
+            (list (list (format nil "~D to ~D: ~A~@[ (base ~A)~]" (getf o :att) (getf o :dfn) (getf o :label)
                                 (and (getf o :shifts) (>= (getf o :col) 0) (nth (getf o :col) (grog-columns e))))
                         +bold+))
             (mapcar (lambda (s) (list (format nil " ~@D ~A" (car s) (cdr s)) 0)) (getf o :shifts))
@@ -934,6 +960,10 @@ panel, for a click or key (GW-WAITING), so it can be followed."
                         ((gw-nothing-to-attack-p w) (list (list "Nothing to attack." +bold+) (list "End the phase to go on." 0)))
                         ((gw-advance w) (list (list "The square is clear." +bold+)))
                         ((gw-target w) (gw-odds-lines w pw))
+                        ((and (null (gw-selected w)) (gw-inspected w))
+                         (multiple-value-bind (u k n) (gw-inspected w)
+                           (append (gw-unit-lines w u pw)
+                                   (when (> n 1) (list (list (format nil "~D of ~D here: click again for the next" (+ k 1) n) +dim+))))))
                         (t (let ((u (or (gw-selected w)
                                         (let ((square (or (and (gw-show-cursor w) (gw-cursor w)) (gw-hover w))))
                                           (and square (car (gw-shown-units w square)))))))
@@ -1006,7 +1036,7 @@ panel, for a click or key (GW-WAITING), so it can be followed."
           (when (< (+ r 2) ih) (game-button w screen ix iy (+ r 2) 2 "Help: how to play" :help limit)))))))
 
 (defparameter *gw-rules*
-  '("HOW TO PLAY. Each turn every side takes a turn: first it moves, then it fights. Click one of your units: the squares it can reach are marked; click one to move there. A second click on a stack picks the next unit in it. When you are done moving, press E or [End phase]."
+  '("HOW TO PLAY. Each turn every side takes a turn: first it moves, then it fights. Click one of your units: the squares it can reach are marked; click one to move there. A second click on a stack picks the next unit in it. When you are done moving, press E or [End phase]. Click any other unit, the enemy's too, to see its strengths beside the map (on a touch screen, or with the keyboard, this is how to look); click again for the next unit in the stack."
     "MOVING. Each unit has movement points (the last number on the counter). Terrain costs more to enter in woods, hills and marshes; a diagonal step costs half as much again, and roads cost half a point a square whichever way they run. A unit may always move one square. Entering a square next to an enemy unit (its zone of control) stops a unit, and it may not go from one such square straight to another, except where friends already stand. Only so many units may share a square."
     "FIGHTING. Click an enemy square next to your units: every unit that can join in is chosen (orange), and the odds are shown. Click your units to leave them out or put them back, then click the target again, press A, or [Attack]. Each square can be attacked once a turn, and each unit attacks once. Artillery in range adds its strength without being hurt; so does the defender's, up to a limit, against an assault."
     "THE ODDS. Attack strength against defence picks a column of the table (1:2 to 6:1), shifted for terrain and the battle's own rules; one die picks the result. A1, A2: the attacker loses steps. D1, D2: the defender does. DR: the defender retreats a square (if it can't, it loses a step instead). EX: both lose one. DE, AE: eliminated. A unit that loses a step is weaker (the pips on its counter); losing its last is destroyed. A cleared square may be taken: [Advance]."

@@ -397,6 +397,7 @@ on.
 |---|---|---|
 | `1` - `4` | the buttons | on the first page: play one side or the other, two players, or watch |
 | Arrows, Enter | left button | choose a unit, move it, plan an attack, add or remove an attacker, attack |
+| Arrows, Enter | left button, a touch | on any other unit, the enemy's too: its strengths beside the map; again, the next in the stack |
 | Tab | | the next unit with something to do |
 | `E` | `[End phase]` | end movement, or combat (even with nothing to attack, combat waits for you to end it) |
 | `A` | `[Attack]` | make the attack planned |

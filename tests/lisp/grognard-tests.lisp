@@ -130,6 +130,24 @@
             (is (> waits 0)))
           (is (eq :am (grog-side e)))
           (is-equal 2 (grog-engine-turn e))
+          ;; a click on an enemy unit (all a touch screen can do) shows its strengths
+          (let ((sq (loop for u in (grog-alive e :br) when (grog-sees-p e :am u) return (grog-unit-square u))))
+            (is sq)
+            (when sq
+              (destructuring-bind (x0 y0 sw sh vx vy nc nr) (gw-origin w)
+                (declare (ignore nc nr))
+                (setf (gw-view w) (list vx vy))
+                (wm-handle-event wm (list :mouse :press
+                                          (+ (window-x w) 1 x0 (* sw (- (grog-col sq) 1 vx)))
+                                          (+ (window-y w) 1 y0 (* sh (- (grog-row sq) 1 vy))) 0 0)))
+              (let ((u (gw-inspected w)))
+                (is u)
+                (is (eq :br (and u (grog-unit-side u))))
+                (wm-draw wm)
+                (is (screen-has wm (format nil "~A  ~A" (grog-unit-name u) (grog-unit-type-name u)))))
+              (is (eq :am (grog-side e)))                   ; looking is not doing
+              (wm-feed wm (string (code-char 27)))
+              (is (null (gw-inspect w)))))
           ;; the log scrolls back to events that no longer fit
           (dotimes (i 60) (grog-say e "Event number ~D." i))
           (wm-draw wm)
