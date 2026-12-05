@@ -181,6 +181,18 @@
       (is (null (probe-file (%string-concat dir "/rep.html"))))
       (is (search "Error:" (join-lines (read-file-lines path)))))
     (is-equal :error (handler-case (run-notebook (%string-concat dir "/nonexistent.md") :quiet t) (error () :error)))
+    ;; without a terminal that shows images, GRAPH-* results are still saved as pictures (not as their text plots), and a
+    ;; GG-DEFAULT-SIZE set by a cell holds for the later cells of the run but not after it
+    (write-file-lines path (split-lines (join-lines (list "```lisp" "(graph-histogram '(1 2 2 3 3 3 4 4 5) :title \"h\")" "```" ""
+                                                          "```lisp" "(gg-default-size 300 200)" "```" ""
+                                                          "```lisp" "(ggplot (make-dframe '(\"a\" \"b\") (list '(1 2 3) '(1 2 3))) (aes :x \"a\" :y \"b\") (geom-point))" "```"))))
+    (let ((*graphics* nil) (gg::*gg-default-size* nil))
+      (is-equal t (run-notebook path :quiet t))
+      (let ((text (join-lines (read-file-lines path))))
+        (is (= 2 (count-if (lambda (l) (and (search "![](rep_files/img-" l) (search "#0/" l))) (split-lines text))))
+        (let ((k (gg::%gg-auto-scale 300 200)))        ; drawn at 300 x 200, enlarged for the screen as every plot without a size is
+          (is (search (format nil "-~Dx~D.png" (round (* k 300)) (round (* k 200))) text))))
+      (is (null gg::*gg-default-size*)))
     (dolist (f (list "rep.md" "rep.html" "rep.pdf")) (ignore-errors (delete-file (%string-concat dir "/" f))))))
 
 (deftest notebook-inline-in-order-and-pictures

@@ -162,8 +162,17 @@ the interquartile range, and the points beyond as dots.  Parameters :width (0.75
   "Switch legends off: (guides :size :none) leaves out the legend of the size scale, and likewise for :colour, :fill and :shape."
   (%make-ggtheme (list :hide-legends (loop for (k v) on keys by #'cddr when (member v '(:none nil)) collect (%gg-norm-key k)))))
 (defun gg-size (width height)
-  "The size in pixels at which the plot is drawn when shown or saved without a size of its own (default 640 x 420), as R's fig.width and fig.height."
+  "A component to add to a plot: the size in pixels at which it is drawn when shown or saved without a size given (default 640 x 420),
+as (gg+ p (gg-size 760 480)) or inside GGPLOT.  Called on its own it changes nothing; GG-DEFAULT-SIZE sets the size of every later plot."
   (%make-ggtheme (list :size (list width height))))
+(defvar *gg-default-size* nil
+  "The size (width height) in pixels of a plot that has no GG-SIZE of its own, or NIL for 640 x 420.  Set it with GG-DEFAULT-SIZE.")
+(defun gg-default-size (&optional width height)
+  "Make WIDTH x HEIGHT pixels the size of every plot drawn from now on that has no GG-SIZE of its own, as R's fig.width and fig.height
+(or knitr's opts_chunk$set) do for the chunks that follow; with no arguments go back to 640 x 420.  Returns the size now in force.
+A notebook run from the top (C-c C-r, RUN-NOTEBOOK) starts from the default and puts the setting back when it ends."
+  (setq *gg-default-size* (and width (list width (or height (round (* width 420) 640)))))
+  (or *gg-default-size* (list 640 420)))
 (defun theme-minimal () "A clean theme: no panel background, light grid lines, no axis lines (the default)." (%make-ggtheme (list :base :minimal)))
 (defun theme-gray () "ggplot's default look: grey panel with white grid lines." (%make-ggtheme (list :base :gray)))
 (defun theme-bw () "White panel with a thin border and light grid lines." (%make-ggtheme (list :base :bw)))
@@ -366,21 +375,37 @@ discrete colour, fill, shape, size and linetype aesthetics (all rows in group 0 
    (loop for (key . idx) in (%gg-split frame '("PANEL" "group" "x"))
          collect (append (list (cons "x" (third key)) (cons "y" (float (length idx))) (cons "count" (length idx))) (%gg-carried frame (car idx))))))
 
+(defvar *gg-free-x* nil
+  "True while the statistics of a plot whose facets have free x scales are computed: bins and density grids then span each panel's
+own range, as in ggplot2, instead of the range of all the data.")
+
+(defun %gg-x-range (frame idx)
+  "(values lo hi): the range of the finite x values the statistic of the rows IDX works over: those of IDX's panel when the facets'
+x scales are free (*GG-FREE-X*), else those of the whole FRAME."
+  (let* ((xc (df-col frame "x"))
+         (rows (if (and *gg-free-x* (%gg-has frame "PANEL"))
+                   (let* ((pc (df-col frame "PANEL")) (p (aref pc (car idx))))
+                     (loop for i from 0 below (df-nrow frame) when (eql (aref pc i) p) collect i))
+                   (loop for i from 0 below (df-nrow frame) collect i)))
+         (xs (loop for i in rows for v = (aref xc i) when (%gg-finite-p v) collect v)))
+    (if xs (values (reduce #'min xs) (reduce #'max xs)) (values 0.0 1.0))))
+
 (defun %gg-stat-bin (frame layer)
-  (let* ((params (gglayer-params layer)) (xs (remove-if-not #'%gg-finite-p (coerce (df-col frame "x") 'list)))
-         (lo (reduce #'min xs)) (hi (reduce #'max xs)) (bins (getf params :bins 30)) (bw (getf params :binwidth))
-         (width (cond (bw bw) ((> hi lo) (/ (- hi lo) bins)) (t 1.0)))
-         (start (if bw (* width (floor (/ lo width))) lo))
-         (nb (max 1 (if bw (ceiling (- (/ (- hi start) width) 1e-9)) bins))) (ystat (getf params :y-stat :count)) (recs nil))
+  (let* ((params (gglayer-params layer)) (bins (getf params :bins 30)) (bw (getf params :binwidth))
+         (ystat (getf params :y-stat :count)) (recs nil))
     (dolist (g (%gg-split frame '("PANEL" "group")))
-      (let* ((idx (cdr g)) (counts (make-array nb :initial-element 0)) (vals (%gg-numbers frame "x" idx)) (tot (max 1 (length vals))))
-        (dolist (v vals) (let ((b (min (- nb 1) (max 0 (floor (/ (- v start) width)))))) (incf (aref counts b))))
-        (dotimes (b nb)
-          (let ((xmin (+ start (* b width))) (c (aref counts b)))
-            (setq recs (cons (append (list (cons "x" (+ xmin (/ width 2))) (cons "xmin" xmin) (cons "xmax" (+ xmin width))
-                                           (cons "y" (float (if (eq ystat :density) (/ c (* tot width)) c))) (cons "count" c) (cons "width" width))
-                                     (%gg-carried frame (car idx)))
-                             recs))))))
+      (multiple-value-bind (lo hi) (%gg-x-range frame (cdr g))
+        (let* ((width (cond (bw bw) ((> hi lo) (/ (- hi lo) bins)) (t 1.0)))
+               (start (if bw (* width (floor (/ lo width))) lo))
+               (nb (max 1 (if bw (ceiling (- (/ (- hi start) width) 1e-9)) bins)))
+               (idx (cdr g)) (counts (make-array nb :initial-element 0)) (vals (%gg-numbers frame "x" idx)) (tot (max 1 (length vals))))
+          (dolist (v vals) (let ((b (min (- nb 1) (max 0 (floor (/ (- v start) width)))))) (incf (aref counts b))))
+          (dotimes (b nb)
+            (let ((xmin (+ start (* b width))) (c (aref counts b)))
+              (setq recs (cons (append (list (cons "x" (+ xmin (/ width 2))) (cons "xmin" xmin) (cons "xmax" (+ xmin width))
+                                             (cons "y" (float (if (eq ystat :density) (/ c (* tot width)) c))) (cons "count" c) (cons "width" width))
+                                       (%gg-carried frame (car idx)))
+                               recs)))))))
     (%gg-records->frame (reverse recs))))
 
 (defun %gg-bw-nrd0 (xs)
@@ -389,16 +414,16 @@ discrete colour, fill, shape, size and linetype aesthetics (all rows in group 0 
     (* 0.9 lo (expt (float n) -0.2))))
 
 (defun %gg-stat-density (frame layer)
-  (let* ((params (gglayer-params layer)) (all (remove-if-not #'%gg-finite-p (coerce (df-col frame "x") 'list)))
-         (lo (reduce #'min all)) (hi (reduce #'max all)) (npts (getf params :n 200)) (recs nil))
+  (let* ((params (gglayer-params layer)) (npts (getf params :n 200)) (recs nil))
     (dolist (g (%gg-split frame '("PANEL" "group")))
-      (let* ((idx (cdr g)) (xs (%gg-numbers frame "x" idx)) (n (length xs)))
-        (when (> n 1)
-          (let ((bw (or (getf params :bw) (%gg-bw-nrd0 xs))))
-            (dotimes (k npts)
-              (let* ((x (+ lo (* (- hi lo) (/ k (- npts 1.0))))) (s 0.0))
-                (dolist (v xs) (let ((z (/ (- x v) bw))) (setq s (+ s (exp (* -0.5 z z))))))
-                (setq recs (cons (append (list (cons "x" x) (cons "y" (/ s (* n bw (sqrt (* 2 3.141592653589793)))))) (%gg-carried frame (car idx))) recs))))))))
+      (multiple-value-bind (lo hi) (%gg-x-range frame (cdr g))
+        (let* ((idx (cdr g)) (xs (%gg-numbers frame "x" idx)) (n (length xs)))
+          (when (> n 1)
+            (let ((bw (or (getf params :bw) (%gg-bw-nrd0 xs))))
+              (dotimes (k npts)
+                (let* ((x (+ lo (* (- hi lo) (/ k (- npts 1.0))))) (s 0.0))
+                  (dolist (v xs) (let ((z (/ (- x v) bw))) (setq s (+ s (exp (* -0.5 z z))))))
+                  (setq recs (cons (append (list (cons "x" x) (cons "y" (/ s (* n bw (sqrt (* 2 3.141592653589793)))))) (%gg-carried frame (car idx))) recs)))))))))
     (%gg-records->frame (reverse recs))))
 
 (defun %gg-stat-smooth (frame layer)
@@ -565,8 +590,9 @@ discrete colour, fill, shape, size and linetype aesthetics (all rows in group 0 
                 (setq nonpos (append nonpos (list (cons a s))))))))
         ;; 5. group, statistics, positions
         (setq frames (mapcar (lambda (f) (if (> (df-nrow f) 0) (%gg-add-group f nonpos) f)) frames))
-        (setq frames (loop for f in frames for l in layers
-                           collect (if (> (df-nrow f) 0) (%gg-apply-position (%gg-apply-stat f l) l) f)))
+        (let ((*gg-free-x* (and facet (member (ggfacet-scales facet) '(:free :free-x)) t)))
+          (setq frames (loop for f in frames for l in layers
+                             collect (if (> (df-nrow f) 0) (%gg-apply-position (%gg-apply-stat f l) l) f))))
         ;; 6. continuous position scales on the final data (per panel when free), discrete ones are shared
         (let ((xscales (make-array np)) (yscales (make-array np))
               (fx (and facet (member (ggfacet-scales facet) '(:free :free-x)))) (fy (and facet (member (ggfacet-scales facet) '(:free :free-y)))))

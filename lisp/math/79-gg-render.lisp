@@ -453,8 +453,8 @@ constant parameter, else DEFAULT."
     (reverse (if (> (length cur) 0) (cons cur lines) (or lines (list ""))))))
 
 (defun %gg-plot-size (plot width height)
-  "(values width height): the sizes given, else the plot's own (GG-SIZE), else 640 x 420."
-  (let ((sz (getf (ggplot-theme plot) :size)))
+  "(values width height): the sizes given, else the plot's own (GG-SIZE), else *GG-DEFAULT-SIZE* (GG-DEFAULT-SIZE), else 640 x 420."
+  (let ((sz (or (getf (ggplot-theme plot) :size) *gg-default-size*)))
     (values (or width (first sz) 640) (or height (second sz) 420))))
 
 (defun %gg-lines-h (lines size) (* (length lines) (+ 2 (gg-text-height size))))

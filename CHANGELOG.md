@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Plot fixes found by a notebook analysis.** Faceted histograms and densities with free x scales (`facet-wrap ... :scales :free` or `:free-x`) were binned over the range of all
+  the panels' data, so a panel with a narrow range got one or two wide bars; they are now binned per panel, as in ggplot2 (fixed scales still share their bins). `run-notebook` saved
+  `graph-*` results (`graph-pca`, `graph-histogram`, `graph-boxplot`, ... every `graph-*` function) as their text plots, because without a terminal that shows images a graph is
+  printed as text; it now binds `*graphs-as-pictures*` so they are saved and exported as PNGs, like ggplots. New `gg-default-size` sets the size of every later plot without a
+  `gg-size` of its own (the analogue of R's `fig.width`/`fig.height`); `gg-size` on its own, outside a plot, had silently done nothing. A notebook run from the top restores it afterwards.
+
 * **Bigger grammar-of-graphics plots on screen.** `gg-render` (what the Listener and notebooks show) used to produce a fixed 640 x 420 pixel picture whatever the terminal's cell size,
   so on high-resolution terminals it came out far smaller than `graph-pca` and the other `graph-*` plots. With no `:width`/`:height`/`:scale` it now enlarges the plot (lines, points and text
   with it, via `gg-raster :scale`) to about `*gg-screen-cols*` (76) terminal cells wide, never past 1600 x 1000 pixels. `:scale` is new on `gg-render` and `ggsave`; explicit sizes and `ggsave`

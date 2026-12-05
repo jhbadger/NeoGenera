@@ -198,7 +198,27 @@
     (is (not (eq (aref (gbuilt-yscales b) 0) (aref (gbuilt-yscales b) 1))))
     (is (eq (aref (gbuilt-xscales b) 0) (aref (gbuilt-xscales b) 1)))
     (is (< (gscale-dmax (aref (gbuilt-yscales b) 2)) (gscale-dmax (aref (gbuilt-yscales b) 0))))
-    (is (near (gscale-dmax (aref (gbuilt-yscales b) 0)) 33.9))))
+    (is (near (gscale-dmax (aref (gbuilt-yscales b) 0)) 33.9)))
+  ;; histograms and densities: with fixed x scales every panel is binned over the range of all the data (comparable bins); with free x
+  ;; scales each panel over its own range, as ggplot2 does, so a panel whose values span a small part of the range still gets its bins
+  (let* ((d (make-dframe '("v" "k") (list (append (loop for i below 20 collect (+ 1.0 (* 0.1 i))) (loop for i below 20 collect (+ 100.0 (* 10 i))))
+                                          (append (make-list 20 :initial-element "a") (make-list 20 :initial-element "b")))))
+         (bins (lambda (scales)
+                 (let* ((f (first (gbuilt-frames (gg-build (ggplot d (aes :x "v") (geom-histogram :bins 10) (facet-wrap "k" :scales scales))))))
+                        (pc (df-col f "PANEL")) (cc (df-col f "count")) (xc (df-col f "xmin")))
+                   (loop for p in '(0 1)
+                         collect (list (count-if (lambda (i) (and (= (aref pc i) p) (> (aref cc i) 0))) (loop for i below (df-nrow f) collect i))
+                                       (loop for i below (df-nrow f) when (= (aref pc i) p) minimize (aref xc i))))))))
+    (let ((fixed (funcall bins :fixed)) (free (funcall bins :free-x)))
+      (is-equal 1 (first (first fixed)))                 ; panel a's 20 values all fall in the first of 10 bins over 1..290
+      (is-equal 10 (first (first free)))                 ; over its own range 1..2.9 they fill all 10
+      (is (near 1.0 (second (first free))))
+      (is (near 100.0 (second (second free))))
+      (is (eql (second (first fixed)) (second (second fixed))))))
+  (let* ((d (make-dframe '("v" "k") (list '(1.0 1.5 2.0 2.5 100.0 150.0 200.0 250.0) '("a" "a" "a" "a" "b" "b" "b" "b"))))
+         (f (first (gbuilt-frames (gg-build (ggplot d (aes :x "v") (geom-density) (facet-wrap "k" :scales :free))))))
+         (xa (loop for i below (df-nrow f) when (= (aref (df-col f "PANEL") i) 0) collect (aref (df-col f "x") i))))
+    (is (near 1.0 (reduce #'min xa))) (is (near 2.5 (reduce #'max xa)))))
 
 (deftest gg-drawing
   ;; every point is a circle; positions follow the data; the title is text; SVG and PNG agree
@@ -378,6 +398,16 @@
       (is (>= (image-width (graph-image g)) (min 1600 (* *gg-screen-cols* cl::*cell-pixel-width*)))))
     ;; the PNG a user saves keeps its stated size unless a scale is asked for
     (is-equal 320 (image-width (graph-image (gg-render p :width 320 :height 200)))))
+  ;; GG-DEFAULT-SIZE is the size of every later plot without a GG-SIZE of its own; a plot's GG-SIZE still wins; no arguments resets it
+  (let ((*gg-default-size* nil) (q (ggplot *gg-t-mt* (aes :x "wt" :y "mpg") (geom-point))))
+    (is-equal '(640 420) (gg-default-size))
+    (is-equal 640 (image-width (graph-image (gg-render q :scale 1))))
+    (is-equal '(500 300) (gg-default-size 500 300))
+    (is-equal 500 (image-width (graph-image (gg-render q :scale 1))))
+    (is-equal 300 (image-height (graph-image (gg-render q :scale 1))))
+    (is-equal 320 (image-width (graph-image (gg-render (gg+ q (gg-size 320 200)) :scale 1))))
+    (is-equal '(640 420) (gg-default-size))
+    (is-equal 420 (image-height (graph-image (gg-render q :scale 1)))))
   ;; a layer of numbers on a discrete axis (a label at x = 1.5) is positioned, not dropped
   (let* ((labels (make-dframe '("x" "y" "label") (list '(1.5) '(30.0) '("p = 0.01"))))
          (b (gg-build (ggplot *gg-t-tg* (aes :x "supp" :y "len")
