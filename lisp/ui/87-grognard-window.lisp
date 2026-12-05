@@ -31,8 +31,10 @@
    (show-cursor :initform nil :accessor gw-show-cursor)
    (hover :initform nil :accessor gw-hover)              ; the square under the mouse
    (inspect :initform nil :accessor gw-inspect)          ; (square . n): the Nth unit there, clicked to be looked at
-   (view :initform (list 0 0) :accessor gw-view)         ; the first column and row shown in text
-   (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows) of the text map
+   (view :initform (list 0 0) :accessor gw-view)         ; the first column and row of the map shown
+   (origin :initform nil :accessor gw-origin)            ; (x0 y0 sw sh vx vy ncols nrows): where the map is, in cells
+   (followed :initform nil :accessor gw-followed)        ; (focus ncols nrows) the view last moved to show
+   (press :initform nil :accessor gw-press)              ; (lx ly vx vy dragged): a press on the map, until released
    (speed :initform 160 :accessor gw-speed)              ; milliseconds between computer actions not waited on
    (help-page :initform 0 :accessor gw-help-page)
    (style :initform nil :accessor gw-style)
@@ -67,7 +69,8 @@
   (let ((e (grog-new-engine (gw-scenario w))))
     (setf (gw-engine w) e (gw-humans w) humans
           (gw-ais w) (mapcar (lambda (s) (grog-make-ai e s)) (remove-if (lambda (s) (member s humans)) (grog-side-ids e)))
-          (gw-state w) :play (gw-last w) nil (gw-waiting w) nil (gw-log-back w) 0 (gw-log-lines w) 0 (gw-cursor w) nil (gw-view w) (list 0 0))
+          (gw-state w) :play (gw-last w) nil (gw-waiting w) nil (gw-log-back w) 0 (gw-log-lines w) 0 (gw-cursor w) nil (gw-view w) (list 0 0)
+          (gw-followed w) nil (gw-origin w) nil (gw-press w) nil)
     (gw-clear w)
     (gw-after-change w)
     (game-changed w)))
@@ -265,6 +268,80 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 (defmethod game-tick ((w grognard))
   (when (and (gw-engine w) (not (gw-human-turn-p w)) (null (gw-waiting w))) (gw-computer-step w) t))
 
+;;; ---- the view: the part of the map shown, when it is too big for the window -------------------------------------
+
+(defparameter *gw-min-square-rows* 2
+  "In graphics, the fewest rows of cells a square is drawn on: a map that would need smaller squares scrolls.")
+
+(defun gw-map-clipped-p (w)
+  "Whether only part of the map is shown."
+  (let ((o (gw-origin w)) (e (gw-engine w)))
+    (and o e (or (< (nth 6 o) (grog-engine-cols e)) (< (nth 7 o) (grog-engine-rows e))))))
+
+(defun %gw-focus (w)
+  "The square the view should show: the cursor, the chosen unit, the target, or what the computer just did."
+  (or (and (gw-show-cursor w) (gw-cursor w))
+      (and (gw-selected w) (grog-unit-square (gw-selected w)))
+      (gw-target w)
+      (and (gw-waiting w)
+           (let ((l (gw-last w)))
+             (case (car l) (:move (car (last (second l)))) (:fight (second l)))))))
+
+(defun %gw-set-view (w vx vy ncols nrows)
+  "Show NCOLS x NROWS squares from column VX + 1 and row VY + 1, kept on the map; returns (values vx vy)."
+  (let ((e (gw-engine w)))
+    (setq vx (max 0 (min vx (- (grog-engine-cols e) ncols))) vy (max 0 (min vy (- (grog-engine-rows e) nrows))))
+    (unless (equal (gw-view w) (list vx vy))
+      (setf (gw-view w) (list vx vy))
+      (game-changed w))
+    (values vx vy)))
+
+(defun %gw-fit-view (w ncols nrows)
+  "Settle the view of NCOLS x NROWS squares, moving it to what is in question when that changes (and only then,
+so the player can scroll away from it)."
+  (let ((vx (first (gw-view w))) (vy (second (gw-view w))) (focus (%gw-focus w)))
+    (unless (equal (gw-followed w) (list focus ncols nrows))
+      (setf (gw-followed w) (list focus ncols nrows))
+      (when focus
+        (setq vx (max (min vx (- (grog-col focus) 1)) (- (grog-col focus) ncols))
+              vy (max (min vy (- (grog-row focus) 1)) (- (grog-row focus) nrows)))))
+    (%gw-set-view w vx vy ncols nrows)))
+
+(defun gw-scroll-map (w dc dr)
+  "Scroll the map DC and DR half views (right and down when positive)."
+  (let ((o (gw-origin w)))
+    (when (and o (gw-engine w))
+      (destructuring-bind (x0 y0 sw sh vx vy ncols nrows) o
+        (declare (ignore x0 y0 sw sh))
+        (%gw-set-view w (+ vx (* dc (max 1 (floor ncols 2)))) (+ vy (* dr (max 1 (floor nrows 2)))) ncols nrows)))
+    t))
+
+(defun %gw-in-map-p (w lx ly)
+  (let ((o (gw-origin w)))
+    (and o (destructuring-bind (x0 y0 sw sh vx vy ncols nrows) o
+             (declare (ignore vx vy))
+             (and (<= x0 lx) (< lx (+ x0 (* sw ncols))) (<= y0 ly) (< ly (+ y0 (* sh nrows))))))))
+
+(defmethod window-mouse ((w grognard) kind lx ly button mods)
+  ;; on the map a press acts when it is let go, unless the map was dragged in between: dragging scrolls it
+  (let ((p (gw-press w)))
+    (cond ((and (eq kind :press) (= button 0) (eq (gw-state w) :play) (gw-engine w) (%gw-in-map-p w lx ly))
+           (setf (gw-press w) (list lx ly (first (gw-view w)) (second (gw-view w)) nil))
+           t)
+          ((and p (eq kind :drag))
+           (destructuring-bind (x0 y0 sw sh vx vy ncols nrows) (gw-origin w)
+             (declare (ignore x0 y0 vx vy))
+             (let ((dc (round (- lx (first p)) sw)) (dr (round (- ly (second p)) sh)))
+               (when (or (/= dc 0) (/= dr 0) (fifth p))
+                 (setf (car (nthcdr 4 p)) t)
+                 (%gw-set-view w (- (third p) dc) (- (fourth p) dr) ncols nrows))))
+           t)
+          ((and p (eq kind :release))
+           (setf (gw-press w) nil)
+           (unless (fifth p) (call-next-method w :press (first p) (second p) button mods))
+           t)
+          (t (call-next-method)))))
+
 ;;; ---- input ----------------------------------------------------------------------------------------------------
 
 (defun %gw-move-cursor (w dc dr)
@@ -291,7 +368,9 @@ panel, for a click or key (GW-WAITING), so it can be followed."
                    ((eql ch #\h) (game-action w :back) t)
                    (t nil)))
       (t
-       (cond ((gw-waiting w)
+       (cond ((and (member c '(:up :down :left :right)) (/= 0 (logand (key-mods key) +shift+)))
+              (gw-scroll-map w (case c (:left -1) (:right 1) (t 0)) (case c (:up -1) (:down 1) (t 0))))
+             ((gw-waiting w)
               ;; the computer's move is on show: the log, help, pictures and a new game work as ever; anything else goes on
               (cond ((eql ch #\h) (game-action w :help) t)
                     ((eql ch #\p) (game-action w :style) t)
@@ -345,16 +424,20 @@ panel, for a click or key (GW-WAITING), so it can be followed."
       (:log-newer (gw-scroll-log w (- (max 1 (- (gw-log-room w) 1)))))
       (:style (setf (gw-style w) (if (eq (gw-current-style w) :pictures) :nato :pictures)) (game-changed w))
       (:continue (gw-continue w))
+      (:map-left (gw-scroll-map w -1 0))
+      (:map-right (gw-scroll-map w 1 0))
+      (:map-up (gw-scroll-map w 0 -1))
+      (:map-down (gw-scroll-map w 0 1))
       (t (when (and (consp action) (eq (car action) :scenario))
            (setf (gw-scenario w) (cdr action) (gw-style w) nil)   ; each battle opens in its own style
            (game-fit-window w)
            (game-changed w))))))
 
 (defun %gw-square-at-pixel (w px py)
-  (let ((img (game-view-image w :map)) (e (gw-engine w)))
-    (when (and img e)
-      (let ((c (+ 1 (floor (* px (grog-engine-cols e)) (image-width img))))
-            (r (+ 1 (floor (* py (grog-engine-rows e)) (image-height img)))))
+  (let ((img (game-view-image w :map)) (e (gw-engine w)) (o (gw-origin w)))
+    (when (and img e o)
+      (let ((c (+ 1 (nth 4 o) (floor (* px (nth 6 o)) (image-width img))))
+            (r (+ 1 (nth 5 o) (floor (* py (nth 7 o)) (image-height img)))))
         (grog-sq (max 1 (min (grog-engine-cols e) c)) (max 1 (min (grog-engine-rows e) r)))))))
 
 (defun %gw-square-at-cell (w lx ly)
@@ -431,9 +514,13 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 (defmethod game-layout ((w grognard) iw ih)
   (if (and (eq *graphics* :kitty) (eq (gw-state w) :play) (gw-engine w))
       (multiple-value-bind (c r) (%gw-map-size w)
+        ;; squares as big as fit, but no smaller than *GW-MIN-SQUARE-ROWS*: then part of the map is shown
         (let* ((asp (cl::%cell-aspect)) (mw (max 8 (- iw *gw-panel-width* 2)))
-               (s (min (/ ih r) (/ mw (* c asp))))
-               (rows (max 4 (floor (* s r)))) (cols (max 4 (floor (* s c asp)))))
+               (s (max (min (/ ih r) (/ mw (* c asp))) (min *gw-min-square-rows* ih (/ mw asp))))
+               (ncols (max 1 (min c (floor mw (* s asp))))) (nrows (max 1 (min r (floor ih s))))
+               (rows (max 4 (floor (* s nrows)))) (cols (max 4 (floor (* s ncols asp)))))
+          (multiple-value-bind (vx vy) (%gw-fit-view w ncols nrows)
+            (setf (gw-origin w) (list 0 0 (/ cols ncols) (/ rows nrows) vx vy ncols nrows)))
           (list (list :map 0 0 cols rows))))
       nil))
 
@@ -701,22 +788,24 @@ panel, for a click or key (GW-WAITING), so it can be followed."
 
 (defmethod game-render ((w grognard) id img)
   (declare (ignore id))
-  (let* ((e (gw-engine w)) (pw (image-width img)) (ph (image-height img)) (cols (grog-engine-cols e)) (rows (grog-engine-rows e))
-         (xs (make-array (+ cols 1))) (ys (make-array (+ rows 1))))
-    (dotimes (i (+ cols 1)) (setf (svref xs i) (floor (* i pw) cols)))
-    (dotimes (i (+ rows 1)) (setf (svref ys i) (floor (* i ph) rows)))
+  ;; the part of the map in view (see GAME-LAYOUT) fills the image; what lies outside it is drawn off the image
+  (let* ((e (gw-engine w)) (pw (image-width img)) (ph (image-height img)) (o (gw-origin w))
+         (vx (nth 4 o)) (vy (nth 5 o)) (ncols (nth 6 o)) (nrows (nth 7 o)))
     (image-fill-rect img 0 0 pw ph (rgb 20 18 14))
-    (let ((m (min (- (svref xs 1) (svref xs 0)) (- (svref ys 1) (svref ys 0)))))
-      (flet ((sx (square) (svref xs (- (grog-col square) 1))) (sy (square) (svref ys (- (grog-row square) 1)))
-             (sw (square) (- (svref xs (grog-col square)) (svref xs (- (grog-col square) 1))))
-             (sh (square) (- (svref ys (grog-row square)) (svref ys (- (grog-row square) 1)))))
+    (flet ((xi (i) (floor (* (- i vx) pw) ncols)) (yi (i) (floor (* (- i vy) ph) nrows)))
+     (let ((m (min (- (xi (+ vx 1)) (xi vx)) (- (yi (+ vy 1)) (yi vy)))))
+      (flet ((sx (square) (xi (- (grog-col square) 1))) (sy (square) (yi (- (grog-row square) 1)))
+             (sw (square) (- (xi (grog-col square)) (xi (- (grog-col square) 1))))
+             (sh (square) (- (yi (grog-row square)) (yi (- (grog-row square) 1))))
+             (vis (square) (and (< vx (grog-col square) (+ vx ncols 1)) (< vy (grog-row square) (+ vy nrows 1)))))
         (flet ((cx (square) (+ (sx square) (/ (sw square) 2.0))) (cy (square) (+ (sy square) (/ (sh square) 2.0))))
           ;; the ground and the grid
           (maphash (lambda (square tid) (declare (ignore tid))
+                     (when (vis square)
                      (gw-draw-terrain img e square (sx square) (sy square) (sw square) (sh square))
                      (let ((g (cl::%shade (grog-colour (getf (grog-terrain e square) :colour)) 0.78)))
                        (image-fill-rect img (sx square) (sy square) (sw square) 1 g)
-                       (image-fill-rect img (sx square) (sy square) 1 (sh square) g)))
+                       (image-fill-rect img (sx square) (sy square) 1 (sh square) g))))
                    (grog-engine-terrain e))
           ;; roads
           (maphash (lambda (k kind)
@@ -764,7 +853,7 @@ panel, for a click or key (GW-WAITING), so it can be followed."
           (let ((done (make-hash-table)))
             (dolist (u (grog-alive e))
               (let ((square (grog-unit-square u)))
-                (unless (gethash square done)
+                (unless (or (gethash square done) (not (vis square)))
                   (setf (gethash square done) t)
                   (let ((shown (gw-shown-units w square)))
                     (when shown
@@ -795,7 +884,7 @@ panel, for a click or key (GW-WAITING), so it can be followed."
               (when square (cl::%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 255 255 255) (max 2 (floor m 10))))))
           (when (and (gw-show-cursor w) (gw-cursor w) (grog-on-map-p e (gw-cursor w)))
             (let ((square (gw-cursor w)))
-              (cl::%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 60 140 255) (max 2 (floor m 12)))))))))
+              (cl::%frame-rect img (sx square) (sy square) (sw square) (sh square) (rgb 60 140 255) (max 2 (floor m 12))))))))))
   img)
 
 ;;; ---- the map in text ------------------------------------------------------------------------------------------
@@ -874,14 +963,9 @@ panel, for a click or key (GW-WAITING), so it can be followed."
          (big (and (<= (* 4 cols) mw) (<= (* 2 rows) ih)))
          (sw (if big 4 3)) (sh (if big 2 1))
          (ncols (min cols (max 1 (floor mw sw)))) (nrows (min rows (max 1 (floor ih sh))))
-         (vx (first (gw-view w))) (vy (second (gw-view w))))
-    ;; keep the cursor (or the chosen unit) in view
-    (let ((focus (or (and (gw-show-cursor w) (gw-cursor w)) (and (gw-selected w) (grog-unit-square (gw-selected w))) (gw-target w))))
-      (when focus
-        (setq vx (max (min vx (- (grog-col focus) 1)) (- (grog-col focus) ncols)))
-        (setq vy (max (min vy (- (grog-row focus) 1)) (- (grog-row focus) nrows)))))
-    (setq vx (max 0 (min vx (- cols ncols))) vy (max 0 (min vy (- rows nrows))))
-    (setf (gw-view w) (list vx vy) (gw-origin w) (list 0 0 sw sh vx vy ncols nrows))
+         (vx 0) (vy 0))
+    (multiple-value-setq (vx vy) (%gw-fit-view w ncols nrows))
+    (setf (gw-origin w) (list 0 0 sw sh vx vy ncols nrows))
     (dotimes (r nrows)
       (dotimes (c ncols)
         (let ((square (grog-sq (+ 1 vx c) (+ 1 vy r))))
@@ -972,6 +1056,18 @@ panel, for a click or key (GW-WAITING), so it can be followed."
                                      (t " (computer)")))))
               +bold+ (grog-colour (getf (grog-side-spec e side) :colour))))
       (line (format nil "~{~A~^   ~}" (mapcar (lambda (s) (format nil "~A ~D VP" (grog-side-name e s) (grog-vp e s))) (grog-side-ids e))))
+      ;; only part of the map shows: buttons to scroll it (dragging it, or Shift+arrows, do too)
+      (when (gw-map-clipped-p w)
+        (destructuring-bind (x0 y0 sw sh vx vy ncols nrows) (gw-origin w)
+          (declare (ignore x0 y0 sw sh))
+          (game-text screen (+ iy row) (+ ix tx) "Map" fg bg +dim+ limit)
+          (let ((col (+ tx 4)))
+            (dolist (b '(("◀" :map-left) ("▲" :map-up) ("▼" :map-down) ("▶" :map-right)))
+              (setq col (game-button w screen ix iy row col (first b) (second b) limit)))
+            (game-text screen (+ iy row) (+ ix col)
+                       (format nil "~A-~A" (grog-square-name (grog-sq (+ vx 1) (+ vy 1))) (grog-square-name (grog-sq (+ vx ncols) (+ vy nrows))))
+                       fg bg +dim+ limit)))
+        (incf row))
       (incf row)
       (let ((objs nil))
         (maphash (lambda (s o) (push (cons s o) objs)) (grog-engine-objectives e))
@@ -1062,7 +1158,7 @@ panel, for a click or key (GW-WAITING), so it can be followed."
           (when (< (+ r 2) ih) (game-button w screen ix iy (+ r 2) 2 "Help: how to play" :help limit)))))))
 
 (defparameter *gw-rules*
-  '("HOW TO PLAY. Each turn every side takes a turn: first it moves, then it fights. Click one of your units: the squares it can reach are marked; click one to move there. A second click on a stack picks the next unit in it. When you are done moving, press E or [End phase]. Click any other unit, the enemy's too, to see its strengths beside the map (on a touch screen, or with the keyboard, this is how to look); click again for the next unit in the stack."
+  '("HOW TO PLAY. Each turn every side takes a turn: first it moves, then it fights. Click one of your units: the squares it can reach are marked; click one to move there. A second click on a stack picks the next unit in it. When you are done moving, press E or [End phase]. Click any other unit, the enemy's too, to see its strengths beside the map (on a touch screen, or with the keyboard, this is how to look); click again for the next unit in the stack. When the map is too big for the window only part of it shows: drag it, use Shift and the arrows, or the arrow buttons beside it, to see the rest."
     "MOVING. Each unit has movement points (the last number on the counter). Terrain costs more to enter in woods, hills and marshes; a diagonal step costs half as much again, and roads cost half a point a square whichever way they run. A unit may always move one square. Entering a square next to an enemy unit (its zone of control) stops a unit, and it may not go from one such square straight to another, except where friends already stand. Only so many units may share a square."
     "FIGHTING. Click an enemy square next to your units: every unit that can join in is chosen (orange), and the odds are shown. Click your units to leave them out or put them back, then click the target again, press A, or [Attack]. Each square can be attacked once a turn, and each unit attacks once. Artillery in range adds its strength without being hurt; so does the defender's, up to a limit, against an assault."
     "THE ODDS. Attack strength against defence picks a column of the table (1:2 to 6:1), shifted for terrain and the battle's own rules; one die picks the result. A1, A2: the attacker loses steps. D1, D2: the defender does. DR: the defender retreats a square (if it can't, it loses a step instead). EX: both lose one. DE, AE: eliminated. A unit that loses a step is weaker (the pips on its counter); losing its last is destroyed. A cleared square may be taken: [Advance]."

@@ -408,6 +408,7 @@ on.
 | `A` | `[Attack]` | make the attack planned |
 | Escape | right button, `[Cancel]` | drop the chosen unit or the attack |
 | Enter / Escape | `[Advance]` / `[Stay]` | take the square the defenders left, or not |
+| Shift+arrows | drag the map; `[◀]` `[▲]` `[▼]` `[▶]` | scroll the map, when it is too big for the window (a phone): only part shows, and it moves by itself to the chosen unit, the cursor and the computer's moves |
 | PgUp, PgDn, End; the wheel | `[Older]` `[Newer]` | scroll the log back to earlier events; End returns to the newest |
 | `P` | `[Icons]` / `[NATO]` | counters with pictures (in text: ♟ soldiers, ♞ horse, ¤ guns, ♜ headquarters) or NATO symbols |
 | any other key | any click, `[Continue]` | after each move or attack of the computer's: go on |

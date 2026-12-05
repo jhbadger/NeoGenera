@@ -27,6 +27,13 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard: the map scrolls.** On a small screen (a phone) the map no longer shrinks out of sight or gets cut off: part of
+  it shows, its squares big enough to read (in kitty and Ghostty no less than two rows high), and it scrolls by dragging it,
+  with Shift+arrows, or with the `[◀]` `[▲]` `[▼]` `[▶]` buttons that appear beside it then. The view goes by itself to the
+  chosen unit, the cursor, the target and each move the computer shows, but no longer snaps back while you look elsewhere.
+  On the map a click now acts when the button (or finger) is let go, so a drag is never taken for a click.
+  Test `grognard-small-screen`.
+
 * **Grognard: Pickett's Charge.** A third battle, after the Python Grognard's: Gettysburg, 3 July 1863, ten turns of
   fifteen minutes. The cannonade first, the Confederate infantry held in the woods for two turns; then Pickett's, Pettigrew's
   and Trimble's brigades across the fields, over the fences along the Emmitsburg Road (a point to cross) and up to the stone
