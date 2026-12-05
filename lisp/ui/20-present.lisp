@@ -204,7 +204,11 @@ where a piece is (text style pres).  A word may span several segments (styles)."
 (defun draw-image (image &key (stream *standard-output*) cols rows)
   "Show IMAGE on STREAM, COLS x ROWS cells (by default its pixel size in cells).  On a window pane the image
 becomes part of the output (drawn by the terminal in kitty and Ghostty, with half blocks elsewhere); on the
-terminal of the line Listener in kitty or Ghostty it is shown at the cursor; on other streams it is printed."
+terminal of the line Listener in kitty or Ghostty (or with Sixel, in Termux) it is shown at the cursor; on other
+streams it is printed."
+  (when (and (%stream-terminal-p stream) (eq (%line-graphics) :sixel))
+    (let ((px (%term-cell-pixels)))           ; the real cell size, when the terminal says, so the picture fits its cells
+      (when px (setq *cell-pixel-width* (first px) *cell-pixel-height* (second px)))))
   (multiple-value-bind (c r) (image-cells-for image cols rows)
     (cond ((typep stream 'pane-stream)
            (let ((key (image-placement-key image c r)) (b (pane-stream-obuf stream)) (text (%image-row-text c)))
@@ -212,9 +216,12 @@ terminal of the line Listener in kitty or Ghostty it is shown at the cursor; on 
              (dotimes (i r)
                (ob-write b text (list :image key i) (pane-stream-pres stream))
                (ob-write b (string #\Newline) :normal nil))))
-          ((and (%stream-terminal-p stream) (%kitty-like-p ""))
+          ((and (%stream-terminal-p stream) (%line-graphics))
            (fresh-line stream) (finish-output stream)
-           (%term-image-inline (image-pixels image) (image-width image) (image-height image) c r)
+           (if (eq (%line-graphics) :sixel)
+               (%term-sixel-inline (image-pixels image) (image-width image) (image-height image)
+                                   (* c *cell-pixel-width*) (* r *cell-pixel-height*))
+               (%term-image-inline (image-pixels image) (image-width image) (image-height image) c r))
            (terpri stream))
           (t (prin1 image stream) (terpri stream))))
   image)

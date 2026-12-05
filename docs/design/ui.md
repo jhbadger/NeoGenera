@@ -63,6 +63,12 @@ marks (the kitty protocol's Unicode placeholders), sending the image first with 
 one that is on screen. Other terminals get half-block cells with the average colours of each half cell.
 Detection only runs where the environment points at kitty or Ghostty (or `NG_GRAPHICS=on`), so other terminals
 never see the queries; replies that arrive late are dropped by the input parser.
+In the line-mode Listener (no window system) `DRAW-IMAGE` asks `%LINE-GRAPHICS`: `:kitty` sends the image at the
+cursor (`%TERM-IMAGE-INLINE`), `:sixel` (Termux 0.118+, or `NG_GRAPHICS=sixel`) has `%TERM-SIXEL-INLINE` in
+`term.c` scale it by area averaging to the cells it covers (cell size from `TIOCGWINSZ`), keep its colours when there are
+at most 256 or median-cut them to 256 over 15-bit colours, and write one DCS sequence: transparent background, raster
+attributes, the palette, then six-pixel bands, each colour of a band run-length encoded. `%SIXEL-ENCODE` returns the
+same sequence as a string, for tests.
 
 ## Windows
 

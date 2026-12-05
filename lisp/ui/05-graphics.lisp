@@ -72,8 +72,9 @@
 
 (defvar *graphics* nil "The way the window system shows images: :KITTY (the terminal draws them) or NIL (half blocks).")
 (defvar *graphics-preference* :auto
-  "Whether to use the terminal's image support: :AUTO (in kitty and Ghostty), :ON (whenever the terminal accepts the
-kitty graphics protocol) or :OFF.  The environment variable NG_GRAPHICS (on/off) overrides it.")
+  "Whether to use the terminal's image support: :AUTO (in kitty and Ghostty, and Sixel in Termux's line Listener),
+:ON (whenever the terminal accepts the kitty graphics protocol), :SIXEL (Sixel images in the line Listener; half
+blocks in the window system for now) or :OFF.  The environment variable NG_GRAPHICS (on/off/sixel) overrides it.")
 (defvar *terminal-name* "" "What the terminal reported it is (XTVERSION), when it answered.")
 (defvar *cell-pixel-width* 10 "Width of a terminal cell in pixels (from the terminal when it says).")
 (defvar *cell-pixel-height* 20 "Height of a terminal cell in pixels.")
@@ -85,6 +86,7 @@ kitty graphics protocol) or :OFF.  The environment variable NG_GRAPHICS (on/off)
     (cond ((null e) *graphics-preference*)
           ((member (string-downcase e) '("0" "off" "no" "false") :test #'string=) :off)
           ((member (string-downcase e) '("1" "on" "yes" "true") :test #'string=) :on)
+          ((string= (string-downcase e) "sixel") :sixel)
           (t *graphics-preference*))))
 
 (defun %kitty-like-p (name)
@@ -92,6 +94,25 @@ kitty graphics protocol) or :OFF.  The environment variable NG_GRAPHICS (on/off)
   (or (%ci-search "kitty" name) (%ci-search "ghostty" name)
       (%ci-search "kitty" (getenv "TERM")) (%ci-search "ghostty" (getenv "TERM"))
       (%ci-search "ghostty" (getenv "TERM_PROGRAM")) (getenv "KITTY_WINDOW_ID") (getenv "GHOSTTY_RESOURCES_DIR")))
+
+(defun %termux-sixel-p (&optional (v (getenv "TERMUX_VERSION")))
+  "Whether V, a Termux version (by default this one's, from TERMUX_VERSION), is 0.118 or later, whose terminal
+draws Sixel images.  (Builds whose version is not a plain number, such as Google Play ones, are all newer.)"
+  (and v (> (length v) 0)
+         (or (not (digit-char-p (char v 0)))
+             (let* ((dot (position #\. v))
+                    (major (parse-integer v :end dot :junk-allowed t))
+                    (minor (and dot (parse-integer v :start (+ dot 1) :junk-allowed t))))
+               (or (and major (> major 0)) (and minor (>= minor 118)))))))
+
+(defun %line-graphics ()
+  "How the line Listener (no window system) shows an image at the cursor: :KITTY (kitty, Ghostty), :SIXEL (Termux,
+or anywhere with NG_GRAPHICS=sixel or the preference :SIXEL) or NIL (it prints as text)."
+  (let ((pref (%graphics-pref)))
+    (cond ((eq pref :off) nil)
+          ((eq pref :sixel) :sixel)
+          ((%kitty-like-p "") :kitty)
+          ((and (not (getenv "TMUX")) (%termux-sixel-p)) :sixel))))
 
 (defun detect-graphics ()
   "Ask the terminal (the window system must have set raw mode) whether it shows kitty-protocol images, and how
@@ -101,7 +122,7 @@ big its cells are.  Sets *GRAPHICS* and returns it."
     ;; probe only where the environment points at kitty or Ghostty (or when asked to): other terminals see no
     ;; unfamiliar escape sequences and the window system starts without waiting for a reply.  tmux does not pass
     ;; the protocol through by default.
-    (when (and (not (eq pref :off)) (not (getenv "TMUX")) (or (eq pref :on) (%kitty-like-p "")))
+    (when (and (not (member pref '(:off :sixel))) (not (getenv "TMUX")) (or (eq pref :on) (%kitty-like-p "")))
       (let ((r (ignore-errors (%term-graphics-probe 500))))
         (when r
           (destructuring-bind (ok name cw ch) r

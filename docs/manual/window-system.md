@@ -263,13 +263,19 @@ In other terminals an image is drawn with half-block characters, two coloured pi
 a text plot. `:graphics` says which is in use.
 
 The `graphics` setting chooses: `auto` (the default: kitty and Ghostty), `on` (any terminal that answers the kitty
-protocol's query) or `off`. The environment variable `NG_GRAPHICS=on` or `off` overrides it, for example when the
-terminal is not recognized over ssh. Inside tmux graphics stay off.
+protocol's query), `sixel` (see below) or `off`. The environment variable `NG_GRAPHICS=on`, `sixel` or `off` overrides
+it, for example when the terminal is not recognized over ssh. Inside tmux graphics stay off.
 
 Images can be made and drawn on directly: `(make-image 200 100)`, then `image-line`, `image-disc`,
 `image-fill-rect` and `image-polyline` with colours from `(rgb r g b)`; `image-pixel` reads a pixel back. Return an
 image to the Listener, or call `(draw-image img)`, to see it. In the line-mode Listener in kitty or Ghostty, `draw-image`
-shows it at the cursor.
+shows it at the cursor, and so do graphs and grammar-of-graphics plots returned there.
+
+**Sixel.** In the line-mode Listener in **Termux** (0.118 or later, found from `TERMUX_VERSION`), and in any terminal
+with `NG_GRAPHICS=sixel` or `:set graphics sixel` (xterm started with `-ti vt340`, foot, mlterm, WezTerm, Windows
+Terminal), images, graphs and plots are drawn at the cursor with Sixel instead: scaled to the cells they cover (when the
+terminal reports its size in pixels) and reduced to at most 256 colours. The window system does not use Sixel yet; there
+images are half blocks.
 
 See also the [Editor Manual](topic:editor-manual) and the [Developer Tools](topic:tools-manual).
 

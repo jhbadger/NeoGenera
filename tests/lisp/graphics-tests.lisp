@@ -165,6 +165,92 @@
   (let ((*graphics-preference* :on)) (is (null (detect-graphics))))
   (is (stringp (graphics-status))))
 
+;;; ---- Sixel ---------------------------------------------------------------------------------------------------
+
+(defun %sixel-decode (seq)
+  "Decode the Sixel sequence SEQ (as %SIXEL-ENCODE writes it) into (width height palette pixels): PALETTE a vector of
+(r g b) in percent, PIXELS a vector of palette indices (NIL where nothing was drawn)."
+  (let* ((q (position #\q seq)) (i (+ q 1)) (n (length seq)) w h px (pal (make-array 256 :initial-element nil))
+         (color 0) (x 0) (y 0))
+    (flet ((num () (let ((j i)) (loop while (and (< i n) (digit-char-p (char seq i))) do (incf i))
+                     (parse-integer seq :start j :end i))))
+      (when (char= (char seq i) #\") (incf i) (num) (incf i) (num) (incf i) (setq w (num)) (incf i) (setq h (num))
+        (setq px (make-array (* w h) :initial-element nil)))
+      (loop while (< i n) do
+        (let ((ch (char seq i)))
+          (cond ((char= ch #\#) (incf i)
+                 (setq color (num))
+                 (when (and (< i n) (char= (char seq i) #\;))
+                   (incf i) (num) (incf i)
+                   (let ((r (num))) (incf i) (let ((g (num))) (incf i) (setf (aref pal color) (list r g (num)))))))
+                ((char= ch #\$) (incf i) (setq x 0))
+                ((char= ch #\-) (incf i) (setq x 0 y (+ y 6)))
+                ((or (char= ch #\!) (<= 63 (char-code ch) 126))
+                 (let ((count 1))
+                   (when (char= ch #\!) (incf i) (setq count (num)))
+                   (let ((bits (- (char-code (char seq i)) 63)))
+                     (incf i)
+                     (dotimes (k count)
+                       (dotimes (b 6)
+                         (when (and (logbitp b bits) (< (+ y b) h) (< x w)) (setf (aref px (+ (* (+ y b) w) x)) color)))
+                       (incf x)))))
+                (t (incf i))))))
+    (list w h pal px)))
+
+(deftest sixel-encoding
+  ;; a white 5 x 8 image with a red pixel and a blue column: exact colours, every pixel where it belongs
+  (let ((img (make-image 5 8 (rgb 255 255 255))))
+    (image-fill-rect img 2 3 1 1 (rgb 255 0 0))
+    (image-fill-rect img 4 0 1 8 (rgb 0 0 255))
+    (let ((seq (%sixel-encode (image-pixels img) 5 8 5 8)))
+      (is (eql 0 (search (coerce (list (code-char 27) #\P) 'string) seq)))
+      (is (search "\"1;1;5;8" seq))
+      (is-equal (coerce (list (code-char 27) #\\) 'string) (subseq seq (- (length seq) 2)))
+      (destructuring-bind (w h pal px) (%sixel-decode seq)
+        (is-equal 5 w) (is-equal 8 h)
+        (is (every #'identity px))                                   ; every pixel drawn
+        (flet ((at (x y) (aref pal (aref px (+ (* y 5) x)))))
+          (is-equal '(100 100 100) (at 0 0))
+          (is-equal '(100 0 0) (at 2 3))
+          (is-equal '(0 0 100) (at 4 7))
+          (is-equal '(100 100 100) (at 3 7))))))
+  ;; scaled: 2 x 2 shown as 4 x 4
+  (let ((img (make-image 2 2 (rgb 0 0 0))))
+    (image-fill-rect img 1 1 1 1 (rgb 255 255 255))
+    (destructuring-bind (w h pal px) (%sixel-decode (%sixel-encode (image-pixels img) 2 2 4 4))
+      (is-equal 4 w) (is-equal 4 h)
+      (is-equal '(0 0 0) (aref pal (aref px 0)))
+      (is-equal '(100 100 100) (aref pal (aref px 15)))))
+  ;; many colours: at most 256, each pixel close to its original
+  (let ((img (make-image 64 40)))
+    (dotimes (x 64) (dotimes (y 40) (image-fill-rect img x y 1 1 (rgb (* x 4) (* y 6) (mod (* (+ x y) 9) 256)))))
+    (destructuring-bind (w h pal px) (%sixel-decode (%sixel-encode (image-pixels img) 64 40 64 40))
+      (is-equal 64 w)
+      (is (<= (count-if #'identity pal) 256))
+      (is (> (count-if #'identity pal) 100))
+      (is (every #'identity px))
+      (let ((worst 0))
+        (dotimes (x 64)
+          (dotimes (y 40)
+            (let ((c (aref pal (aref px (+ (* y 64) x)))) (o (image-pixel img x y)))
+              (multiple-value-bind (r g b) (%rgb-parts o)
+                (setq worst (max worst (abs (- (first c) (round (* r 100) 255))) (abs (- (second c) (round (* g 100) 255)))
+                                 (abs (- (third c) (round (* b 100) 255)))))))))
+        (is (< worst 16)))))
+  (is (null (ignore-errors (%sixel-encode "abc" 4 4 4 4))))          ; pixel string too short
+  (is (null (ignore-errors (%sixel-encode (image-pixels (make-image 2 2)) 2 2 0 4)))))
+
+(deftest sixel-detection
+  (is (%termux-sixel-p "0.118.0"))
+  (is (%termux-sixel-p "0.119.0-beta.1"))
+  (is (%termux-sixel-p "googleplay.2024.06.10"))
+  (is (not (%termux-sixel-p "0.117.1")))
+  (is (not (%termux-sixel-p "")))
+  (is (not (%termux-sixel-p nil)))
+  (unless (getenv "NG_GRAPHICS")
+    (let ((*graphics-preference* :sixel)) (is-equal :sixel (%line-graphics)) (is (null (detect-graphics))))
+    (let ((*graphics-preference* :off)) (is (null (%line-graphics))))))
+
 ;;; ---- palette images and the demos --------------------------------------------------------------------------
 
 (deftest palette-images

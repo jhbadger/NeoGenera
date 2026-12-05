@@ -16,7 +16,7 @@
 ;;; TEST is the result (an HTEST) of the test whose p-value the picture shows, if any.
 
 (defmethod print-object ((g graph) stream)
-  (if (and (%stream-terminal-p stream) (%kitty-like-p ""))
+  (if (and (%stream-terminal-p stream) (%line-graphics))
       (draw-image (graph-image g) :stream stream :cols (graph-cols g) :rows (graph-rows g))
       (write-string (graph-text g) stream)))
 

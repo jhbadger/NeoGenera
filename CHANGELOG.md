@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Sixel images in the line-mode Listener (Termux).** Images, `graph-*` pictures and grammar-of-graphics plots returned to the line-mode Listener
+  used to appear as pictures only in kitty and Ghostty and printed as text elsewhere. In Termux 0.118 or later (and in any Sixel terminal with
+  `NG_GRAPHICS=sixel` or `:set graphics sixel`) they are now drawn at the cursor with Sixel, scaled to the cells they cover and reduced to at
+  most 256 colours (median cut). The `graphics` setting now also applies to the line-mode Listener (`off` turns its pictures off). New primitives
+  `%sixel-encode`, `%term-sixel-inline` and `%term-cell-pixels`. The window system still uses half blocks outside kitty and Ghostty.
+
 * **Notebook exports never hide code.** In the HTML export a code line longer than the 46em column ran off to the right, behind a scrollbar macOS hides, and was cut off
   when the page was printed; code cells now wrap (`white-space:pre-wrap`; copied text keeps the original lines), notebook pages are wider (60em), and in print results wrap too.
   The PDF export, which wrapped long lines at exactly 86 characters and so could split a symbol such as `df-col` in two, now breaks after a space where it can.

@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <sys/ioctl.h>
 #include <time.h>
+#include <math.h>
 
 static struct termios saved_tio;
 static int term_active, atexit_set;
@@ -449,6 +450,216 @@ PRIM(p_term_image_inline) {
   return NIL;
 }
 
+/* ---- graphics: Sixel (line mode in Termux, xterm, foot ...) ------------------------------------------------
+   A Sixel image is drawn at the cursor in bands six pixels high; each band is written once per colour it uses,
+   as characters 63 + (a bit per pixel row), run-length compressed with "!count".  Sixel allows at most 256
+   colours, so the image is first scaled to the size it will cover and its colours reduced: kept exactly when it
+   has at most 256, otherwise by median cut over 15-bit colours. */
+
+typedef struct { char *p; size_t n, cap; } SxBuf;
+
+static void sx_put(SxBuf *b, const char *s, size_t n) {
+  if (b->n + n > b->cap) {
+    size_t c = b->cap ? b->cap : 65536; while (c < b->n + n) c *= 2;
+    char *nb = realloc(b->p, c); if (!nb) lisp_error("out of memory encoding a Sixel image");
+    b->p = nb; b->cap = c;
+  }
+  memcpy(b->p + b->n, s, n); b->n += n;
+}
+static void sx_str(SxBuf *b, const char *s) { sx_put(b, s, strlen(s)); }
+static void sx_num(SxBuf *b, long v) { char t[24]; int n = snprintf(t, sizeof t, "%ld", v); sx_put(b, t, (size_t)n); }
+
+/* Scale W x H RGB pixels to OW x OH by area averaging (each output pixel the mean of the source it covers). */
+static unsigned char *sx_resample(const unsigned char *px, long w, long h, long ow, long oh) {
+  unsigned char *out = malloc((size_t)(ow * oh * 3));
+  if (!out) lisp_error("out of memory scaling an image");
+  if (ow == w && oh == h) { memcpy(out, px, (size_t)(w * h * 3)); return out; }
+  float *tmp = malloc(sizeof(float) * (size_t)(ow * h * 3));
+  if (!tmp) { free(out); lisp_error("out of memory scaling an image"); }
+  double sx = (double)w / ow, sy = (double)h / oh;
+  for (long ox = 0; ox < ow; ox++) {                     /* horizontally: W x H -> OW x H */
+    double s0 = ox * sx, s1 = (ox + 1) * sx;
+    long i0 = (long)s0, i1 = (long)ceil(s1); if (i1 > w) i1 = w;
+    for (long y = 0; y < h; y++) {
+      double acc[3] = { 0, 0, 0 };
+      for (long ix = i0; ix < i1; ix++) {
+        double wt = (s1 < ix + 1 ? s1 : ix + 1) - (s0 > ix ? s0 : ix);
+        const unsigned char *p = px + (y * w + ix) * 3;
+        acc[0] += wt * p[0]; acc[1] += wt * p[1]; acc[2] += wt * p[2];
+      }
+      float *t = tmp + (y * ow + ox) * 3;
+      for (int k = 0; k < 3; k++) t[k] = (float)(acc[k] / (s1 - s0));
+    }
+  }
+  for (long oy = 0; oy < oh; oy++) {                     /* vertically: OW x H -> OW x OH */
+    double s0 = oy * sy, s1 = (oy + 1) * sy;
+    long i0 = (long)s0, i1 = (long)ceil(s1); if (i1 > h) i1 = h;
+    for (long x = 0; x < ow; x++) {
+      double acc[3] = { 0, 0, 0 };
+      for (long iy = i0; iy < i1; iy++) {
+        double wt = (s1 < iy + 1 ? s1 : iy + 1) - (s0 > iy ? s0 : iy);
+        const float *t = tmp + (iy * ow + x) * 3;
+        acc[0] += wt * t[0]; acc[1] += wt * t[1]; acc[2] += wt * t[2];
+      }
+      unsigned char *o = out + (oy * ow + x) * 3;
+      for (int k = 0; k < 3; k++) { double v = acc[k] / (s1 - s0) + 0.5; o[k] = (unsigned char)(v > 255 ? 255 : v < 0 ? 0 : v); }
+    }
+  }
+  free(tmp);
+  return out;
+}
+
+/* median cut over a histogram of 15-bit colours */
+static int sx_axis;
+static int sx_chan(int c, int axis) { return (c >> (10 - 5 * axis)) & 31; }
+static int sx_cmp(const void *a, const void *b) { return sx_chan(*(const int *)a, sx_axis) - sx_chan(*(const int *)b, sx_axis); }
+
+/* Reduce N pixels to at most 256 colours: fills PAL (r, g, b triples) and IDX (a palette index per pixel);
+   returns the number of colours. */
+static int sx_quantize(const unsigned char *px, size_t n, unsigned char pal[256][3], unsigned char *idx) {
+  /* exact, when there are few colours (an open-addressing table of 1024 slots) */
+  static long key[1024]; static int val[1024];
+  for (int i = 0; i < 1024; i++) key[i] = -1;
+  int nc = 0; size_t i;
+  for (i = 0; i < n; i++) {
+    long c = (long)px[i * 3] << 16 | px[i * 3 + 1] << 8 | px[i * 3 + 2];
+    unsigned hsh = (unsigned)((c * 2654435761u) >> 8) & 1023;
+    while (key[hsh] != -1 && key[hsh] != c) hsh = (hsh + 1) & 1023;
+    if (key[hsh] == -1) {
+      if (nc == 256) break;
+      key[hsh] = c; val[hsh] = nc;
+      pal[nc][0] = (unsigned char)(c >> 16); pal[nc][1] = (unsigned char)(c >> 8); pal[nc][2] = (unsigned char)c;
+      nc++;
+    }
+    idx[i] = (unsigned char)val[hsh];
+  }
+  if (i == n) return nc;
+  /* median cut */
+  static long hist[32768]; static int cols[32768]; static unsigned char lut[32768];
+  memset(hist, 0, sizeof hist);
+  for (i = 0; i < n; i++) hist[(px[i * 3] >> 3) << 10 | (px[i * 3 + 1] >> 3) << 5 | px[i * 3 + 2] >> 3]++;
+  int m = 0;
+  for (int c = 0; c < 32768; c++) if (hist[c]) cols[m++] = c;
+  int lo[256], hi[256], nb = 1; lo[0] = 0; hi[0] = m;
+  while (nb < 256) {
+    int best = -1; double bscore = 0; int baxis = 0;
+    for (int b = 0; b < nb; b++) {
+      if (hi[b] - lo[b] < 2) continue;
+      int mn[3] = { 31, 31, 31 }, mx[3] = { 0, 0, 0 }; long cnt = 0;
+      for (int k = lo[b]; k < hi[b]; k++)
+        for (int a = 0; a < 3; a++) { int v = sx_chan(cols[k], a); if (v < mn[a]) mn[a] = v; if (v > mx[a]) mx[a] = v; }
+      for (int k = lo[b]; k < hi[b]; k++) cnt += hist[cols[k]];
+      int ax = 0; for (int a = 1; a < 3; a++) if (mx[a] - mn[a] > mx[ax] - mn[ax]) ax = a;
+      double score = (double)(mx[ax] - mn[ax]) * (mx[ax] - mn[ax]) * pow((double)cnt, 0.25);
+      if (score > bscore) { bscore = score; best = b; baxis = ax; }
+    }
+    if (best < 0) break;
+    sx_axis = baxis;
+    qsort(cols + lo[best], (size_t)(hi[best] - lo[best]), sizeof(int), sx_cmp);
+    long total = 0, half = 0;
+    for (int k = lo[best]; k < hi[best]; k++) total += hist[cols[k]];
+    int cut = lo[best] + 1;
+    for (int k = lo[best]; k < hi[best] - 1; k++) { half += hist[cols[k]]; cut = k + 1; if (half * 2 >= total) break; }
+    lo[nb] = cut; hi[nb] = hi[best]; hi[best] = cut; nb++;
+  }
+  for (int b = 0; b < nb; b++) {
+    double s[3] = { 0, 0, 0 }; double cnt = 0;
+    for (int k = lo[b]; k < hi[b]; k++) {
+      int c = cols[k]; double h = (double)hist[c];
+      for (int a = 0; a < 3; a++) s[a] += h * (sx_chan(c, a) * 8 + 4);
+      cnt += h; lut[c] = (unsigned char)b;
+    }
+    for (int a = 0; a < 3; a++) { double v = s[a] / cnt + 0.5; pal[b][a] = (unsigned char)(v > 255 ? 255 : v); }
+  }
+  for (i = 0; i < n; i++) idx[i] = lut[(px[i * 3] >> 3) << 10 | (px[i * 3 + 1] >> 3) << 5 | px[i * 3 + 2] >> 3];
+  return nb;
+}
+
+static void sx_run(SxBuf *b, int ch, long count) {
+  if (count <= 0) return;
+  char c = (char)(63 + ch);
+  if (count > 3) { sx_put(b, "!", 1); sx_num(b, count); sx_put(b, &c, 1); }
+  else for (long k = 0; k < count; k++) sx_put(b, &c, 1);
+}
+
+/* The Sixel sequence (DCS ... ST) for W x H RGB pixels shown as OW x OH pixels; the caller frees B->p. */
+static void sixel_encode(SxBuf *b, const unsigned char *px, long w, long h, long ow, long oh) {
+  unsigned char *img = sx_resample(px, w, h, ow, oh);
+  size_t n = (size_t)(ow * oh);
+  unsigned char *idx = malloc(n), (*pal)[3] = malloc(256 * 3), *bits = malloc((size_t)(256 * ow));
+  if (!idx || !pal || !bits) { free(img); free(idx); free(pal); free(bits); lisp_error("out of memory encoding a Sixel image"); }
+  int nc = sx_quantize(img, n, pal, idx);
+  free(img);
+  sx_str(b, "\033P0;1;0q\"1;1;"); sx_num(b, ow); sx_put(b, ";", 1); sx_num(b, oh);      /* transparent background, 1:1 pixels */
+  for (int c = 0; c < nc; c++) {
+    sx_put(b, "#", 1); sx_num(b, c); sx_put(b, ";2;", 3);
+    for (int a = 0; a < 3; a++) { if (a) sx_put(b, ";", 1); sx_num(b, (pal[c][a] * 100 + 127) / 255); }
+  }
+  for (long y0 = 0; y0 < oh; y0 += 6) {
+    unsigned char used[256]; memset(used, 0, sizeof used);
+    for (long y = y0; y < y0 + 6 && y < oh; y++)
+      for (long x = 0; x < ow; x++) {
+        int c = idx[y * ow + x];
+        if (!used[c]) { used[c] = 1; memset(bits + (size_t)c * ow, 0, (size_t)ow); }
+        bits[(size_t)c * ow + x] |= (unsigned char)(1 << (y - y0));
+      }
+    int first = 1;
+    for (int c = 0; c < nc; c++) {
+      if (!used[c]) continue;
+      if (!first) sx_put(b, "$", 1);
+      first = 0;
+      sx_put(b, "#", 1); sx_num(b, c);
+      const unsigned char *row = bits + (size_t)c * ow;
+      long end = ow; while (end > 0 && row[end - 1] == 0) end--;       /* trailing empty sixels are not written */
+      long x = 0;
+      while (x < end) { long r = x; while (r < end && row[r] == row[x]) r++; sx_run(b, row[x], r - x); x = r; }
+    }
+    if (y0 + 6 < oh) sx_put(b, "-", 1);
+  }
+  sx_str(b, "\033\\");
+  free(idx); free(pal); free(bits);
+}
+
+static void need_out_size(Obj ow, Obj oh) {
+  if (!FIXP(ow) || !FIXP(oh) || UNFIX(ow) <= 0 || UNFIX(oh) <= 0 || UNFIX(ow) > 8192 || UNFIX(oh) > 8192)
+    lisp_error("Sixel output size must be between 1 and 8192 pixels");
+}
+
+PRIM(p_sixel_encode) {
+  /* (%sixel-encode pixels width height out-width out-height): the Sixel sequence for an RGB image shown as
+     OUT-WIDTH x OUT-HEIGHT pixels, as a string */
+  UNUSED_ARGS;
+  need_image(argv[0], argv[1], argv[2]); need_out_size(argv[3], argv[4]);
+  SxBuf b = { 0, 0, 0 };
+  sixel_encode(&b, (const unsigned char *)NSTR_DATA(argv[0]), (long)UNFIX(argv[1]), (long)UNFIX(argv[2]), (long)UNFIX(argv[3]), (long)UNFIX(argv[4]));
+  Obj s = make_string(b.p, b.n);
+  free(b.p);
+  return s;
+}
+
+PRIM(p_term_sixel_inline) {
+  /* (%term-sixel-inline pixels width height out-width out-height): show an image at the cursor with Sixel
+     (line mode, no window system), scaled to OUT-WIDTH x OUT-HEIGHT pixels */
+  UNUSED_ARGS;
+  need_image(argv[0], argv[1], argv[2]); need_out_size(argv[3], argv[4]);
+  SxBuf b = { 0, 0, 0 };
+  sixel_encode(&b, (const unsigned char *)NSTR_DATA(argv[0]), (long)UNFIX(argv[1]), (long)UNFIX(argv[2]), (long)UNFIX(argv[3]), (long)UNFIX(argv[4]));
+  fflush(stdout);
+  write_all(b.p, b.n);
+  free(b.p);
+  return NIL;
+}
+
+PRIM(p_term_cell_pixels) {
+  /* (%term-cell-pixels) -> (width height) of a terminal cell in pixels, when the terminal reports its size in
+     pixels (TIOCGWINSZ), else NIL */
+  UNUSED_ARGS;
+  struct winsize ws;
+  if (isatty(1) && ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0 && ws.ws_xpixel > 0 && ws.ws_ypixel > 0)
+    return cons(FIX(ws.ws_xpixel / ws.ws_col), cons(FIX(ws.ws_ypixel / ws.ws_row), NIL));
+  return NIL;
+}
+
 PRIM(p_term_clipboard_set) {
   /* (%term-clipboard-set string): put STRING on the system clipboard with OSC 52 (kitty, Ghostty, iTerm2,
      WezTerm, Alacritty, xterm, Termux...).  Terminals without it ignore the sequence. */
@@ -489,4 +700,7 @@ void init_prims_term(void) {
   defprim("%TERM-IMAGE-SEND", p_term_image_send, 6, 6);
   defprim("%TERM-IMAGE-INLINE", p_term_image_inline, 5, 5);
   defprim("%TERM-IMAGE-DELETE", p_term_image_delete, 1, 1);
+  defprim("%SIXEL-ENCODE", p_sixel_encode, 5, 5);
+  defprim("%TERM-SIXEL-INLINE", p_term_sixel_inline, 5, 5);
+  defprim("%TERM-CELL-PIXELS", p_term_cell_pixels, 0, 0);
 }

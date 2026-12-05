@@ -163,7 +163,7 @@ Text plots use Unicode braille and block characters: [plot-scatter](fn:plot-scat
 [graph-histogram](fn:graph-histogram), [graph-boxplot](fn:graph-boxplot), [graph-pca](fn:graph-pca), [graph-pcoa](fn:graph-pcoa),
 [graph-dendrogram](fn:graph-dendrogram) and [graph-heatmap](fn:graph-heatmap) draw the same kinds of plot as real images (anti-aliased
 lines and points, filled bars, colour scales) and return a graph. In the window system on a terminal that shows images (kitty or
-Ghostty) a graph returned to the Listener, or given to [show-plot](fn:show-plot), appears as one picture: the title, the numbers
+Ghostty), and in the line-mode Listener there or in Termux (with Sixel), a graph returned to the Listener, or given to [show-plot](fn:show-plot), appears as one picture: the title, the numbers
 of the axes and their labels are drawn into its margins, so it stays whole when it is saved in a notebook or exported to HTML or PDF.
 Anywhere else it prints as the matching text plot, so code that makes graphs works on every terminal.
 `(graph-function #'sin 0 10 :title "sine")` is a quick try. `graph-image` is the whole picture, margins included, an image you can
