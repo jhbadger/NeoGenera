@@ -204,7 +204,7 @@ where a piece is (text style pres).  A word may span several segments (styles)."
 (defun draw-image (image &key (stream *standard-output*) cols rows)
   "Show IMAGE on STREAM, COLS x ROWS cells (by default its pixel size in cells).  On a window pane the image
 becomes part of the output (drawn by the terminal in kitty and Ghostty, with half blocks elsewhere); on the
-terminal of the line Listener in kitty or Ghostty (or with Sixel, in Termux) it is shown at the cursor; on other
+terminal of the line Listener in kitty or Ghostty (or with Sixel, where the terminal draws it) it is shown at the cursor; on other
 streams it is printed."
   (when (and (%stream-terminal-p stream) (eq (%line-graphics) :sixel))
     (let ((px (%term-cell-pixels)))           ; the real cell size, when the terminal says, so the picture fits its cells
@@ -237,9 +237,10 @@ streams it is printed."
   "In the line Listener on a terminal that shows images (see %LINE-GRAPHICS), draw VALUE at the cursor when it is a
 picture (an image, a graph, a ggplot) and return true.  The Listener asks this before printing a value, because
 PRINT-OBJECT writes to a string and so cannot draw."
-  (when (and (%stream-terminal-p *standard-output*) (%line-graphics))
-    (multiple-value-bind (image cols rows) (%line-picture value)
-      (when image (draw-image image :stream *standard-output* :cols cols :rows rows) t))))
+  (multiple-value-bind (image cols rows) (%line-picture value)          ; only a picture makes the terminal be asked
+    (when (and image (%stream-terminal-p *standard-output*) (%line-graphics))
+      (draw-image image :stream *standard-output* :cols cols :rows rows)
+      t)))
 
 (defun draw-image-row (stream image row cols rows)
   "Write row ROW of IMAGE shown on COLS x ROWS cells to the pane STREAM, at the current column (no newline)."

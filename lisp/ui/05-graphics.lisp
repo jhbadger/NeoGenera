@@ -72,7 +72,8 @@
 
 (defvar *graphics* nil "The way the window system shows images: :KITTY (the terminal draws them) or NIL (half blocks).")
 (defvar *graphics-preference* :auto
-  "Whether to use the terminal's image support: :AUTO (in kitty and Ghostty, and Sixel in Termux's line Listener),
+  "Whether to use the terminal's image support: :AUTO (in kitty and Ghostty, and Sixel in the line Listener where the
+terminal says it draws Sixel),
 :ON (whenever the terminal accepts the kitty graphics protocol), :SIXEL (Sixel images in the line Listener; half
 blocks in the window system for now) or :OFF.  The environment variable NG_GRAPHICS (on/off/sixel) overrides it.")
 (defvar *terminal-name* "" "What the terminal reported it is (XTVERSION), when it answered.")
@@ -95,24 +96,35 @@ blocks in the window system for now) or :OFF.  The environment variable NG_GRAPH
       (%ci-search "kitty" (getenv "TERM")) (%ci-search "ghostty" (getenv "TERM"))
       (%ci-search "ghostty" (getenv "TERM_PROGRAM")) (getenv "KITTY_WINDOW_ID") (getenv "GHOSTTY_RESOURCES_DIR")))
 
-(defun %termux-sixel-p (&optional (v (getenv "TERMUX_VERSION")))
-  "Whether V, a Termux version (by default this one's, from TERMUX_VERSION), is 0.118 or later, whose terminal
-draws Sixel images.  (Builds whose version is not a plain number, such as Google Play ones, are all newer.)"
-  (and v (> (length v) 0)
-         (or (not (digit-char-p (char v 0)))
-             (let* ((dot (position #\. v))
-                    (major (parse-integer v :end dot :junk-allowed t))
-                    (minor (and dot (parse-integer v :start (+ dot 1) :junk-allowed t))))
-               (or (and major (> major 0)) (and minor (>= minor 118)))))))
+(defun %da1-attributes (reply)
+  "The numbers of a primary device attributes REPLY (\"ESC [ ? 64;1;4c\"), as a list; NIL for NIL."
+  (when reply
+    (let ((q (position #\? reply)) (acc nil) (n nil))
+      (when q
+        (loop for i from (+ q 1) below (length reply)
+              for ch = (char reply i)
+              do (cond ((digit-char-p ch) (setq n (+ (* 10 (or n 0)) (digit-char-p ch))))
+                       (t (when n (push n acc)) (setq n nil))))
+        (nreverse acc)))))
+
+(defvar *terminal-sixel* :unknown
+  "Whether the line Listener's terminal said it draws Sixel images (attribute 4 of its device attributes): T or NIL,
+or :UNKNOWN until the first picture asks.")
+
+(defun %terminal-sixel-p ()
+  "Ask the terminal once (in line mode) whether it draws Sixel images; the answer is kept in *TERMINAL-SIXEL*."
+  (when (eq *terminal-sixel* :unknown)
+    (setq *terminal-sixel* (and (member 4 (%da1-attributes (ignore-errors (%term-da1-query 300)))) t)))
+  *terminal-sixel*)
 
 (defun %line-graphics ()
-  "How the line Listener (no window system) shows an image at the cursor: :KITTY (kitty, Ghostty), :SIXEL (Termux,
-or anywhere with NG_GRAPHICS=sixel or the preference :SIXEL) or NIL (it prints as text)."
+  "How the line Listener (no window system) shows an image at the cursor: :KITTY (kitty, Ghostty), :SIXEL (a terminal
+that says it draws Sixel, or anywhere with NG_GRAPHICS=sixel or the preference :SIXEL) or NIL (it prints as text)."
   (let ((pref (%graphics-pref)))
     (cond ((eq pref :off) nil)
           ((eq pref :sixel) :sixel)
           ((%kitty-like-p "") :kitty)
-          ((and (not (getenv "TMUX")) (%termux-sixel-p)) :sixel))))
+          ((%terminal-sixel-p) :sixel))))
 
 (defun detect-graphics ()
   "Ask the terminal (the window system must have set raw mode) whether it shows kitty-protocol images, and how

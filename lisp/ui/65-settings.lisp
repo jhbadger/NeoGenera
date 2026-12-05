@@ -225,7 +225,7 @@ other entries of an existing file are kept.  Returns PATH."
   :get (lambda () *kitty-keys-preference*)
   :set (lambda (v) (setq *kitty-keys-preference* v) (apply-kitty-keys)))
 
-(define-setting :graphics :choice "Show images and graphs with the terminal's graphics: auto (kitty, Ghostty; Sixel in Termux's line Listener), on, sixel (line Listener only), off."
+(define-setting :graphics :choice "Show images and graphs with the terminal's graphics: auto (kitty, Ghostty; Sixel in the line Listener where the terminal draws it), on, sixel (line Listener only), off."
   :default :auto :choices '(:auto :on :sixel :off)
   :get (lambda () *graphics-preference*)
   :set (lambda (v)

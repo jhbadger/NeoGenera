@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-* **Sixel images in the line-mode Listener (Termux).** Images, `graph-*` pictures and grammar-of-graphics plots returned to the line-mode Listener
-  used to appear as pictures only in kitty and Ghostty and printed as text elsewhere. In Termux 0.118 or later (and in any Sixel terminal with
-  `NG_GRAPHICS=sixel` or `:set graphics sixel`) they are now drawn at the cursor with Sixel, scaled to the cells they cover and reduced to at
+* **Sixel images in the line-mode Listener.** Images, `graph-*` pictures and grammar-of-graphics plots returned to the line-mode Listener
+  used to appear as pictures only in kitty and Ghostty and printed as text elsewhere. In a terminal that says it draws Sixel (asked once, with the
+  standard device attributes query, when the first picture is shown), or anywhere with `NG_GRAPHICS=sixel` or `:set graphics sixel`, they are now drawn at the cursor with Sixel, scaled to the cells they cover and reduced to at
   most 256 colours (median cut). The `graphics` setting now also applies to the line-mode Listener (`off` turns its pictures off). New primitives
-  `%sixel-encode`, `%term-sixel-inline` and `%term-cell-pixels`. The window system still uses half blocks outside kitty and Ghostty.
+  `%sixel-encode`, `%term-sixel-inline`, `%term-cell-pixels` and `%term-da1-query`. The window system still uses half blocks outside kitty and Ghostty.
   This also fixes graphs and ggplots returned to the line-mode Listener in kitty and Ghostty, which printed as text: their `print-object` tested for the
   terminal, but the printer always hands it a string stream. The Listener now draws returned pictures itself (`%line-picture`, `%draw-picture-value`).
 

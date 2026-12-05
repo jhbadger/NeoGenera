@@ -650,6 +650,42 @@ PRIM(p_term_sixel_inline) {
   return NIL;
 }
 
+PRIM(p_term_da1_query) {
+  /* (%term-da1-query timeout-ms) -> the terminal's primary device attributes reply ("ESC [ ? 64;1;4;...c") as a
+     string, or NIL.  For line mode (no window system): it puts the terminal in raw mode without echo just long
+     enough to ask and read the reply, then restores it.  An attribute 4 means the terminal draws Sixel images. */
+  UNUSED_ARGS;
+  if (term_active || !isatty(0) || !isatty(1)) return NIL;
+  long timeout = FIXP(argv[0]) ? (long)UNFIX(argv[0]) : 300;
+  struct termios saved, raw;
+  if (tcgetattr(0, &saved) != 0) return NIL;
+  raw = saved;
+  raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+  raw.c_cc[VMIN] = 0; raw.c_cc[VTIME] = 0;
+  if (tcsetattr(0, TCSANOW, &raw) != 0) return NIL;
+  fflush(stdout);
+  write_all("\033[c", 3);
+  unsigned char rb[256]; size_t rn = 0;
+  long deadline = now_ms2() + timeout;
+  long start = -1, end = -1;
+  while (end < 0 && rn < sizeof rb) {
+    long wait = deadline - now_ms2(); if (wait <= 0) break;
+    struct pollfd pf = { 0, POLLIN, 0 };
+    if (poll(&pf, 1, (int)wait) <= 0) continue;
+    ssize_t n = read(0, rb + rn, sizeof rb - rn);
+    if (n <= 0) break;
+    rn += (size_t)n;
+    for (size_t i = 0; i + 2 < rn && end < 0; i++)
+      if (rb[i] == 0x1b && rb[i + 1] == '[' && rb[i + 2] == '?') {
+        size_t j = i + 3; while (j < rn && ((rb[j] >= '0' && rb[j] <= '9') || rb[j] == ';')) j++;
+        if (j < rn && rb[j] == 'c') { start = (long)i; end = (long)j; }
+      }
+  }
+  tcsetattr(0, TCSANOW, &saved);
+  if (end < 0) return NIL;
+  return make_string((const char *)rb + start, (size_t)(end - start + 1));
+}
+
 PRIM(p_term_cell_pixels) {
   /* (%term-cell-pixels) -> (width height) of a terminal cell in pixels, when the terminal reports its size in
      pixels (TIOCGWINSZ), else NIL */
@@ -703,4 +739,5 @@ void init_prims_term(void) {
   defprim("%SIXEL-ENCODE", p_sixel_encode, 5, 5);
   defprim("%TERM-SIXEL-INLINE", p_term_sixel_inline, 5, 5);
   defprim("%TERM-CELL-PIXELS", p_term_cell_pixels, 0, 0);
+  defprim("%TERM-DA1-QUERY", p_term_da1_query, 1, 1);
 }

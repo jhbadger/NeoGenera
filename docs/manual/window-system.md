@@ -271,9 +271,10 @@ Images can be made and drawn on directly: `(make-image 200 100)`, then `image-li
 image to the Listener, or call `(draw-image img)`, to see it. In the line-mode Listener in kitty or Ghostty, `draw-image`
 shows it at the cursor, and so do graphs and grammar-of-graphics plots returned there.
 
-**Sixel.** In the line-mode Listener in **Termux** (0.118 or later, found from `TERMUX_VERSION`), and in any terminal
-with `NG_GRAPHICS=sixel` or `:set graphics sixel` (xterm started with `-ti vt340`, foot, mlterm, WezTerm, Windows
-Terminal), images, graphs and plots are drawn at the cursor with Sixel instead: scaled to the cells they cover (when the
+**Sixel.** In the line-mode Listener on a terminal that says it draws Sixel images (asked once, with the standard
+device attributes query, when the first picture is shown: xterm started with `-ti vt340`, foot, mlterm, WezTerm,
+Windows Terminal, tmux 3.4 and later, Termux builds from late 2026 on), or anywhere with `NG_GRAPHICS=sixel` or
+`:set graphics sixel`, images, graphs and plots are drawn at the cursor with Sixel instead: scaled to the cells they cover (when the
 terminal reports its size in pixels) and reduced to at most 256 colours. The window system does not use Sixel yet; there
 images are half blocks.
 

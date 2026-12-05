@@ -241,12 +241,15 @@
   (is (null (ignore-errors (%sixel-encode (image-pixels (make-image 2 2)) 2 2 0 4)))))
 
 (deftest sixel-detection
-  (is (%termux-sixel-p "0.118.0"))
-  (is (%termux-sixel-p "0.119.0-beta.1"))
-  (is (%termux-sixel-p "googleplay.2024.06.10"))
-  (is (not (%termux-sixel-p "0.117.1")))
-  (is (not (%termux-sixel-p "")))
-  (is (not (%termux-sixel-p nil)))
+  ;; the device attributes reply: 4 means Sixel (Termux's development builds say 4; its releases do not)
+  (let ((esc (string (code-char 27))))
+    (is (member 4 (%da1-attributes (%string-concat esc "[?64;1;2;4;6;9;15;18;21;22c"))))
+    (is (not (member 4 (%da1-attributes (%string-concat esc "[?64;1;2;6;9;15;18;21;22c")))))
+    (is-equal '(62 4) (%da1-attributes (%string-concat esc "[?62;4c"))))
+  (is (null (%da1-attributes nil)))
+  (is (null (%term-da1-query 50)))                                   ; no terminal here
+  (let ((*terminal-sixel* nil) (*graphics-preference* :auto))
+    (unless (or (getenv "NG_GRAPHICS") (%kitty-like-p "")) (is (null (%line-graphics)))))
   (unless (getenv "NG_GRAPHICS")
     (let ((*graphics-preference* :sixel)) (is-equal :sixel (%line-graphics)) (is (null (detect-graphics))))
     (let ((*graphics-preference* :off)) (is (null (%line-graphics)))))
