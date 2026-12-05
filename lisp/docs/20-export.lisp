@@ -163,8 +163,10 @@ table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.2em .6em;tex
                    (hpts (* (image-height img) (/ wpts (image-width img)))))
               (when (> hpts 660) (setq wpts (* wpts (/ 660 hpts)) hpts 660))
               (when (and (< (- y hpts 4) 54) cur) (new-page))
-              (setq y (- y hpts 4))
-              (setq cur (cons (list :image (+ 54 prefw) (round y) (round wpts) (round hpts) img) cur))
+              ;; Y stays an integer: (* h (/ w0 w)) is often a ratio such as 7509/19, which a PDF reader cannot parse, so the
+              ;; text after a picture would be thrown to the foot of the page.
+              (setq y (round (- y hpts 4)))
+              (setq cur (cons (list :image (+ 54 prefw) y (round wpts) (round hpts) img) cur))
               (let ((i 0))
                 (dolist (pre prefixes)
                   (when (> (length (string-trim " " pre)) 0)

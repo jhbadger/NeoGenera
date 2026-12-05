@@ -192,7 +192,8 @@ same cells back. The functions are `read-notebook`, `write-notebook`, `parse-not
 ## Pictures in results
 
 A cell that draws a graph or an image (`graph-histogram`, `graph-scatter`, `draw-image` ...) shows it in the result, in a terminal
-that can show images. When you save the notebook, each picture is written as a PNG file in a folder beside the notebook, named
+that can show images (elsewhere a `graph-*` plot shows as its text plot; a `ggplot` is drawn in half blocks). [run-notebook](fn:run-notebook),
+which has no terminal, keeps every graph as a picture, so its saved results and exports have them. When you save the notebook, each picture is written as a PNG file in a folder beside the notebook, named
 after it: `demo.md` gets `demo_files/`. In the saved result a row of the picture becomes a line such as
 
 ```

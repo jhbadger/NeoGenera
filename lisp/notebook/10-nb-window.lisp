@@ -504,7 +504,7 @@ text for showing and exporting.  With ONLY-FAILED, only the cells that show an e
   "Run every code cell in order in a fresh package (cells with eval=false are skipped); stops at the first error.  The inline
 expressions of each commentary cell are worked out as the run passes it, so they see the notebook as it was at that point (as when R
 Markdown is knitted); one that fails is tried again at the end, in case it refers to a later cell."
-  (let ((result (let ((*nb-defer-inline* t)) (%nb-run-all-1 nb))))
+  (let ((result (let ((*nb-defer-inline* t) (gg::*gg-default-size* nil)) (%nb-run-all-1 nb))))
     (nb-update-inline nb t)          ; commentary was done in order, as it is knitted; what failed may refer to a later cell
     result))
 

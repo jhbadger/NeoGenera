@@ -17,7 +17,7 @@ of formats (\"html\", \"pdf\", or a language to tangle: see EXPORT-NOTEBOOK) wri
 did unless QUIET.  Returns (values T list-of-files) when all ran, or (values NIL message) naming the first cell that failed and its
 error; a failed notebook is still saved (with the error in the cell's result) but nothing is exported."
   (unless (probe-file path) (error "There is no notebook file ~A" path))
-  (let* ((wm (make-wm 40 110)) (nb (open-notebook wm path)) (ran (nb-run-all nb)) (files nil))
+  (let* ((wm (make-wm 40 110)) (nb (open-notebook wm path)) (ran (let ((*graphs-as-pictures* t)) (nb-run-all nb))) (files nil))
     (flet ((say (fmt &rest args) (unless quiet (apply #'format t fmt args) (terpri))))
       (when save (nb-save nb path) (push path files))
       (if ran

@@ -209,7 +209,10 @@ and `scale-fill-...`; for size and shape by [scale-size](fn:scale-size), [scale-
 and `"grey80"`, or what `rgb` makes ([gg-color](fn:gg-color)). A discrete variable that is a number (a dose) is made discrete by giving its scale: `(scale-colour-discrete)`.
 
 **Facets and labels.** [facet-wrap](fn:facet-wrap) splits the plot into panels by the values of one or more columns (`:nrow`, `:ncol`, `:scales :free`, `:free-x` or `:free-y`, and a `:labeller` function) and [facet-grid](fn:facet-grid) lays
-the panels out with a column for rows and another for columns. [labs](fn:labs) sets `:title :subtitle :caption :x :y` and the legend titles (`(labs :colour nil)` removes one; long titles and panel labels are wrapped to fit); [guides](fn:guides) switches a legend off (`(guides :size :none)`); [gg-size](fn:gg-size) sets the size in pixels the plot is drawn at (R's `fig.width`/`fig.height`: `(gg-size 760 480)`);
+the panels out with a column for rows and another for columns. With free x scales (`:free` or `:free-x`) histograms and densities are computed over each panel's own range,
+as in ggplot2, so every panel gets its full set of bins; with fixed scales the bins are the same in every panel. [labs](fn:labs) sets `:title :subtitle :caption :x :y` and the legend titles (`(labs :colour nil)` removes one; long titles and panel labels are wrapped to fit); [guides](fn:guides) switches a legend off (`(guides :size :none)`); [gg-size](fn:gg-size), added to a plot like any other component, sets the size in pixels it is drawn at (`(gg+ p (gg-size 760 480))`; called on its own it does nothing), and
+[gg-default-size](fn:gg-default-size) sets it for every later plot that has no size of its own, as R's `fig.width`/`fig.height` do for the chunks that follow (`(gg-default-size 760 480)`;
+with no arguments back to 640 x 420; a notebook run from the top starts from the default and leaves it as it was);
 [theme-minimal](fn:theme-minimal) (the default), [theme-gray](fn:theme-gray), [theme-bw](fn:theme-bw), [theme-classic](fn:theme-classic) and [theme-dark](fn:theme-dark) set the look and [theme](fn:theme) adjusts it
 (`:legend-position :bottom`, `:base-size 9`).
 

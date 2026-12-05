@@ -15,7 +15,7 @@
 (defpackage :gg
   (:use :common-lisp)
   (:export
-   #:ggplot #:ggplot-p #:gg+ #:aes #:labs #:xlab #:ylab #:ggtitle #:theme #:guides #:gg-size #:theme-minimal #:theme-gray
+   #:ggplot #:ggplot-p #:gg+ #:aes #:labs #:xlab #:ylab #:ggtitle #:theme #:guides #:gg-size #:gg-default-size #:theme-minimal #:theme-gray
    #:theme-bw #:theme-classic #:theme-dark #:facet-wrap #:facet-grid #:stat-summary #:xlim #:ylim #:gg-render #:gg-draw
    #:gg-svg-string #:ggsave #:gg-raster #:gg-svg #:gg-color #:gg-color-hex #:gg-mix #:gg-volcano #:gcanvas #:make-gcanvas
    #:with-gcanvas-clip #:gc-rect #:gc-line #:gc-polyline #:gc-polygon #:gc-circle #:gc-text #:geom-point #:geom-jitter

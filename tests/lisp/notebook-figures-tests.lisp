@@ -200,6 +200,24 @@
       (is (search "(hello) Tj" pdf)) (is (not (search "/XObject" pdf))) (is (search "/Size 7" pdf)))
     (ignore-errors (delete-file path))))
 
+(deftest notebook-pdf-text-after-picture
+  ;; a picture whose height scales to a ratio (507 * 500/760) must not make the text after it a fraction such as 7509/19:
+  ;; a PDF reader rejects that position and drops the text at the foot of the page
+  (let* ((lines (list (cons :text "before") (list :image (make-image 760 507) 10 40 nil) (cons :text "after") (cons :code "more")))
+         (pages (%paginate lines)) (path "/tmp/ng-nbf-ratio.pdf"))
+    (dolist (page pages)
+      (dolist (e page)
+        (if (eq (first e) :image)
+            (is (every #'integerp (list (second e) (third e) (fourth e) (fifth e))))
+            (is (and (integerp (third e)) (integerp (fourth e)))))))
+    (write-pdf path lines)
+    (let ((pdf (join-lines (read-file-lines path))))
+      (is (search "(after) Tj" pdf))
+      (dolist (l (split-lines pdf))
+        (let ((tm (search " Tm " l)))
+          (when tm (is (not (find #\/ l :end tm :start (search "Tf" l))))))))
+    (ignore-errors (delete-file path))))
+
 (defun nbf-graph (out)
   "A real graph (title, axis numbers and labels in the picture) shown on the pane stream OUT: returns :DONE."
   (%draw-graph (graph-scatter '(1 2 3 4 5 6) '(2 4 5 4 6 9) :width 30 :height 8 :title "Trend" :xlabel "week" :ylabel "sales") out)

@@ -311,7 +311,11 @@ marks the cut.  Drawn in pixels where the terminal can, else it prints as PLOT-D
       (terpri out))
     g))
 
+(defvar *graphs-as-pictures* nil
+  "True to show graphs on a window pane as pictures even where the terminal cannot draw images (they are then drawn in half blocks):
+RUN-NOTEBOOK binds it, as a notebook run without a terminal must keep its graphs as pictures to save and export them.")
+
 (defmethod present-graphically ((g graph) stream)
-  (when (eq *graphics* :kitty) (%draw-graph g stream) t))
+  (when (or (eq *graphics* :kitty) *graphs-as-pictures*) (%draw-graph g stream) t))
 
 (define-presentation-type 'graph '(t))
