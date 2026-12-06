@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+* **Calculus for the symbolic layer** (phase S3 of `docs/design/symbolic.md`). `series` expands an expression about a point (or `infinity`) as Mathematica's `SeriesData`, with Laurent and Puiseux
+  terms (`1/x`, `sqrt x`) and symbolic coefficients; `series-normal`, `series-coefficient` and `residue` read it. `limit` decides limits by series, then by infinity arithmetic and L'Hopital's rule, with
+  one-sided limits and `infinity`: `sin x / x`, `x log x`, `(1 + 1/x)^x`, `x^x`, `cos(x)^(1/x^2)` and `sqrt(x^2+x) - x` all come out right, and a limit that does not exist is `indeterminate`.
+  `symbolic-sum` and `symbolic-product` give closed forms (Faulhaber, polynomial times geometric, telescoping rational terms, the p-series with `pi^2/6`, the exponential series, and limits of finite
+  forms for infinite sums). `integrate` now also does rational functions by partial fractions, `log`, `atan`, `asin`, `acos`, `sinh`, `cosh`, `tan`, `tanh`, powers of `sin`, `cos` and `tan`, square roots of quadratics,
+  `exp` times `sin` or `cos`, integration by parts and u-substitution; each antiderivative found by the new methods is verified by differentiation, so an integral with no elementary antiderivative
+  (`sin(x^2)`) is still an error. `definite-integral` accepts `infinity` bounds. New `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian` and `wronskian`. `simplify`, `differentiate` and
+  `evaluate-expr` know `atan`, `asin`, `acos`, `sinh`, `cosh`, `tanh` and `factorial`, and `sin`, `cos` and `tan` are exact at multiples of `pi/6` and `pi/4`.
+
+* **Polynomial algebra and factorisation** (phase S2 of `docs/design/symbolic.md`). New `lisp/math/82-polynomial.lisp` and `83-factor.lisp`. Expressions are converted to sparse exact
+  multivariate polynomials over any "variables" (symbols, or calls such as `(sin x)`): `poly-variables`, `poly-coefficient`, `poly-coefficient-list`, `poly-exponent`, `collect-terms`,
+  `poly-quotient`, `poly-remainder`, `polynomial-gcd`, `polynomial-lcm` (any number of variables, symbolic coefficients), `poly-resultant`, `poly-discriminant`, and the rational-function
+  functions `together` and `cancel`. `factor` factors over the integers (factorisation modulo a prime, Hensel lifting, Zassenhaus recombination; several variables by Kronecker substitution),
+  `factor-square-free` stops at the squarefree parts, and `apart` gives partial fractions of a rational function of one variable. `x^4+4`, `x^12-1`, the degree-8 minimal polynomial of
+  sqrt2+sqrt3+sqrt5 (irreducible, yet reducible modulo every prime), `x^4-y^4` and `x^3+y^3+1-3xy` all factor correctly; `x^105-1` splits into its eight cyclotomic factors in under 0.2 s.
+  `*factor-max-degree*` caps the Kronecker image; beyond it the polynomial is returned unfactored.
+
+* **Pattern matching and rewrite rules for the symbolic layer** (phase S1 of `docs/design/symbolic.md`, a Mathematica-inspired extension of `lisp/math/80-symbolic.lisp`).
+  New `lisp/math/81-rewrite.lisp`: `pattern-match` with `?x` / `??x` / `?_` variables, `(:test ..)`, `(:and ..)`, `(:or ..)`, `(:not ..)`, head variables, and flat/orderless
+  matching for `+ * and or` (`set-expr-attributes`); `make-rule` with `:when` guards and `(:call fn)` right-hand sides; `replace-all`, `replace-repeated` (with `:normalize`, e.g. `#'simplify`),
+  `defrules` / `apply-rules`; and the queries `expr-cases`, `expr-count`, `expr-free-p`, `expr-match-p`, `expr-position`. Later phases (multivariate polynomials, limits, `solve`, `dsolve`,
+  transforms) are laid out in the design document.
+
 * **Notebook exports never hide code.** In the HTML export a code line longer than the 46em column ran off to the right, behind a scrollbar macOS hides, and was cut off
   when the page was printed; code cells now wrap (`white-space:pre-wrap`; copied text keeps the original lines), notebook pages are wider (60em), and in print results wrap too.
   The PDF export, which wrapped long lines at exactly 86 characters and so could split a symbol such as `df-col` in two, now breaks after a space where it can.

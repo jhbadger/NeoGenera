@@ -1,0 +1,221 @@
+# Symbolic mathematics: Mathematica-inspired extensions
+
+Status: design (2026-12-05). Phases S1 (the rewrite engine, `lisp/math/81-rewrite.lisp`), S2 (polynomials,
+`82-polynomial.lisp` and `83-factor.lisp`) and S3 (calculus: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`,
+`87-integrate.lisp`, `88-vector-calculus.lisp`) are implemented; S4 onward are planned.
+
+## Motivation
+
+`lisp/math/80-symbolic.lisp` is a 259-line Macsyma-style layer: `simplify`, `expand`, `differentiate`,
+`integrate` (polynomials, powers, `exp`, `sin`, `cos`, linear arguments), `taylor-series`, single-variable
+polynomials as coefficient lists, and `solve-linear` / `solve-quadratic`. It has no limits, no equation
+systems, no pattern matching, and no multivariate polynomials.
+
+The Woxi project (a Wolfram Language interpreter in Rust) tracks every Wolfram Language function in
+`functions.csv`. Of 6,481 entries, 3,579 are implemented, and its symbolic core is largely covered. We use
+that list as a menu of what is worth having, not as a specification. The Wolfram language is the
+inspiration; we do not aim for compatibility.
+
+## Goals and non-goals
+
+Goals:
+
+* Keep expressions as ordinary Lisp lists so that the existing functions, the Prolog and Joshua tools and
+  the notebook keep working on them.
+* Make rules the unit of extension: a new identity should be one line in a rule set, not a new Lisp function.
+* Return an expression unevaluated (or signal a clear error) when a method does not apply. Never return a
+  wrong answer silently.
+* Validate every result numerically or against a known closed form.
+
+Non-goals: full Risch integration, a Wolfram Language reader as a first step (see Open questions), symbolic
+assumptions beyond simple type facts, and compatibility with Mathematica output forms.
+
+## Representation
+
+Expressions stay as prefix lists: `(+ (expt x 2) (* 3 x))`. Heads are lower-case Lisp symbols. Wolfram
+names map as follows:
+
+| Wolfram | NeoGenera |
+|---|---|
+| `Plus`, `Times`, `Power` | `+`, `*`, `expt` |
+| `Sin[x]`, `Exp[x]`, `Log[x]` | `(sin x)`, `(exp x)`, `(log x)` |
+| `x_`, `x__`, `_` | `?x`, `??x`, `?_` |
+| `lhs -> rhs` | `(lhs rhs)` in a rule list, or `(make-rule lhs rhs)` |
+| `/;` condition | `:when` guard function |
+| `ReplaceAll`, `ReplaceRepeated` | `replace-all`, `replace-repeated` |
+| `Cases`, `Count`, `Position`, `FreeQ`, `MatchQ` | `expr-cases`, `expr-count`, `expr-position`, `expr-free-p`, `expr-match-p` |
+
+Canonical order comes from the existing `simplify`. The rewrite engine does not simplify by itself; callers
+pass `:normalize #'simplify` when they want normalisation after each rewrite.
+
+Multivariate polynomials (S2) will be sparse: a sorted list of `(exponent-vector . coefficient)` over an
+explicit variable list. The univariate coefficient lists in `80-symbolic.lisp` stay as they are.
+
+## S1: the rewrite engine
+
+### Pattern grammar
+
+* `?x` matches any one expression and binds it. A repeated `?x` must match `equal` values.
+* `??x` matches zero or more arguments in an argument list and binds them as a list.
+* `?_` and `??_` match without binding.
+* `(:test pattern fn)` matches `pattern`, then requires `(fn matched-expression)`.
+* `(:and p ...)`, `(:or p ...)`, `(:not p)`.
+* Any other atom matches by `equal`. A list matches a list whose head matches and whose arguments match.
+  The head may itself be a variable: `(?h ?x)`.
+
+### Attributes
+
+Heads can be `:flat`, `:orderless`, or both. `+`, `*`, `and` and `or` are both. For an orderless head the
+arguments match in any order, found by backtracking. For a flat head, the last bare variable in the
+pattern may absorb several leftover arguments: `(+ ?a ?b)` against `(+ x y z)` gives `?a` = `x` and
+`?b` = `(+ y z)`. An orderless pattern may contain at most one `??` variable, which takes everything left.
+`set-expr-attributes` changes the table.
+
+Deviations from Mathematica: there is no `Optional` (write `(:or (* ?c ?x) ?x)`), no `Default`, and no
+automatic flattening of nested sums in the expression being matched. Call `simplify` first if the input
+may be unflattened.
+
+### Matching algorithm
+
+Matching is written in continuation-passing style: a matcher takes the bindings so far and a continuation,
+and returns the continuation's result, or `nil` to backtrack. This gives backtracking over sequence
+variables and orderless arguments with no explicit search stack. The worst case for an orderless pattern
+with n arguments is factorial in n; real rules have two or three, and `replace-repeated` has a pass limit.
+
+### Rules and replacement
+
+* A rule is `(make-rule lhs rhs :when guard)`. The right-hand side is a template (pattern variables are
+  substituted, `??x` is spliced) or `(:call fn)`, where `fn` is called with the binding alist.
+* `replace-all` works top-down and tries the rules in order at each node. When a rule fires, the result is
+  not rescanned in that pass. It never rewrites heads.
+* `replace-repeated` repeats `replace-all` to a fixed point and signals an error after `:limit` passes
+  (default 1000).
+* `defrules` names a rule set; `apply-rules` is `replace-repeated` with that set.
+
+## S2: polynomials and factorisation (as built)
+
+Files: `82-polynomial.lisp` (sparse polynomials, gcd, resultants, rational functions) and `83-factor.lisp`
+(factorisation, partial fractions). The names differ a little from the plan above, to stay clear of Common
+Lisp and `loop` symbols: `collect-terms` (not `collect`), `polynomial-gcd`, `polynomial-lcm`, and `poly-` prefixes
+for the rest.
+
+| Function | Meaning |
+|---|---|
+| `poly-variables`, `poly-coefficient`, `poly-coefficient-list`, `poly-exponent`, `collect-terms` | structure of an expression as a polynomial in a chosen variable |
+| `poly-quotient`, `poly-remainder` | division in one variable (the divisor's leading coefficient must be a number) |
+| `polynomial-gcd`, `polynomial-lcm`, `poly-resultant`, `poly-discriminant` | in any number of variables, with symbolic coefficients |
+| `together`, `cancel` | rational functions as `(/ numerator denominator)`, integer coefficients, positive denominator |
+| `factor`, `factor-square-free` | factorisation over the integers; a quotient is cancelled and both sides factored |
+| `apart` | partial fractions of a rational function of one variable with rational coefficients |
+
+Representation. An `mpoly` is a list of `(exponent-list . coefficient)` terms in descending lexicographic order over
+a variable list that all operands share. A variable is any *generator*: a symbol, or a subexpression that is not a
+sum, product, quotient or integer power, so `(sin x)` and `(expt x 1/2)` are variables like any other. Coefficients
+are exact rationals; a float is rejected with an error. Expressions go through `simplify` first, so equivalent
+inputs give the same variables.
+
+Algorithms.
+
+* **gcd:** primitive pseudo-remainder sequences, recursing on the content with respect to the main variable.
+  Resultants use fraction-free (Bareiss) elimination on the Sylvester matrix; the discriminant is
+  `(-1)^(n(n-1)/2) Res(f, f') / lc`.
+* **Squarefree decomposition:** Yun's algorithm with respect to the main variable.
+* **Univariate factoring:** the polynomial is made monic by the substitution `y = lc x`, factored modulo a small odd
+  prime (distinct-degree, then Cantor-Zassenhaus equal-degree splitting; the best of the first five good primes), lifted by
+  linear Hensel lifting past twice the Landau-Mignotte bound, and recombined by Zassenhaus subset search. A prime that gives
+  one factor proves irreducibility at once.
+* **Several variables:** monomial and content factors come off first; what remains is mapped to one variable by Kronecker
+  substitution (`x_k -> t^(w_k)` with mixed-radix weights), factored, and the univariate factors are recombined by trying
+  the smallest subsets whose back-substitution divides the polynomial. The smallest such subset is irreducible, so no
+  factor is reported that could be split.
+* **`apart`:** polynomial division, then Chinese-remaindering over the coprime prime powers of the denominator, then an
+  expansion of each numerator in powers of its irreducible factor.
+
+Limits. Kronecker substitution makes the one-variable degree the product of the variables' degrees plus one, so
+`*factor-max-degree*` (160) caps it: beyond that `factor` returns the polynomial unfactored rather than guess, and
+the unfactored piece is still correct. Several-variable factoring is meant for polynomials of modest degree
+(three variables of degree 3 take about half a second). `apart` takes one variable and numeric coefficients;
+other generators raise an error. There is no factoring over extensions or finite fields.
+
+## S3: calculus (as built)
+
+Files: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`, `87-integrate.lisp`, `88-vector-calculus.lisp`, plus additions to `80-symbolic.lisp`
+(`atan`, `asin`, `acos`, `sinh`, `cosh`, `tanh`, `factorial`; exact `sin`, `cos`, `tan` at multiples of `pi/6` and `pi/4`; the old `integrate`
+became `%integrate-basic`, the first method tried; `definite-integral` takes `infinity` as a bound).
+
+| Function | Meaning |
+|---|---|
+| `series`, `series-normal`, `series-coefficient`, `residue` | Laurent and Puiseux series as `(series-data var point coeffs nmin nmax den)` |
+| `limit` | two-sided and one-sided limits, at finite points and at plus or minus `infinity` |
+| `symbolic-sum`, `symbolic-product` | closed forms, finite and infinite |
+| `integrate` | the table of S0 plus the methods below, each verified |
+| `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian` | vector calculus on lists of expressions |
+
+Series. A `pseries` is an ascending alist of `(exponent . coefficient)` terms with rational exponents, plus an order: every term of exponent
+below the order is present, and `:inf` means the series is exact. Sums, products, inverses, powers (binomial series, so `sqrt` gives half-integer
+exponents), and the elementary functions of a series with no negative powers are computed to a working order `*ps-trunc*`; if cancellation loses
+precision (`sin x / x^3`) the working order is raised and the computation repeated. Functions are expanded about the constant term of the argument,
+from closed forms for `exp`, `sin`, `cos`, `sinh`, `cosh`, `log` and from repeated differentiation for the rest. `x -> x0 + t` and `x -> 1/t` move the
+expansion point to 0. Logarithmic singularities (`log x` at 0) and essential singularities (`exp(1/x)`) signal errors rather than invent terms.
+
+Limits. Every limit is reduced to `t -> 0+`: `x -> a+` is `x = a + t`, `x -> a-` is `a - t`, `x -> +inf` is `1/t`, `x -> -inf` is `-1/t`. The leading term of the series
+decides it. When the series is not available, the limits of the parts are combined with infinity arithmetic over the values
+finite, `+inf`, `-inf`, zero from above, zero from below, oscillating, undefined and undecided; the indeterminate forms `0 * inf`, `0/0`, `inf/inf` go
+through L'Hopital's rule (the product is rewritten as a quotient in whichever orientation has a denominator in disguise first, to a depth of 6), `1^inf`, `0^0` and `inf^0` through
+`exp(e log b)`, and `inf - inf` first through a combination of logarithms. Two-sided limits compare the two sides; if they differ the answer is `indeterminate`.
+
+Sums and products. Methods in order: direct addition for integer bounds (up to 5000 terms); Faulhaber polynomials (computed once from Newton differences); an antidifference
+`q(k) r^k` for polynomial times geometric terms (a triangular linear solve for the coefficients of `q`); telescoping partial fractions whose linear factors differ by integers, in which the
+harmonic-number parts cancel exactly; linearity. To infinity: the p-series (the Bernoulli-number formula for even exponents, `(zeta s)` for odd), the exponential series, or the limit of the
+finite closed form. Products factor the term and use factorials for linear factors with integer offsets, powers for constants and exponentials, and cancel factorial ratios.
+
+Integration. After the basic table: linearity; rational functions by partial fractions (logarithms for linear factors, `log` plus `atan` for irreducible quadratics, the standard reduction formula for
+their powers, and a logarithm of a ratio for quadratics with irrational real roots); `1/(A x^2 + C)` with symbolic coefficients; the table for `log`, `atan`, `asin`, `acos`, `sinh`, `cosh`, `tan`, `tanh` of a linear
+argument; reduction formulas for powers of `sin`, `cos`, `tan`; square roots of quadratics; `exp` times `sin` or `cos`; tabular integration by parts for a polynomial times `exp`, `sin`, `cos`, `sinh`, `cosh`;
+by parts for a polynomial times `log`, `atan`, `asin`, `acos`; and u-substitution over the subexpressions in order of size. Every antiderivative from the later methods is differentiated and compared with the
+integrand at five sample points (symbolic parameters get sample values); one that disagrees is discarded, so the failure mode is "Cannot integrate", never a wrong answer.
+
+Limits of S3. No Risch algorithm: integrals that need special functions (`erf`, `Si`, `Li`) are errors. Products of trigonometric powers (`sin^2 cos^3`) are not handled directly (some succeed by substitution).
+`simplify` does not know trigonometric identities, so a Wronskian of `sin` and `cos` is `-(sin^2 + cos^2)` rather than `-1`, and `exp(a) exp(b)` is not combined into `exp(a+b)`. Series with logarithmic terms,
+two-variable limits, and limits at complex points are not supported. `symbolic-sum` has no closed forms with harmonic numbers or polygamma functions.
+
+## Later phases
+
+Each phase lists functions in the order to build them, and what must pass before moving on.
+
+| Phase | Contents | Depends on | Done when |
+|---|---|---|---|
+| S2 (done) | Multivariate polynomials: `poly-coefficient`, `poly-coefficient-list`, `poly-exponent`, `poly-variables`; `factor`, `together`, `apart`, `cancel`, `collect-terms`, quotient / remainder / gcd, `poly-resultant`, `poly-discriminant` | S1 | `expand(factor(p)) = p` on random polynomials |
+| S3 (done) | Calculus: `limit`, general `series`, closed-form `symbolic-sum` / `symbolic-product`, rational and log / arctan integration, integration by parts, substitution, `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian`, `residue` | S1, S2 | derivative of every integral equals the integrand numerically |
+| S4 | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
+| S5 | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
+| S6 | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
+| S7 | Optional: a Wolfram Language syntax reader, `(wl "Integrate[x^2, x]")` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax |
+
+Deliberately not planned: Fourier series, holonomic functions, `DifferentialRoot`, the `Function*`
+property-test family, and number-field functions. Woxi does not implement them either.
+
+## Validation
+
+* Each function is checked against closed forms and, for calculus, numerically: differentiate the
+  antiderivative and compare with the integrand at sample points with a stated tolerance.
+* Existing tests for the symbolic layer in `tests/lisp/math-tests.lisp` must keep passing unchanged.
+* Woxi's CLI tests assert agreement with WolframScript and make a good conformance corpus. Check its
+  licence before copying any of them into this repository; until then, write our own cases.
+
+## Risks
+
+* Expression swell: `expand` and `apart` can grow quickly. Mitigation: size guards that return the input.
+* Incompleteness: `integrate` and `solve` are heuristic. A failure signals an error naming the method
+  tried; it does not return a partial result.
+* Non-termination of user rules: `replace-repeated` has a pass limit and signals an error.
+* Scope creep: the ROADMAP already names symbolic math as the first thing to cut. Phases are independent
+  so any of them can stop.
+
+## Open questions
+
+* Whether S7 (Wolfram syntax) belongs here or in the notebook, which already has per-language cells.
+* Whether assumptions (`x > 0`, `n` integer) should be a dynamic variable consulted by `simplify`, or
+  rule guards only.
+* Whether a rule file format (a `.rules` text file loaded at boot) is worth it, or `defrules` forms in Lisp
+  files are enough.

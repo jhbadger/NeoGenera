@@ -141,6 +141,85 @@ Expressions are ordinary Lisp lists such as `(+ (expt x 2) (* 3 x))`. [simplify]
 (integrate '(+ (expt x 2) 2) 'x)
 ```
 
+### Patterns and rewrite rules
+
+Rules rewrite expressions by pattern, in the manner of Mathematica's `ReplaceAll`. In a pattern, `?x` matches any one expression, `??x` matches a run of arguments, and `?_`
+matches without binding; `(:test pat fn)`, `(:and ..)`, `(:or ..)` and `(:not pat)` constrain a match. The heads `+`, `*`, `and` and `or` match their arguments in any order.
+[pattern-match](fn:pattern-match) returns the bindings, and [pattern-binding](fn:pattern-binding) reads one.
+
+```
+(pattern-match '(+ (sin ?x) ??rest) '(+ a (sin 3) b))     ; ?x = 3, ??rest = (a b)
+(replace-all '(f 1 2 3) '(((f ??a) (g ??a))))              ; (g 1 2 3)
+(replace-repeated '(+ (* 2 x) (* 3 x))
+                  '(((+ (* ?c ?x) (* ?d ?x)) (* (+ ?c ?d) ?x)))
+                  :normalize #'simplify)                    ; (* 5 x)
+```
+
+[replace-all](fn:replace-all) makes one top-down pass and does not rescan its results; [replace-repeated](fn:replace-repeated) repeats to a fixed point and signals an error after
+`:limit` passes. A rule is `(lhs rhs)` or `(lhs rhs :when guard)` in a list, or a [make-rule](fn:make-rule) object; the right-hand side may be `(:call fn)` to compute it from the
+bindings. [defrules](fn:defrules) names a rule set for [apply-rules](fn:apply-rules). The queries [expr-cases](fn:expr-cases), [expr-count](fn:expr-count), [expr-free-p](fn:expr-free-p),
+[expr-match-p](fn:expr-match-p) and [expr-position](fn:expr-position) search an expression for a pattern. [set-expr-attributes](fn:set-expr-attributes) declares other flat or orderless heads.
+There is no `Optional`: write `(:or (* ?c ?x) ?x)`. See `docs/design/symbolic.md` for the plan to build limits, equation solving and more on this engine.
+
+### Polynomials, rational functions and factoring
+
+Polynomials in any number of variables work directly on expressions. A variable is a symbol or any subexpression that is not a sum, product or integer power, such as `(sin x)`;
+coefficients are exact rationals. [poly-variables](fn:poly-variables), [poly-coefficient](fn:poly-coefficient), [poly-coefficient-list](fn:poly-coefficient-list),
+[poly-exponent](fn:poly-exponent) and [collect-terms](fn:collect-terms) look at the structure in one variable; [poly-quotient](fn:poly-quotient) and [poly-remainder](fn:poly-remainder)
+divide; [polynomial-gcd](fn:polynomial-gcd), [polynomial-lcm](fn:polynomial-lcm), [poly-resultant](fn:poly-resultant) and [poly-discriminant](fn:poly-discriminant) work with symbolic coefficients.
+
+```
+(polynomial-gcd '(- (expt x 2) (expt y 2)) '(+ (expt x 2) (* 2 x y) (expt y 2)))   ; (+ x y)
+(poly-discriminant '(+ (* a (expt x 2)) (* b x) c) 'x)                              ; b^2 - 4ac
+(together '(+ (/ 1 x) (/ 1 y)))                                                      ; (/ (+ x y) (* x y))
+(cancel '(/ (- (expt x 2) 1) (- x 1)))                                               ; (+ 1 x)
+(factor '(+ (expt x 4) 4))                                                           ; (x^2 - 2x + 2)(x^2 + 2x + 2)
+(factor '(- (expt x 4) (expt y 4)))                                                  ; (x - y)(x + y)(x^2 + y^2)
+(apart '(/ 1 (- (expt x 2) 1)))                                                      ; 1/(2(x-1)) - 1/(2(x+1))
+```
+
+[together](fn:together) and [cancel](fn:cancel) return `(/ numerator denominator)` with integer coefficients. [factor](fn:factor) factors over the integers (a quotient is cancelled first);
+[factor-square-free](fn:factor-square-free) only separates repeated factors; [apart](fn:apart) takes a rational function of one variable with rational coefficients.
+Factoring several variables works by Kronecker substitution, so it suits modest degrees: if the one-variable image would have a degree above `*factor-max-degree*` (160), the polynomial
+is returned unfactored. Floating-point coefficients are an error: convert with `rational` first.
+
+### Series, limits, sums and integrals
+
+[series](fn:series) expands an expression about a point as Mathematica's `SeriesData` does, as `(series-data x x0 (c0 c1 ...) nmin nmax den)`: the terms are `c_k (x - x0)^((nmin+k)/den)`
+up to an error of order `nmax/den`. The point may be `infinity` (a series in `1/x`), poles give negative powers, and `sqrt` gives fractional ones. An exact polynomial or Laurent expression
+comes back as an ordinary expression. Logarithmic and essential singularities (`log x` at 0, `exp(1/x)`) are errors. [series-normal](fn:series-normal) turns series data back into an
+expression, [series-coefficient](fn:series-coefficient) reads one coefficient, and [residue](fn:residue) is the coefficient of `(x - x0)^-1`.
+
+[limit](fn:limit) decides most limits by series, then falls back on infinity arithmetic and L'Hopital's rule for the rest. It returns a value, `infinity`, `(- infinity)`, or `indeterminate`
+(the sides differ, or the function oscillates); an undecidable limit is an error. `:direction :above` or `:below` selects a side.
+
+```
+(series '(/ (sin x) x) 'x 0 4)                  ; (series-data x 0 (1 0 -1/6 0 1/120) 0 5 1)
+(residue '(/ 1 (- (expt x 2) 1)) 'x 1)          ; 1/2
+(limit '(expt (+ 1 (/ 1 x)) x) 'x 'infinity)    ; (exp 1)
+(limit '(/ 1 x) 'x 0 :direction :below)         ; (- infinity)
+(limit '(* x (log x)) 'x 0 :direction :above)   ; 0
+```
+
+[symbolic-sum](fn:symbolic-sum) and [symbolic-product](fn:symbolic-product) give closed forms: polynomials (Faulhaber), polynomial times geometric terms, telescoping rational terms, the p-series
+(`pi^2/6` and `(zeta 3)`), the exponential series, and, for sums to `infinity`, the limit of the finite closed form. Products come out in factorials, powers and exponentials. With integer
+bounds the terms are simply added. [integrate](fn:integrate) tries the basic table and then rational functions by partial fractions, `log`, `atan`, `asin`, `acos`, `sinh`, `cosh`, `tan`, `tanh`,
+powers of `sin`, `cos` and `tan`, square roots of quadratics, `exp` times `sin` or `cos`, polynomials times `exp`, `sin`, `cos`, `log` or `atan` (by parts), and u-substitution. Every antiderivative found
+by these later methods is verified by differentiating it at sample points, so an integral with no elementary antiderivative (`sin(x^2)`) is an error, never a wrong answer.
+[definite-integral](fn:definite-integral) takes `infinity` as a bound.
+
+```
+(symbolic-sum '(expt k 2) 'k 1 'n)              ; n/6 + n^2/2 + n^3/3
+(symbolic-sum '(/ 1 (* k (+ k 1))) 'k 1 'infinity)   ; 1
+(symbolic-product 'k 'k 1 'n)                   ; n!
+(integrate '(* x (exp x)) 'x)                   ; x e^x - e^x
+(definite-integral '(exp (* -1 x)) 'x 0 'infinity)   ; 1
+```
+
+Vector calculus works on lists of expressions: [gradient](fn:gradient), [divergence](fn:divergence), [curl](fn:curl) (three components), [laplacian](fn:laplacian), [jacobian](fn:jacobian)
+and [hessian](fn:hessian) (lists of rows), and [wronskian](fn:wronskian). The elementary functions known to `simplify`, `differentiate` and `evaluate-expr` now include `atan`, `asin`, `acos`, `sinh`,
+`cosh`, `tanh` and `factorial`, and `sin`, `cos` and `tan` are exact at multiples of `pi/6` and `pi/4`.
+
 ## XLISP-STAT compatibility
 
 XLISP-STAT (Tierney's *Lisp-Stat*) made arithmetic work on whole data sets: `(+ x y)`, `(sqrt x)` and `(normal-cdf x)` accept lists and

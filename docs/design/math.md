@@ -17,6 +17,14 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `60-dataframe.lisp` | `dframe`, CSV/TSV reader with type inference, filter/sort/group/summarise/join |
 | `70-plot.lisp` | braille canvas and block-character plots, SVG writers, `show-plot` |
 | `80-symbolic.lisp` | simplifier, expansion, differentiation, integration, Taylor series, polynomial arithmetic |
+| `81-rewrite.lisp` | pattern matching and rewrite rules (see `symbolic.md`) |
+| `82-polynomial.lisp` | sparse multivariate polynomials, gcd, resultants, discriminants, `together`, `cancel` |
+| `83-factor.lisp` | `factor`, `factor-square-free`, `apart` (Hensel lifting, Zassenhaus, Kronecker substitution) |
+| `84-series.lisp` | `series`, `residue`: Laurent and Puiseux series with rational exponents |
+| `85-limit.lisp` | `limit`: series, infinity arithmetic and L'Hopital's rule |
+| `86-sums.lisp` | `symbolic-sum`, `symbolic-product`: Faulhaber, geometric, telescoping, p-series |
+| `87-integrate.lisp` | `integrate`: partial fractions, standard forms, by parts, substitution, each verified |
+| `88-vector-calculus.lisp` | `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian` |
 
 ## Design decisions
 

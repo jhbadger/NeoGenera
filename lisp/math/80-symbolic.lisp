@@ -81,8 +81,53 @@
         (and (= (expt num n) (numerator r)) (= (expt den n) (denominator r)) (/ num den)))))
 (defun %exact-root-power (base ex) (expt (%exact-root base (denominator ex)) (numerator ex)))
 
+(defun %pi-multiple (a)
+  "Q if A is the symbol PI times the rational Q, else NIL."
+  (cond ((eq a 'pi) 1)
+        ((and (consp a) (eq (car a) '*) (= (length a) 3) (rationalp (cadr a)) (eq (caddr a) 'pi)) (cadr a))
+        (t nil)))
+
+(defun %sin-deg (d)
+  "Exact sine of D degrees (D a multiple of 30 or 45)."
+  (setq d (mod d 360))
+  (cond ((> d 180) (%simp-prod (list -1 (%sin-deg (- d 180)))))
+        ((> d 90) (%sin-deg (- 180 d)))
+        (t (case d (0 0) (30 1/2) (45 (list '* 1/2 (list 'expt 2 1/2))) (60 (list '* 1/2 (list 'expt 3 1/2))) (90 1)))))
+
+(defun %sincos-exact (q which)
+  "Exact (sin Q*pi) or (cos Q*pi) for Q with a denominator of 1, 2, 3, 4 or 6; NIL for other angles."
+  (let ((n (* 12 q)))
+    (and (integerp n) (or (evenp n) (zerop (mod n 3)))
+         (let ((d (mod (* 15 n) 360)))
+           (if (eq which :sin) (%sin-deg d) (%sin-deg (+ d 90)))))))
+
+(defun %simp-trig (op a)
+  (let ((q (%pi-multiple a)))
+    (or (and q (case op
+                 (sin (%sincos-exact q :sin))
+                 (cos (%sincos-exact q :cos))
+                 (tan (let ((c (%sincos-exact q :cos)))
+                        (and c (not (eql c 0)) (%simp-prod (list (%sincos-exact q :sin) (%simp-expt c -1))))))))
+        (cond ((and (numberp a) (zerop a)) (if (eq op 'cos) 1 0))
+              ((floatp a) (case op (sin (sin a)) (cos (cos a)) (tan (tan a))))
+              (t (list op a))))))
+
+(defun %simp-inverse (op a)
+  "Constant folding for atan, asin, acos, sinh, cosh, tanh."
+  (cond ((floatp a) (case op (atan (atan a)) (asin (asin a)) (acos (acos a)) (sinh (sinh a)) (cosh (cosh a)) (tanh (tanh a))))
+        ((and (numberp a) (zerop a)) (case op (cosh 1) (acos (list '* 1/2 'pi)) (t 0)))
+        ((and (eql a 1) (eq op 'atan)) (list '* 1/4 'pi))
+        ((and (eql a -1) (eq op 'atan)) (list '* -1/4 'pi))
+        ((and (eql a 1) (eq op 'asin)) (list '* 1/2 'pi))
+        ((and (eql a -1) (eq op 'asin)) (list '* -1/2 'pi))
+        ((and (eql a 1) (eq op 'acos)) 0)
+        ((and (eql a -1) (eq op 'acos)) 'pi)
+        ((and (eql a 1/2) (eq op 'asin)) (list '* 1/6 'pi))
+        ((and (eql a 1/2) (eq op 'acos)) (list '* 1/3 'pi))
+        (t (list op a))))
+
 (defun simplify (expr)
-  "Algebraic simplification: flattening, constant folding, like-term collection, identities."
+  "Algebraic simplification: flattening, constant folding, like-term collection, identities; exact sin, cos and tan at multiples of pi/6 and pi/4."
   (if (atom expr) expr
       (let ((op (car expr)) (args (mapcar #'simplify (cdr expr))))
         (case op
@@ -96,9 +141,11 @@
           (sqrt (let ((a (car args))) (if (and (rationalp a) (%exact-root a 2)) (%exact-root a 2) (list 'expt a 1/2))))
           (exp (let ((a (car args))) (cond ((floatp a) (exp a)) ((and (numberp a) (zerop a)) 1) ((and (consp a) (eq (car a) 'log)) (cadr a)) (t (list 'exp a)))))
           (log (let ((a (car args))) (cond ((and (floatp a) (> a 0)) (log a)) ((and (numberp a) (= a 1)) 0) ((and (consp a) (eq (car a) 'exp)) (cadr a)) (t (list 'log a)))))
-          (sin (let ((a (car args))) (cond ((and (numberp a) (zerop a)) 0) ((floatp a) (sin a)) (t (list 'sin a)))))
-          (cos (let ((a (car args))) (cond ((and (numberp a) (zerop a)) 1) ((floatp a) (cos a)) (t (list 'cos a)))))
-          (tan (let ((a (car args))) (cond ((and (numberp a) (zerop a)) 0) ((floatp a) (tan a)) (t (list 'tan a)))))
+          (sin (%simp-trig 'sin (car args)))
+          (cos (%simp-trig 'cos (car args)))
+          (tan (%simp-trig 'tan (car args)))
+          ((atan asin acos sinh cosh tanh) (%simp-inverse op (car args)))
+          (factorial (let ((a (car args))) (if (and (integerp a) (>= a 0)) (%expr-factorial a) (list 'factorial a))))
           (t (cons op args))))))
 
 (defun %expand-product (a b)
@@ -120,6 +167,10 @@
   "EXPR with every occurrence of VAR replaced by VALUE (simplified)."
   (simplify (labels ((sub (e) (cond ((eq e var) value) ((atom e) e) (t (cons (car e) (mapcar #'sub (cdr e))))))) (sub expr))))
 
+(defun %expr-factorial (n)
+  (unless (and (integerp n) (>= n 0)) (error "factorial of ~S" n))
+  (let ((r 1)) (loop for i from 2 to n do (setq r (* r i))) r))
+
 (defun evaluate-expr (expr &optional bindings)
   "Numeric value of EXPR given BINDINGS, an alist of (symbol . number)."
   (cond ((numberp expr) expr)
@@ -127,7 +178,9 @@
         (t (let ((a (mapcar (lambda (x) (evaluate-expr x bindings)) (cdr expr))))
              (ecase (car expr)
                (+ (apply #'+ a)) (* (apply #'* a)) (- (apply #'- a)) (/ (apply #'/ a)) (expt (apply #'expt a))
-               (exp (exp (car a))) (log (log (car a))) (sin (sin (car a))) (cos (cos (car a))) (tan (tan (car a))) (sqrt (sqrt (car a))))))))
+               (exp (exp (car a))) (log (log (car a))) (sin (sin (car a))) (cos (cos (car a))) (tan (tan (car a))) (sqrt (sqrt (car a)))
+               (atan (atan (car a))) (asin (asin (car a))) (acos (acos (car a))) (sinh (sinh (car a))) (cosh (cosh (car a))) (tanh (tanh (car a)))
+               (factorial (%expr-factorial (car a))) (abs (abs (car a))))))))
 
 (defun differentiate (expr var)
   "The derivative of EXPR with respect to VAR, simplified."
@@ -149,11 +202,17 @@
                         (cos (list '* -1 (list 'sin (cadr e)) (d (cadr e))))
                         (tan (list '* (list '+ 1 (list 'expt e 2)) (d (cadr e))))
                         (sqrt (list '/ (d (cadr e)) (list '* 2 e)))
+                        (atan (list '/ (d (cadr e)) (list '+ 1 (list 'expt (cadr e) 2))))
+                        (asin (list '/ (d (cadr e)) (list 'sqrt (list '- 1 (list 'expt (cadr e) 2)))))
+                        (acos (list '- (list '/ (d (cadr e)) (list 'sqrt (list '- 1 (list 'expt (cadr e) 2))))))
+                        (sinh (list '* (list 'cosh (cadr e)) (d (cadr e))))
+                        (cosh (list '* (list 'sinh (cadr e)) (d (cadr e))))
+                        (tanh (list '/ (d (cadr e)) (list 'expt (list 'cosh (cadr e)) 2)))
                         (t (error "Cannot differentiate ~S" e)))))))
     (simplify (d (simplify expr)))))
 
-(defun integrate (expr var)
-  "An antiderivative of EXPR with respect to VAR (polynomials, powers, exp, sin, cos, 1/x, and linear arguments)."
+(defun %integrate-basic (expr var)
+  "An antiderivative of EXPR with respect to VAR (polynomials, powers, exp, sin, cos, 1/x, and linear arguments); INTEGRATE tries this first."
   (labels ((linear-coef (inner) (let ((d (differentiate inner var))) (and (numberp d) (not (zerop d)) d)))
            (int (e)
              (cond ((%free-of e var) (list '* e var))
@@ -177,8 +236,11 @@
     (simplify (int (expand expr)))))
 
 (defun definite-integral (expr var lo hi)
-  "The definite integral of EXPR over [LO, HI] from the antiderivative."
-  (let ((anti (integrate expr var))) (simplify (list '- (substitute-expr anti var hi) (substitute-expr anti var lo)))))
+  "The definite integral of EXPR over [LO, HI] from the antiderivative; an infinite bound (INFINITY or (- INFINITY)) is taken as a limit."
+  (let ((anti (integrate expr var)))
+    (flet ((at (x) (let ((p (simplify x)))
+                     (if (or (eq p 'infinity) (eq p '-infinity) (equal p '(* -1 infinity))) (limit anti var p) (substitute-expr anti var x)))))
+      (simplify (list '- (at hi) (at lo))))))
 
 (defun taylor-series (expr var point order)
   "Taylor polynomial of EXPR about POINT up to degree ORDER."
