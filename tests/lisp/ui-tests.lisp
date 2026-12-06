@@ -669,3 +669,19 @@
         (is (null (wm-pending wm)))
         (is (not (wm-quit wm)))
         (process-kill p)))))
+
+(deftest listener-input-continues-program-prompt
+  ;; a program that writes its own prompt (a game's >) and reads a plain line: the input goes on the prompt's line
+  (multiple-value-bind (wm lw) (make-test-wm 12 60)
+    (let ((out (lw-stream lw)))
+      (format out "A low room.~%~%> ") (finish-output out)
+      (push (make-accept-state :type 'string :prompt "" :default "" :default-p t) (lw-accepts lw))
+      (wm-feed wm "look")
+      (wm-draw wm)
+      (let ((row (car (window-cursor lw))))
+        (is-equal "║> look" (string-right-trim " ║" (screen-row-string (wm-screen wm) row)))
+        (is-equal "║A low room." (string-right-trim " ║" (screen-row-string (wm-screen wm) (- row 2))))
+        (is (not (screen-has wm "CL-USER>"))))
+      (setf (lw-accepts lw) nil)
+      (wm-draw wm)
+      (is (screen-has wm "CL-USER> look")))))

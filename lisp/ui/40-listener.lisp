@@ -72,6 +72,24 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
 
 ;;; ---- drawing -----------------------------------------------------------------------------------------------
 
+(defun %output-tail (w)
+  "The unfinished last line of output, when the input line continues it: a program reading a plain line of input
+(an ACCEPT with no prompt of its own) after writing its own prompt, such as a game's >.  Otherwise NIL."
+  (let ((st (car (lw-accepts w))))
+    (when (and st (string= (as-prompt st) "") (not (lw-read-only w)))
+      (let ((segs (oline-rsegs (car (ob-rlines (lw-obuf w))))))
+        (when segs
+          (let ((text (apply #'%string-concat (mapcar #'seg-text (reverse segs)))))
+            (and (= 0 (count #\Newline text)) text)))))))
+
+(defun %tail-rows (tail width)
+  "How many display rows the unfinished output line TAIL takes in a window WIDTH columns wide."
+  (max 1 (ceiling (utf8-length tail) (max 1 width))))
+
+(defun %display-prompt (w)
+  "The prompt as the input line shows it: the unfinished output line it continues, if any (see %OUTPUT-TAIL)."
+  (or (%output-tail w) (%prompt-string w)))
+
 (defun %style-colors (style hover)
   "Returns (values fg bg attr) for a segment style."
   (if hover
@@ -88,7 +106,7 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
 
 (defun %input-rows (w iw)
   "The input as a list of display rows (strings), each at most IW wide; the first starts after the prompt."
-  (let* ((prompt (%prompt-string w)) (text (%string-concat prompt (lw-input w))) (rows nil) (start 0))
+  (let* ((prompt (%display-prompt w)) (text (%string-concat prompt (lw-input w))) (rows nil) (start 0))
     (loop
       (let* ((nl (%string-position-char text #\Newline start))
              (line-end (or nl (length text))) (pos start))
@@ -103,7 +121,7 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
 
 (defun %cursor-row-col (w iw)
   "Row and column of the input cursor within the input rows."
-  (let* ((prompt (%prompt-string w)) (text (%string-concat prompt (lw-input w)))
+  (let* ((prompt (%display-prompt w)) (text (%string-concat prompt (lw-input w)))
          (target (+ (length prompt) (lw-cursor-pos w))) (start 0) (row 0))
     (loop
       (let* ((nl (%string-position-char text #\Newline start)) (line-end (or nl (length text))) (pos start))
@@ -126,7 +144,10 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
 
 (defmethod window-draw-content ((w listener-window) screen ix iy iw ih focused)
   (when (and (> iw 0) (> ih 0))
-    (let* ((rows (ob-layout (lw-obuf w) iw (window-layout-lines w) (window-word-wrap w))) (nrows (length rows))
+    (let* ((rows (ob-layout (lw-obuf w) iw (window-layout-lines w) (window-word-wrap w)))
+           (tail (%output-tail w))
+           (rows (if (and tail (> (length rows) 0)) (subseq rows 0 (- (length rows) (%tail-rows tail iw))) rows))
+           (nrows (length rows))
            (in-rows (if (lw-read-only w) nil (%input-rows w iw))) (n-in (if (null in-rows) 0 (min (length in-rows) (max 1 (floor ih 2)))))
            (out-h (max 0 (- ih n-in)))
            (back (max 0 (min (lw-scroll-back w) (max 0 (- nrows out-h)))))
@@ -141,7 +162,7 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
       (let ((top (+ iy (min count out-h))))
         (setf (lw-input-top w) (- top iy))
         (let ((shown (if (> (length in-rows) n-in) (nthcdr (- (length in-rows) n-in) in-rows) in-rows)) (r 0)
-              (prompt-len (length (%prompt-string w))))
+              (prompt-len (if tail 0 (length (%prompt-string w)))))
           (dolist (line shown)
             (if (and (= r 0) (eq shown in-rows))
                 (progn (screen-draw-string screen (+ top r) ix line (tc :prompt) (tc :bg) +bold+ 0 (min prompt-len (length line)))
@@ -196,7 +217,7 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
     (let ((p (%pres-at w lx ly)))
       (cond (p (%pres-act w p button lx ly))
             ((>= ly (lw-input-top w))
-             (let ((col (- lx (length (%prompt-string w)))))
+             (let ((col (- lx (utf8-length (%display-prompt w)))))
                (when (and (= ly (lw-input-top w)) (>= col 0)) (setf (lw-cursor-pos w) (min col (length (lw-input w)))))))))
     t))
 
