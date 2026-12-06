@@ -60,7 +60,7 @@
 
 (defun %zil-note-constant-name (name)
   (let ((n (length name)))
-    (cond ((and (> n 2) (string= "W?" name :end2 2)) (zil-vocab-word (subseq name 2)))
+    (cond ((and (> n 2) (string= "W?" name :end2 2)) (zil-vocab-word (zil-word-constant-text (subseq name 2))))
           ((and (> n 2) (string= "P?" name :end2 2)) (%zil-note-property (zil-atom (subseq name 2))))
           (t nil))))
 
@@ -129,14 +129,24 @@ second space after a full stop is dropped."
   "The value of the variable named by the atom A: a local, or a global."
   (or (%zc-local a)
       (let ((g (%zc-global-index a))) (when g `(svref *zglobals* ,g)))
-      (%zc-error "~A is not a variable" (zatom-name a))))
+      (%zc-not-a-variable a)))
+
+(defun %zc-not-a-variable (a)
+  "Signal that the atom A, used where a variable belongs, is not one, saying what it is if it is an object or routine."
+  (let* ((g (%zg))
+         (what (cond ((find a (zgame-objects g) :key #'zobjdef-name) "an object")
+                     ((find a (zgame-routines g) :key #'zroutine-name) "a routine")
+                     ((%zil-constant-defined-p a) "a constant"))))
+    (if what
+        (%zc-error "~A is ~A, not a variable" (zatom-name a) what)
+        (%zc-error "~A is not a variable" (zatom-name a)))))
 
 (defun %zc-var-write (a value-form &optional global-first)
   (let ((l (%zc-local a)) (g (%zc-global-index a)))
     (cond ((and l (not (and global-first g))) `(setq ,l (%zs ,value-form)))
           (g `(setf (svref *zglobals* ,g) (%zs ,value-form)))
           (l `(setq ,l (%zs ,value-form)))
-          (t (%zc-error "~A is not a variable" (zatom-name a))))))
+          (t (%zc-not-a-variable a)))))
 
 (defun %zc-var-atom (x)
   "The atom a variable argument names: X itself, or the atom of .X or ,X."

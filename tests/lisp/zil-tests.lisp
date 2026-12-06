@@ -90,6 +90,8 @@
         (zil-error (e) (zil-has (princ-to-string e) "NO-SUCH-THING"))))
   (is (handler-case (progn (zil-compile-string "<ROUTINE START () <QUIT>>") nil)
         (zil-error (e) (zil-has (princ-to-string e) "GO"))))
+  (is (handler-case (progn (zil-compile-string "<OBJECT LAMP> <ROUTINE GO () <SETG ,LAMP 1>>") nil)
+        (zil-error (e) (zil-has (princ-to-string e) "LAMP is an object, not a variable"))))
   (let ((out (zil-run-string "<ROUTINE GO () <TELL N </ 1 0>>>" nil)))
     (is (zil-has out "ZIL error"))))
 
@@ -111,7 +113,12 @@
     (is (zil-has out "You pick up the oil can."))
     (is (zil-has out "Previous turn undone."))
     (is (zil-has out "until the wick is dark"))
-    (is (zil-has out "scored 30 points out of a possible 30"))))
+    (is (zil-has out "scored 30 points out of a possible 30")))
+  ;; an order with a comma: the library's W?COMMA is the word ","
+  (let ((out (with-output-to-string (*standard-output*)
+               (zil-play "examples/zil/lighthouse.zil" :input '("keeper, open dresser" "quit" "y") :seed 1))))
+    (is (zil-has out "He mumbles"))
+    (is (not (zil-has out "I don't understand that sentence")))))
 
 (deftest zil-save-and-restore
   (let ((f "/tmp/zil-test-save.zsav") (m (zil-compile-file "examples/zil/lighthouse.zil")))

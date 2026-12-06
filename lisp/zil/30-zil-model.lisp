@@ -66,6 +66,11 @@
   (not (or (%zword-has w +ps-verb+) (%zword-has w +ps-adj+) (%zword-has w +ps-dir+) (%zword-has w +ps-buzz+)
            (%zword-has w +ps-prep+))))
 
+(defun zil-word-constant-text (name)
+  "The word a W? constant names: NAME, except that ZILF spells punctuation out (W?COMMA is the word \",\")."
+  (let ((p (assoc name '(("COMMA" . ",") ("PERIOD" . ".") ("QUOTE" . "\"") ("APOSTROPHE" . "'")) :test #'string-equal)))
+    (if p (cdr p) name)))
+
 (defun zil-vocab-word (text)
   "The vocabulary word spelled TEXT (lowercased), made if new."
   (let* ((g (%zg)) (key (string-downcase text)))

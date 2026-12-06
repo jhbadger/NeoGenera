@@ -204,7 +204,7 @@
           ((%zl-prefixed key "P?") (or (%zl-prop-number (zil-atom (%zl-prefixed key "P?")))
                                        (%zl-error "no property ~A" (%zl-prefixed key "P?"))))
           ((%zl-prefixed key "V?") (or (getf (zatom-zil a) :action) (%zl-error "no action ~A" n)))
-          ((%zl-prefixed key "W?") (%zl-word-address (%zl-prefixed key "W?")))
+          ((%zl-prefixed key "W?") (%zl-word-address (zil-word-constant-text (%zl-prefixed key "W?"))))
           ((%zl-prefixed key "ACT?") (let ((w (%zl-word (%zl-prefixed key "ACT?"))))
                                        (if (and w (%zword-has w +ps-verb+)) (zword-verb w) (%zl-error "no verb ~A" n))))
           ((%zl-prefixed key "PR?") (let ((w (%zl-word (%zl-prefixed key "PR?"))))
