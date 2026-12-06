@@ -146,6 +146,9 @@
       (is (zil-has text "ZIL status line on"))
       (is (zil-has text "there is no file"))))
   (is (find-if (lambda (h) (funcall (car h) "game.zil")) *system-file-handlers*))
+  ;; a file name typed with stray blank lines or spaces around it (as a recalled multi-line input leaves) is still found
+  (is (%zil-find-game-file (format nil "  examples/zil/lighthouse.zil~%~%")))
+  (is (%zil-find-game-file "examples/zil/lighthouse"))
   (multiple-value-bind (wm lw) (make-test-wm 40 100)
     (run-script wm (script-lines ":play zil game examples/zil/lighthouse.zil" "open dresser" "take matches" "quit" "y"))
     (is (pane-has lw "Keeper's Cottage"))

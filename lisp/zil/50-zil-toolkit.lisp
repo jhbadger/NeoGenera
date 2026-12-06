@@ -64,7 +64,7 @@
 (defun %zil-find-game-file (path)
   "The game file PATH names: as given (~ is the home directory), with .zil added, or either of those relative to the
 NeoGenera sources (so examples/zil/... works from any directory)."
-  (let ((p (%expand-home path)))
+  (let ((p (%expand-home (string-trim '(#\Space #\Tab #\Newline #\Return) path))))
     (dolist (c (if (zil-source-file-p p) (list p) (list p (concatenate 'string p ".zil"))))
       (let ((f (or (probe-file c) (let ((r (resolve-source-path c))) (and (string/= r c) (probe-file r))))))
         (when (and f (not (char= #\/ (char (namestring f) (1- (length (namestring f)))))))
@@ -100,7 +100,7 @@ Returns the game, a ZMACHINE, ready for ZIL-PLAY."
           (read-line in nil :eof)))))
 
 (defun %zil-save-path (name game)
-  (let* ((n (string-trim " " name)) (n (if (string= n "") (concatenate 'string game ".zsav") n))
+  (let* ((n (string-trim '(#\Space #\Tab #\Newline #\Return) name)) (n (if (string= n "") (concatenate 'string game ".zsav") n))
          (n (if (find #\. n) n (concatenate 'string n ".zsav"))))
     (if (or (char= (char n 0) #\/) (char= (char n 0) #\~) (null *zil-save-directory*))
         (%expand-home n)
@@ -223,7 +223,7 @@ RESTORE ask for a file name."
 (define-command (play-zil-game :documentation "Play a ZIL game: a .zil file, or (with no file) the one compiled last")
     ((path string :prompt "ZIL file" :default ""))
   (%with-zil-errors
-    (let ((m (if (string= (string-trim " " path) "")
+    (let ((m (if (string= (string-trim '(#\Space #\Tab #\Newline #\Return) path) "")
                  (or *zil-last-game* (progn (format t "No ZIL game has been compiled.~%") nil))
                  (setq *zil-last-game* (zil-compile-file path)))))
       (when m (zil-play m)))))
