@@ -188,6 +188,14 @@ an open parenthesis), `C-M-a`/`C-M-e`/`C-M-f`/`C-M-b`/`C-M-h` move over and mark
 predicate at point, `C-c C-q` runs a query, and `M-.` edits the definition of the predicate at point. See
 [The Prolog Tool Kit](topic:prolog-manual).
 
+## ZIL mode
+
+Files ending in `.zil` or `.mud` are edited in ZIL mode. It colours comments (including `;"..."` comments over several
+lines), strings, operations, names being defined, characters and numbers. `TAB` and `C-j` indent in ZILF's style:
+arguments line up under the first, and the bodies of `ROUTINE`, `PROG`, `REPEAT` and the like go four columns in.
+`C-M-a`/`C-M-e` move over top-level forms. `C-c C-c` compiles the game, `C-c C-p` compiles it and plays it in the
+Listener, and `C-c C-e` evaluates the region or the form at point as MDL. See [The ZIL Tool Kit](topic:zil-manual).
+
 ## ASM mode
 
 Files ending in `.ngasm` are edited in ASM mode, an assembler-style mode for `defasm` bytecode routines: `TAB` puts labels,

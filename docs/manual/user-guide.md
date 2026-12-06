@@ -109,6 +109,8 @@ the selected function. See [Developer Tools](topic:tools-manual).
   from C and C from Lisp, and C mode in the editor.
 * [The Prolog Tool Kit](topic:prolog-manual) for Prolog integrated with Lisp: the `:Prolog` top level, consulting, definite clause
   grammars, the tracer, calling Prolog from Lisp and Lisp from Prolog, and PROLOG mode in the editor.
+* [The ZIL Tool Kit](topic:zil-manual) for Infocom's adventure-game language: compiling and playing games written for ZILF
+  and its library, MDL at the Listener, and ZIL mode in the editor.
 * [Joshua](topic:joshua-manual) for building expert systems: predications and a database, forward and backward rules, questions,
   logic variables and unification, and a truth maintenance system that explains and retracts beliefs.
 * [The Bytecode Assembler](topic:bytecode-manual) for writing functions as raw virtual-machine instructions (`defasm`), the

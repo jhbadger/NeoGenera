@@ -17,6 +17,7 @@
 (load "tests/lisp/fortran-tests.lisp")
 (load "tests/lisp/forth-tests.lisp")
 (load "tests/lisp/prolog-tests.lisp")
+(load "tests/lisp/zil-tests.lisp")
 (load "tests/lisp/statice-tests.lisp")
 (load "tests/lisp/joshua-tests.lisp")
 (load "tests/lisp/c-tests.lisp")

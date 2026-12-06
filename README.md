@@ -46,6 +46,10 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   exceptions, definite clause grammars, a library of lists, association lists and lambdas, a tracer, the `:Prolog` top level, the `PROLOG`
   package to query Prolog from Lisp and `lisp/2` to call Lisp from Prolog, and a PROLOG mode in the editor with incremental compilation.
   See `:doc prolog-manual` and `examples/16-prolog.lisp`.
+* **The ZIL Tool Kit.** Infocom's game language: a game's MDL runs as it is read, as in ZILF, and its routines are translated
+  into Lisp over memory laid out as a Z-machine's. Games written for ZILF and its library (built in) play in the Listener with
+  `:Play ZIL Game`, including SAVE, RESTORE and UNDO. There is also an MDL evaluator, the `ZIL` package and a ZIL mode in the
+  editor. See `:doc zil-manual` and `examples/22-zil.lisp`.
 * **Statice.** The Symbolics object database: entity types and typed attributes, persistent storage (snapshot plus log, crash safe),
   atomic isolated transactions with deadlock detection and automatic restart, inverse and multiple indexes, the `for-each` query form
   with `:where`, `:order-by` and joins, set-valued attributes, schema examination and update, dump and load. See `:doc statice-manual`
