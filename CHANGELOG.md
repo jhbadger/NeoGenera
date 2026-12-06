@@ -62,6 +62,10 @@
   the `gc-...` canvas drawing calls, ...) are exported from `GG` and also imported into `COMMON-LISP`, so they work unqualified everywhere, in notebooks too. To reach an
   internal, write `gg::gg-build`. Its tests are in the `GG` package; a new test checks that every export is defined and that no internal leaked into `CL`.
 
+* **Grognard: officers advance with their men.** When the units on a square advance into ground they won, an officer or
+  hero left there with no one else (Morgan, Aldric, Uzgar...) now goes with them instead of standing alone to be picked off,
+  for the computer as well as for you (`grog-advance`). Test `grognard-officers-advance`.
+
 * **Grognard: the map scrolls.** On a small screen (a phone) the map no longer shrinks out of sight or gets cut off: part of
   it shows, its squares big enough to read (in kitty and Ghostty no less than two rows high), and it scrolls by dragging it,
   with Shift+arrows, or with the `[◀]` `[▲]` `[▼]` `[▶]` buttons that appear beside it then. The view goes by itself to the

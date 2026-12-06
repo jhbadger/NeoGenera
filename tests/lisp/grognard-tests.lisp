@@ -285,6 +285,31 @@
         (wm-feed wm "q")
         (is (null (find-game-window wm)))))))
 
+(deftest grognard-officers-advance
+  ;; an officer left with no one after the men advance goes with them; with others still there, stays
+  (let* ((e (grog-new-engine 'nightspire)) (hero (grog-unit e :aldric)) (a (grog-unit e :knights1)) (b (grog-unit e :wardens))
+         (from (grog-unit-square hero))
+         (to (find-if (lambda (n) (let ((tr (grog-terrain e n))) (and tr (not (getf tr :impassable)) (null (grog-at e n)))))
+                      (grog-neighbours from))))
+    (is to)
+    (setf (grog-unit-square a) from)
+    (is (member hero (grog-advance e (list a) to)))
+    (is-equal to (grog-unit-square hero))
+    (is-equal to (grog-unit-square a))
+    ;; again, with a second unit staying behind
+    (setf (grog-unit-square a) from (grog-unit-square hero) from (grog-unit-square b) from)
+    (is-equal (list a) (grog-advance e (list a) to))
+    (is-equal from (grog-unit-square hero)))
+  ;; Morgan at Cowpens too
+  (let* ((e (grog-new-engine 'cowpens)) (m (grog-unit e :morgan)) (from (grog-unit-square m))
+         (u (find-if (lambda (x) (and (eq (grog-unit-side x) :am) (not (eq x m)))) (grog-alive e)))
+         (to (find-if (lambda (n) (let ((tr (grog-terrain e n))) (and tr (not (getf tr :impassable)) (null (grog-at e n)))))
+                      (grog-neighbours from))))
+    (dolist (x (grog-at e from :am)) (unless (eq x m) (setf (grog-unit-square x) (grog-unit-square u))))
+    (setf (grog-unit-square u) from)
+    (grog-advance e (list u) to)
+    (is-equal to (grog-unit-square m))))
+
 (deftest grognard-nightspire
   (let* ((e (grog-new-engine 'nightspire)))
     (flet ((u (id) (grog-unit e id))

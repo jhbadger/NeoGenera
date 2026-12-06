@@ -904,16 +904,24 @@ DEFENSIVE-FIRE of them in range that haven't fired in defence this turn, the str
     path))
 
 (defun grog-advance (e units target)
-  "UNITS that won a fight move into the square they took.  Returns those that did."
-  (let ((moved nil))
-    (dolist (u units)
-      (when (and (grog-alive-p u) (grog-room-p e target u) (= 1 (grog-distance (grog-unit-square u) target))
-                 (null (remove (grog-unit-side u) (grog-at e target) :key #'grog-unit-side)))
-        (let ((from (grog-unit-square u)))
-          (setf (grog-unit-square u) target)
-          (grog-changed e)
-          (push u moved)
-          (grog-event e :move (grog-unit-id u) (list from target)))))
+  "UNITS that won a fight move into the square they took, and officers (units that don't count for stacking) left
+behind with no one else go with them.  Returns those that moved."
+  (let ((moved nil) (froms nil))
+    (flet ((go-in (u from)
+             (setf (grog-unit-square u) target)
+             (grog-changed e)
+             (push u moved)
+             (grog-event e :move (grog-unit-id u) (list from target))))
+      (dolist (u units)
+        (when (and (grog-alive-p u) (grog-room-p e target u) (= 1 (grog-distance (grog-unit-square u) target))
+                   (null (remove (grog-unit-side u) (grog-at e target) :key #'grog-unit-side)))
+          (pushnew (grog-unit-square u) froms)
+          (go-in u (grog-unit-square u))))
+      (when moved
+        (dolist (from froms)
+          (let ((left (grog-at e from (grog-unit-side (car moved)))))
+            (when (and left (every (lambda (x) (zerop (grog-stack x))) left))
+              (dolist (o left) (go-in o from)))))))
     (when moved (grog-take e target (grog-unit-side (car moved))))
     (nreverse moved)))
 
