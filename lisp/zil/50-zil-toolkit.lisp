@@ -61,12 +61,19 @@
   (let* ((n (namestring path)) (s (position #\/ n :from-end t)) (base (if s (subseq n (1+ s)) n)) (d (position #\. base :from-end t)))
     (if d (subseq base 0 d) base)))
 
+(defun %zil-find-game-file (path)
+  "The game file PATH names: as given (~ is the home directory), with .zil added, or either of those relative to the
+NeoGenera sources (so examples/zil/... works from any directory)."
+  (let ((p (%expand-home path)))
+    (dolist (c (if (zil-source-file-p p) (list p) (list p (concatenate 'string p ".zil"))))
+      (let ((f (or (probe-file c) (let ((r (resolve-source-path c))) (and (string/= r c) (probe-file r))))))
+        (when (and f (not (char= #\/ (char (namestring f) (1- (length (namestring f)))))))
+          (return f))))))
+
 (defun zil-compile-file (path &key (name (%zil-file-name path)))
   "Compile the ZIL game whose main file is PATH (its INSERT-FILEs are found beside it or in the library).
 Returns the game, a ZMACHINE, ready for ZIL-PLAY."
-  (let ((file (namestring (or (probe-file (%expand-home (namestring path)))
-                              (and (not (zil-source-file-p path)) (probe-file (concatenate 'string (%expand-home (namestring path)) ".zil")))
-                              (%zil-error "there is no file ~A" path)))))
+  (let ((file (namestring (or (%zil-find-game-file (namestring path)) (%zil-error "there is no file ~A" path)))))
     (zil-reset)
     (let ((*zil-compile-output* (or *zil-compile-output* *standard-output*)))
       (zil-load-file file))

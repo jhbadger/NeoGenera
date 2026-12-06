@@ -31,7 +31,7 @@ The Tool Kit has these parts:
 
 `examples/zil/lighthouse.zil` is a short game written for the Tool Kit. In the Listener:
 
-```
+```text
 :Play ZIL Game examples/zil/lighthouse.zil
 
 The keeper's cough wakes you. The light is out, and a storm is coming.
@@ -54,7 +54,7 @@ the game compiled last again. `:Compile ZIL Game file` only compiles a game and 
 
 ZILF's own examples run too. With ZILF's `examples` folder in `~/zilf/examples`:
 
-```
+```text
 :Play ZIL Game ~/zilf/examples/zorkish.zil
 :Play ZIL Game ~/zilf/examples/advent.zil
 ```
@@ -78,7 +78,7 @@ behaviour up to that point is unchanged.
 
 A game is a `.zil` file that names its Z-machine version, includes the library, and defines a routine `GO`:
 
-```
+```zil
 <VERSION XZIP>                  ;"version 5: ZIP is 3, EZIP 4, XZIP 5"
 <CONSTANT RELEASEID 1>
 <INSERT-FILE "parser">          ;"the ZILF library, built in"
@@ -125,14 +125,14 @@ reads the Z-machine's code itself. The Tool Kit cannot write a story file for an
 An error while the game is read or translated is a `zil-error`. It names the file, the line and, during translation,
 the routine:
 
-```
+```text
 ZIL error: NO-SUCH-THING is not a routine or a ZIL operation (in routine GO) (game.zil line 12)
 ```
 
 An error while the game runs, such as division by zero or an address outside memory, stops the game. It prints the
 routine where it happened:
 
-```
+```text
 ZIL error in COPY-TABLE-B: the address 38912 is outside the game's memory
 ```
 
@@ -140,7 +140,7 @@ ZIL error in COPY-TABLE-B: the address 38912 is outside the game's memory
 
 `:ZIL Eval <form>` evaluates MDL in the Tool Kit's world and prints the value:
 
-```
+```text
 :ZIL Eval <DEFINE SQ (X) <* .X .X>>
 SQ
 :ZIL Eval <MAPF ,LIST ,SQ '(1 2 3)>
