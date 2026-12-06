@@ -2,7 +2,7 @@
 ;;;;
 ;;;; Windows are CLOS objects (generic functions WINDOW-DRAW-CONTENT, WINDOW-KEY,
 ;;;; WINDOW-MOUSE, ...).  The manager supports overlapping and tiled layouts, a
-;;;; focus ring, title bars with a close box, drag-to-move, a bottom-right resize
+;;;; focus ring, title bars with a close box and zoom boxes, drag-to-move, a bottom-right resize
 ;;;; grip, scrollbars, popup menus, a mouse-documentation line and a Genera-style
 ;;;; who-line at the bottom of the screen.  Everything draws into a SCREEN; the
 ;;;; same code runs on a real terminal (WM-RUN) and headless (WM-RUN-EVENTS), which
@@ -16,6 +16,7 @@
 (defconstant +dbl+ #x255A) (defconstant +dbr+ #x255D)
 (defconstant +arrow-up+ #x25B2) (defconstant +arrow-down+ #x25BC) (defconstant +block+ #x2588)
 (defconstant +shade+ #x2591) (defconstant +grip+ #x25E2) (defconstant +times+ #xD7)
+(defconstant +square+ #x25A1) (defconstant +updown+ #x2195) (defconstant +leftright+ #x2194)
 
 (defvar *wm* nil)
 
@@ -31,7 +32,8 @@
    (content-height :initform 0 :accessor window-content-height)
    (min-w :initform 16 :accessor window-min-w)
    (min-h :initform 5 :accessor window-min-h)
-   (cursor :initform nil :accessor window-cursor)))
+   (cursor :initform nil :accessor window-cursor)
+   (zoom :initform nil :accessor window-zoom)))   ; (mode saved-geometry) after a zoom box
 
 (defgeneric window-draw-content (window screen ix iy iw ih focused))
 (defgeneric window-key (window key))
@@ -243,6 +245,64 @@
   (window-resized win)
   (declare (ignorable wm)))
 
+;;; ---- zoom boxes --------------------------------------------------------------------------------------
+;;; The left of a title bar has three boxes: [□] fills the window area, [↕] makes the window as tall as it,
+;;; [↔] as wide.  The window remembers its size and place from before, and the same box clicked again puts them
+;;; back: all of them for [□], the height and top for [↕], the width and left for [↔] (so a window zoomed tall and
+;;; then moved sideways stays where it was put).  A window that no longer fills the way it was zoomed forgets it.
+
+(defparameter *zoom-boxes* '((:full . "Fill the screen") (:vertical . "Full height") (:horizontal . "Full width"))
+  "The zoom boxes from the left of a title bar, each three cells wide from column 1: (mode . documentation).")
+
+(defun window-zoom-boxes-p (win)
+  "True if WIN's title bar is wide enough to show the zoom boxes."
+  (and (window-border win) (>= (window-w win) 22)))
+
+(defun window-zoom-box-at (win lx ly)
+  "The zoom mode of the box at window-relative LX,LY, or NIL."
+  (when (and (= ly 0) (window-zoom-boxes-p win) (>= lx 1) (<= lx (* 3 (length *zoom-boxes*))))
+    (car (nth (floor (- lx 1) 3) *zoom-boxes*))))
+
+(defun %window-geometry (win) (list (window-x win) (window-y win) (window-w win) (window-h win)))
+
+(defun %set-window-geometry (wm win geom)
+  (destructuring-bind (x y w h) geom
+    (setf (window-x win) x (window-y win) y (window-w win) w (window-h win) h))
+  (wm-fit wm win)
+  (window-resized win)
+  (setf (wm-dirty wm) t))
+
+(defun %window-fills-p (wm win mode)
+  "True if WIN fills the window area the way zooming to MODE makes it."
+  (let ((tall (and (= (window-y win) 0) (= (window-h win) (wm-area-height wm))))
+        (wide (and (= (window-x win) 0) (= (window-w win) (wm-cols wm)))))
+    (ecase mode (:full (and tall wide)) (:vertical tall) (:horizontal wide))))
+
+(defun window-zoomed (wm win)
+  "The mode WIN is zoomed in, or NIL."
+  (let ((z (window-zoom win)))
+    (and z (%window-fills-p wm win (car z)) (car z))))
+
+(defun wm-zoom (wm win mode)
+  "Zoom WIN to MODE (:full, :vertical or :horizontal), or, if it is zoomed that way already, restore its size and place."
+  (let* ((z (window-zoom win)) (now (%window-geometry win)) (zoomed (window-zoomed wm win)))
+    (if (eq zoomed mode)
+        (destructuring-bind (x y w h) (cadr z)
+          (setf (window-zoom win) nil)
+          (%set-window-geometry wm win (ecase mode
+                                         (:full (list x y w h))
+                                         (:vertical (list (first now) y (third now) h))
+                                         (:horizontal (list x (second now) w (fourth now))))))
+        (let ((saved (if zoomed (cadr z) now)))
+          (destructuring-bind (x y w h) saved
+            (%set-window-geometry wm win
+                                  (ecase mode
+                                    (:full (list 0 0 (wm-cols wm) (wm-area-height wm)))
+                                    (:vertical (list x 0 w (wm-area-height wm)))
+                                    (:horizontal (list 0 y (wm-cols wm) h)))))
+          (setf (window-zoom win) (list mode saved))))
+    win))
+
 (defun wm-resize (wm rows cols)
   (screen-resize (wm-screen wm) rows cols)
   (dolist (w (wm-windows wm)) (wm-fit wm w) (window-resized w))
@@ -301,8 +361,14 @@ window's text and nothing else (no borders, no neighbouring windows).  Its own s
       (let ((tfg (if focused (tc :title-fg) (tc :inactive-fg))) (tbg (if focused (tc :title-bg) (tc :inactive-bg)))
             (attr (if (and (= -1 (tc :title-bg)) focused) +reverse+ 0)))
         (screen-fill s y (+ x 1) 1 (- w 2) 32 tfg tbg attr)
-        (let ((title (%string-concat " " (window-title win) " ")))
-          (screen-draw-string s y (+ x 2) title tfg tbg (logior attr +bold+) 0 (min (length title) (max 0 (- w 8)))))
+        (let ((title (%string-concat " " (window-title win) " ")) (tx 2))
+          (when (window-zoom-boxes-p win)
+            (let ((bx (+ x 1)))
+              (dolist (glyph (list +square+ +updown+ +leftright+))
+                (screen-put s y bx 91 tfg tbg attr) (screen-put s y (+ bx 1) glyph tfg tbg attr) (screen-put s y (+ bx 2) 93 tfg tbg attr)
+                (setq bx (+ bx 3))))
+            (setq tx (+ 2 (* 3 (length *zoom-boxes*)))))
+          (screen-draw-string s y (+ x tx) title tfg tbg (logior attr +bold+) 0 (min (length title) (max 0 (- w tx 6)))))
         (when (> w 8)
           (screen-put s y (- x2 3) 91 tfg tbg attr) (screen-put s y (- x2 2) +times+ tfg tbg attr) (screen-put s y (- x2 1) 93 tfg tbg attr))))
     (when (and menu (> (length (window-title win)) 0))
@@ -549,9 +615,9 @@ one, or is NIL when the activity cannot be started from the key."
       (unless (eq w (wm-focus wm)) (wm-raise wm w))
       (let ((lx (- x (window-x w))) (ly (- y (window-y w))) (ww (window-w w)) (hh (window-h w)))
         (cond ((and (window-border w) (= ly 0))
-               (if (and (>= lx (- ww 4)) (<= lx (- ww 2)))
-                   (wm-close-window wm w)
-                   (setf (wm-drag wm) (list :move w lx ly))))
+               (cond ((and (>= lx (- ww 4)) (<= lx (- ww 2))) (wm-close-window wm w))
+                     ((window-zoom-box-at w lx ly) (wm-zoom wm w (window-zoom-box-at w lx ly)))
+                     (t (setf (wm-drag wm) (list :move w lx ly)))))
               ((and (window-border w) (= ly (- hh 1)) (= lx (- ww 1))) (setf (wm-drag wm) (list :resize w)))
               ((and (window-border w) (= lx (- ww 1)) (> ly 0) (< ly (- hh 1)))
                (setf (wm-drag wm) (list :scroll w)) (wm-scroll-to wm w ly))
@@ -595,7 +661,14 @@ one, or is NIL when the activity cannot be started from the key."
              (setf (wm-doc wm) nil)
              (when w
                (multiple-value-bind (lx ly) (%inner-coords w x y)
-                 (when (eq kind :move) (setf (wm-doc wm) (window-hover-doc w lx ly)))
+                 (when (eq kind :move)
+                   (let ((zb (window-zoom-box-at w (- x (window-x w)) (- y (window-y w)))))
+                     (setf (wm-doc wm)
+                           (if zb
+                               (if (eq zb (window-zoomed wm w))
+                                   "Restore the size and place from before"
+                                   (cdr (assoc zb *zoom-boxes*)))
+                               (window-hover-doc w lx ly)))))
                  (when (member kind '(:drag :release)) (window-mouse w kind lx ly button mods))))))))
 
 (defun wm-tick (wm)

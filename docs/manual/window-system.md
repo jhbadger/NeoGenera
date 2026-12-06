@@ -22,7 +22,8 @@ A terminal does not report a modifier key pressed on its own, and sends the same
 so Alt cannot serve as the Select key: Alt+letter arrives as Meta+letter, which the editor uses.
 
 Drag a title bar to move a window, the bottom-right corner to resize it, and the scrollbar thumb to scroll.
-Click `[x]` to close. The mouse wheel scrolls the window under the pointer.
+Click `[x]` to close. The three boxes at the left of a title bar zoom the window: `[□]` fills the screen, `[↕]` makes it
+full height and `[↔]` full width; click the same box again to put back the size and place it had before. The mouse wheel scrolls the window under the pointer.
 
 ## Copy and paste
 
