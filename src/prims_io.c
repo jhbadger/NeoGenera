@@ -165,18 +165,18 @@ PRIM(p_file_length) {
 PRIM(p_read_byte_raw) { UNUSED_ARGS; int b = stream_read_byte(argv[0]); return b < 0 ? NIL : FIX(b); }
 PRIM(p_write_byte_raw) { UNUSED_ARGS; stream_write_byte(argv[0], (int)need_fix(argv[1])); return argv[1]; }
 PRIM(p_close) { UNUSED_ARGS; if (IS_TYPE(argv[0], T_STREAM)) stream_close(argv[0]); return TT; }
-PRIM(p_probe_file) { UNUSED_ARGS; struct stat st; return stat(STR_C(need_str(argv[0])), &st) == 0 ? argv[0] : NIL; }
+PRIM(p_probe_file) { UNUSED_ARGS; struct stat st; return stat(expand_tilde(STR_C(need_str(argv[0]))), &st) == 0 ? argv[0] : NIL; }
 PRIM(p_truename) {
   /* (%truename path) -> the absolute path with symbolic links resolved, or NIL */
   UNUSED_ARGS;
   char buf[PATH_MAX];
-  if (!realpath(STR_C(need_str(argv[0])), buf)) return NIL;
+  if (!realpath(expand_tilde(STR_C(need_str(argv[0]))), buf)) return NIL;
   struct stat st;
   if (stat(buf, &st) == 0 && S_ISDIR(st.st_mode) && strlen(buf) + 1 < sizeof buf && buf[strlen(buf) - 1] != '/') strcat(buf, "/");
   return make_cstring(buf);
 }
-PRIM(p_delete_file) { UNUSED_ARGS; return BOOL(unlink(STR_C(need_str(argv[0]))) == 0); }
-PRIM(p_file_write_date) { UNUSED_ARGS; struct stat st; if (stat(STR_C(need_str(argv[0])), &st) != 0) return NIL; return FIX((SObj)st.st_mtime + 2208988800LL); }
+PRIM(p_delete_file) { UNUSED_ARGS; return BOOL(unlink(expand_tilde(STR_C(need_str(argv[0])))) == 0); }
+PRIM(p_file_write_date) { UNUSED_ARGS; struct stat st; if (stat(expand_tilde(STR_C(need_str(argv[0]))), &st) != 0) return NIL; return FIX((SObj)st.st_mtime + 2208988800LL); }
 PRIM(p_load_c) {
   /* (%load-file path) -- evaluator-level load used during bootstrap */
   UNUSED_ARGS;

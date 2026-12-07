@@ -20,7 +20,7 @@ static Obj need_str(Obj o) { o = simple_str(o); if (!STRINGP(o)) type_error("STR
 PRIM(p_directory) {
   /* (%directory path) -> list of (name type size mtime), type :FILE :DIRECTORY :OTHER; NIL if unreadable */
   UNUSED_ARGS;
-  const char *path = STR_C(need_str(argv[0]));
+  const char *path = expand_tilde(STR_C(need_str(argv[0])));
   DIR *d = opendir(path);
   if (!d) return NIL;
   Obj head = NIL, tail = NIL;
@@ -43,12 +43,12 @@ PRIM(p_directory) {
 PRIM(p_file_attrs) {
   UNUSED_ARGS;
   struct stat st;
-  if (stat(STR_C(need_str(argv[0])), &st) != 0) return NIL;
+  if (stat(expand_tilde(STR_C(need_str(argv[0]))), &st) != 0) return NIL;
   return list3(intern_kw(S_ISDIR(st.st_mode) ? "DIRECTORY" : "FILE"), FIX((SObj)st.st_size), FIX((SObj)st.st_mtime));
 }
 PRIM(p_rename_file) { UNUSED_ARGS; argv[0] = need_str(argv[0]); argv[1] = need_str(argv[1]);
-  return BOOL(rename(STR_C(argv[0]), STR_C(argv[1])) == 0); }
-PRIM(p_make_directory) { UNUSED_ARGS; return BOOL(mkdir(STR_C(need_str(argv[0])), 0777) == 0); }
+  return BOOL(rename(expand_tilde(STR_C(argv[0])), expand_tilde(STR_C(argv[1]))) == 0); }
+PRIM(p_make_directory) { UNUSED_ARGS; return BOOL(mkdir(expand_tilde(STR_C(need_str(argv[0]))), 0777) == 0); }
 PRIM(p_getcwd) { UNUSED_ARGS; char b[4096]; return getcwd(b, sizeof b) ? make_cstring(b) : NIL; }
 
 static void free_args(char **av) { for (int k = 0; av[k]; k++) free(av[k]); free(av); }

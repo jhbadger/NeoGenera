@@ -191,3 +191,14 @@
                 (y-or-n-p "Go?")))
   (is-equal nil (let ((*query-io* (make-two-way-stream (make-string-input-stream (format nil "no~%")) (make-string-output-stream))))
                   (yes-or-no-p))))
+
+(deftest tilde-in-file-names
+  ;; ~/x is expanded by every file primitive, not just by completion (:edit ~/neo/first.f used to fail)
+  (let* ((name ".ng-tilde-test.tmp") (tilde (%string-concat "~/" name)) (full (%string-concat (getenv "HOME") "/" name)))
+    (with-open-file (o tilde :direction :output :if-exists :supersede) (write-line "tilde ok" o))
+    (is (probe-file tilde))
+    (is (probe-file full))
+    (is-equal "tilde ok" (with-open-file (i tilde) (read-line i)))
+    (is (integerp (file-write-date tilde)))
+    (delete-file tilde)
+    (is (not (probe-file full)))))

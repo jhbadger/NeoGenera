@@ -1,5 +1,7 @@
 /* stream.c -- minimal stream layer: stdio, files and string streams. */
 #include "neogenera.h"
+#include <pwd.h>
+#include <unistd.h>
 
 Obj stream_stdin, stream_stdout, stream_stderr;
 
@@ -48,8 +50,34 @@ Obj stream_output_string(Obj s) {
   return substring(SLOT(s, ST_BUF), 0, (size_t)UNFIX(SLOT(s, ST_LEN)));
 }
 
+/* Shell-style home expansion for every file primitive, so ~/x works wherever a path is read, not only in completion.
+   Returns PATH unchanged when it does not start with ~, the home is unknown, or the result would not fit. */
+const char *expand_tilde(const char *path) {
+  static char bufs[4][4096];
+  static int turn;
+  if (!path || path[0] != '~') return path;
+  const char *slash = strchr(path, '/');
+  size_t ulen = slash ? (size_t)(slash - path) - 1 : strlen(path) - 1;
+  const char *home = NULL;
+  if (ulen == 0) {
+    home = getenv("HOME");
+    if (!home || !*home) { struct passwd *pw = getpwuid(getuid()); home = pw ? pw->pw_dir : NULL; }
+  } else if (ulen < 256) {
+    char user[256]; memcpy(user, path + 1, ulen); user[ulen] = 0;
+    struct passwd *pw = getpwnam(user);
+    home = pw ? pw->pw_dir : NULL;
+  }
+  if (!home) return path;
+  char *b = bufs[turn++ & 3];
+  size_t hl = strlen(home), rl = slash ? strlen(slash) : 0;
+  if (hl + rl + 1 > sizeof bufs[0]) return path;
+  memcpy(b, home, hl); if (rl) memcpy(b + hl, slash, rl); b[hl + rl] = 0;
+  return b;
+}
+
 Obj open_file_stream(const char *path, int output, int append) {
   int i;
+  path = expand_tilde(path);
   for (i = 3; i < MAX_FILES; i++) if (!files[i]) break;
   if (i == MAX_FILES) lisp_error("too many open files");
   FILE *f = fopen(path, output ? (append ? "ab" : "wb") : "rb");
@@ -60,6 +88,7 @@ Obj open_file_stream(const char *path, int output, int append) {
 
 Obj open_file_stream_mode(const char *path, const char *mode) {
   int i;
+  path = expand_tilde(path);
   for (i = 3; i < MAX_FILES; i++) if (!files[i]) break;
   if (i == MAX_FILES) lisp_error("too many open files");
   FILE *f = fopen(path, mode);

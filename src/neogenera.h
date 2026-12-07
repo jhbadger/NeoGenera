@@ -622,6 +622,7 @@ long  stream_file_length(Obj s);                   /* -1 for a stream that is no
 int   stream_read_byte(Obj s);                     /* -1 at end of file */
 void  stream_write_byte(Obj s, int b);
 Obj   open_file_stream(const char *path, int output, int append);
+const char *expand_tilde(const char *path);        /* "~" "~/x" "~user/x" -> home directory form; else PATH itself.  Rotating static buffers. */
 extern Obj error_stream;   /* the stream a reader or end-of-file error is about (STREAM-ERROR-STREAM) */
 Obj   open_file_stream_mode(const char *path, const char *mode);   /* fopen MODE: rb wb ab r+b w+b */
 void  init_streams(void);
