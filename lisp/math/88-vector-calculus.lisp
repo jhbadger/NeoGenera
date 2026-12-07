@@ -51,4 +51,4 @@
     (dotimes (i (length functions))
       (push row rows)
       (setq row (mapcar (lambda (f) (differentiate f var)) row)))
-    (%expr-det (nreverse rows))))
+    (full-simplify (%expr-det (nreverse rows)))))

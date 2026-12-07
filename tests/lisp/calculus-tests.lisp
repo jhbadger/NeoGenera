@@ -247,3 +247,19 @@
   (let ((e '(+ (* x (exp x)) (/ 1 (+ 1 (expt x 2))))))
     (is (near (%ct-at (differentiate (integrate e 'x) 'x) 'x 0.8) (%ct-at e 'x 0.8) 1e-9))))
 
+
+(deftest calculus-full-simplify
+  (is-equal '(exp (+ a b)) (full-simplify '(* (exp a) (exp b))))
+  (is-equal 1 (full-simplify '(* (exp x) (exp (* -1 x)))))
+  (is-equal 1 (full-simplify '(+ (expt (sin x) 2) (expt (cos x) 2))))
+  (is-equal '(+ 3 (* 3 y)) (full-simplify '(+ (* 3 (expt (sin x) 2)) (* 3 (expt (cos x) 2)) (* 3 y))))
+  (is-equal '(expt (cos x) 2) (full-simplify '(- 1 (expt (sin x) 2))))
+  (is-equal '(expt (sin x) 2) (full-simplify '(- 1 (expt (cos x) 2))))
+  (is-equal '(* -1 (sin x)) (full-simplify '(sin (* -1 x))))
+  (is-equal '(cos (* 2 x)) (full-simplify '(cos (* -2 x))))
+  (is-equal 'x (full-simplify 'x))
+  (is-equal -1 (wronskian '((sin x) (cos x)) 'x))
+  (is-equal '(exp (* 3 x)) (wronskian '((exp x) (exp (* 2 x))) 'x))
+  ;; never changes the value
+  (dolist (e '((+ (* 2 (expt (sin x) 2)) (* 2 (expt (cos x) 2)) x) (* (exp x) (exp (* 2 x)) (sin x)) (+ 1 (* -1 (expt (cos x) 2)) (exp x))))
+    (is (near (%ct-at (full-simplify e) 'x 0.7) (%ct-at e 'x 0.7) 1e-12))))

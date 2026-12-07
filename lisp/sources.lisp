@@ -195,6 +195,7 @@
     "lisp/math/79-gg-volcano.lisp"
     "lisp/math/80-symbolic.lisp"
     "lisp/math/81-rewrite.lisp"
+    "lisp/math/81-identities.lisp"
     "lisp/math/82-polynomial.lisp"
     "lisp/math/83-factor.lisp"
     "lisp/math/84-series.lisp"
