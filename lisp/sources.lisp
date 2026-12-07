@@ -193,6 +193,7 @@
     "lisp/math/78-gg-plot.lisp"
     "lisp/math/79-gg-render.lisp"
     "lisp/math/79-gg-volcano.lisp"
+    "lisp/math/79-graph3d.lisp"
     "lisp/math/80-symbolic.lisp"
     "lisp/math/81-rewrite.lisp"
     "lisp/math/81-identities.lisp"

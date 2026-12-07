@@ -169,6 +169,27 @@ Anywhere else it prints as the matching text plot, so code that makes graphs wor
 `(graph-function #'sin 0 10 :title "sine")` is a quick try. `graph-image` is the whole picture, margins included, an image you can
 also draw on; `graph-pcols` and `graph-prows` are the size of the plot inside it in cells, `graph-cols` and `graph-rows` that of the picture.
 
+**3-D graphs.** [graph-function3d](fn:graph-function3d) draws a surface `z = f(x, y)`, [graph-surface](fn:graph-surface) one from a matrix (or list of rows) of heights, [graph-scatter3d](fn:graph-scatter3d)
+points, [graph-line3d](fn:graph-line3d) a curve in space, and [graph-pca3d](fn:graph-pca3d) the scores of three principal components, coloured by group with the PERMANOVA p-value as
+[graph-pca](fn:graph-pca) does. They return graphs like the others (a picture on a terminal that shows images, a braille projection elsewhere, `write-png-file` of `(graph-image g)` to save one), but each is a
+single fixed view, not an interactive one. The default camera looks from the front right and a little above, with z up (`*graph3d-default-view*`, azimuth -40 and elevation 25 degrees). To see the data from
+elsewhere, give `:rotate-x`, `:rotate-y` and `:rotate-z`: degrees by which the data are turned about the x, y and z axes of the plot before that camera looks at them (counter-clockwise looking from the positive
+end of the axis towards the origin, applied in the order x, y, z; negative and fractional angles are fine). `:rotate-z 90` shows the plot as if you had walked a quarter of the way round it; `:rotate-x -60`
+tips the near edge up for a view from higher above. The scene is a box with a panel and grid on each of the three faces behind the data, which follow the rotation, round tick values along one edge per axis
+and axis names; `:aspect '(1 1 0.8)` sets the relative lengths of the box's sides, `:xlabel`, `:ylabel` and `:zlabel` name the axes, and `:width` and `:height` are in terminal cells.
+
+Surfaces are painted from the far quads to the near ones and shaded by how squarely each faces the camera; they are coloured by height with a colour bar (`:color` gives one colour, `:mesh nil` hides the
+mesh lines, `:grid` is the number of samples per side of a function). Points are drawn far to near, nearer ones larger and stronger; `:color-by` takes one value per point and colours each group with a
+legend (or `:z` to colour by height), and `:stems t` drops a line from every point to the floor of the box to help the eye find its place.
+
+```
+(graph-function3d (lambda (x y) (* (sin x) (cos y))) -3 3 -3 3 :title "sin x cos y")
+(graph-function3d #'f -2 2 -2 2 :rotate-z 90 :rotate-y 25)            ; the same surface from another side
+(graph-surface heights :x xs :y ys :zlabel "elevation (m)")
+(graph-scatter3d x y z :color-by species :stems t)
+(graph-pca3d iris :color-by "Species" :rotate-z -60 :rotate-x -15)    ; PC1, PC2, PC3; :x 2 :y 3 :z 4 for others
+```
+
 ## Grammar of graphics
 
 [ggplot](fn:ggplot) builds a plot the way R's ggplot2 does: from data, **mappings** that say which column drives which aesthetic ([aes](fn:aes)),

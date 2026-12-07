@@ -16,6 +16,7 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `50-models.lisp` | `lm` (QR) and `glm` (IRLS: gaussian, binomial, Poisson) with R-style summaries |
 | `60-dataframe.lisp` | `dframe`, CSV/TSV reader with type inference, filter/sort/group/summarise/join |
 | `70-plot.lisp` | braille canvas and block-character plots, SVG writers, `show-plot` |
+| `79-graph3d.lisp` | static 3-D graphs: surfaces, scatter and line graphs, 3-D PCA, with rotation about each axis |
 | `80-symbolic.lisp` | simplifier, expansion, differentiation, integration, Taylor series, polynomial arithmetic |
 | `81-rewrite.lisp` | pattern matching and rewrite rules (see `symbolic.md`) |
 | `81-identities.lisp` | `full-simplify` and the identity rule list `*identity-rules*` |

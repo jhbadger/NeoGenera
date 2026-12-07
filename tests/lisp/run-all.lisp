@@ -51,6 +51,7 @@
 (load "tests/lisp/xlsx-tests.lisp")
 (load "tests/lisp/dframe-inspector-tests.lisp")
 (load "tests/lisp/pca-tests.lisp")
+(load "tests/lisp/graph3d-tests.lisp")
 (load "tests/lisp/cluster-tests.lisp")
 (load "tests/lisp/pvalue-tests.lisp")
 (load "tests/lisp/notebook-tests.lisp")

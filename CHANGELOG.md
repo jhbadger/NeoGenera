@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **3-D graphs.** New `graph-function3d` (a surface z = f(x, y)), `graph-surface` (a surface from a matrix of heights), `graph-scatter3d`, `graph-line3d` and `graph-pca3d` (the scores of three principal components,
+  coloured by group with the PERMANOVA p-value, as `graph-pca` does), in `lisp/math/79-graph3d.lisp`. They return graphs like the other `graph-*` plots (a picture where the terminal shows images, a braille projection
+  elsewhere, saved with `write-png-file`). Each is one static view, from the front right and a little above by default (`*graph3d-default-view*`); `:rotate-x`, `:rotate-y` and `:rotate-z` turn the data about
+  each axis, in degrees, to change it. The scene is a box with shaded panels and grids on the three faces behind the data (found from the view, so they follow any rotation), round tick values, axis names with a halo so
+  they stay readable over the data, a colour bar or legend, surfaces painted far to near and shaded by facing, and points drawn far to near, nearer ones larger. `:aspect`, `:stems`, `:color-by`, `:color`, `:mesh` and the sizes are options.
+
 * **`solve` handles cubics and quartics, and solution families.** Irreducible cubic and quartic factors are solved exactly by the Cardano and Ferrari formulas (including three-real-root cubics, which go through
   complex intermediates, and biquadratics), instead of being an error; every root is checked against the equation. `(solve eq 'x :families t)` returns whole solution families with integer parameters `k1`, `k2`, ...
   for `sin`, `cos`, `tan` and `exp` (`sin x = 1/2` gives `pi/6 + 2 pi k1` and `5 pi/6 + 2 pi k1`); without the keyword the principal solution is returned as before.
