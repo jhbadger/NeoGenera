@@ -63,7 +63,8 @@
                 (t (%make-product const (sort (copy-list others) #'%expr<))))))))
 
 (defun %simp-expt (base ex)
-  (cond ((and (numberp ex) (zerop ex)) 1)
+  (cond ((and (eq base 'i) (integerp ex)) (case (mod ex 4) (0 1) (1 'i) (2 -1) (t (list '* -1 'i))))
+        ((and (numberp ex) (zerop ex)) 1)
         ((and (numberp ex) (= ex 1)) base)
         ((and (numberp base) (zerop base)) (if (and (numberp ex) (> ex 0)) 0 (list 'expt base ex)))
         ((and (numberp base) (= base 1)) 1)
@@ -146,7 +147,7 @@
           (tan (%simp-trig 'tan (car args)))
           ((atan asin acos sinh cosh tanh) (%simp-inverse op (car args)))
           (factorial (let ((a (car args))) (if (and (integerp a) (>= a 0)) (%expr-factorial a) (list 'factorial a))))
-          (t (cons op args))))))
+          (t (or (%simp-special op args) (cons op args)))))))
 
 (defun %expand-product (a b)
   (cond ((and (consp a) (eq (car a) '+)) (%simp-sum (mapcar (lambda (x) (%expand-product x b)) (cdr a))))
@@ -174,13 +175,13 @@
 (defun evaluate-expr (expr &optional bindings)
   "Numeric value of EXPR given BINDINGS, an alist of (symbol . number)."
   (cond ((numberp expr) expr)
-        ((symbolp expr) (let ((b (assoc expr bindings))) (cond (b (cdr b)) ((eq expr 'pi) pi) ((eq expr 'e) (exp 1.0)) (t (error "No value for ~A" expr)))))
+        ((symbolp expr) (let ((b (assoc expr bindings))) (cond (b (cdr b)) ((eq expr 'pi) pi) ((eq expr 'euler-gamma) 0.5772156649015329) ((eq expr 'i) (complex 0 1)) ((eq expr 'e) (exp 1.0)) (t (error "No value for ~A" expr)))))
         (t (let ((a (mapcar (lambda (x) (evaluate-expr x bindings)) (cdr expr))))
-             (ecase (car expr)
+             (case (car expr)
                (+ (apply #'+ a)) (* (apply #'* a)) (- (apply #'- a)) (/ (apply #'/ a)) (expt (apply #'expt a))
                (exp (exp (car a))) (log (log (car a))) (sin (sin (car a))) (cos (cos (car a))) (tan (tan (car a))) (sqrt (sqrt (car a)))
                (atan (atan (car a))) (asin (asin (car a))) (acos (acos (car a))) (sinh (sinh (car a))) (cosh (cosh (car a))) (tanh (tanh (car a)))
-               (factorial (%expr-factorial (car a))) (abs (abs (car a))))))))
+               (factorial (%expr-factorial (car a))) (abs (abs (car a))) (t (%eval-special (car expr) a)))))))
 
 (defun differentiate (expr var)
   "The derivative of EXPR with respect to VAR, simplified."
@@ -208,7 +209,7 @@
                         (sinh (list '* (list 'cosh (cadr e)) (d (cadr e))))
                         (cosh (list '* (list 'sinh (cadr e)) (d (cadr e))))
                         (tanh (list '/ (d (cadr e)) (list 'expt (list 'cosh (cadr e)) 2)))
-                        (t (error "Cannot differentiate ~S" e)))))))
+                        (t (or (%special-derivative e #'d) (error "Cannot differentiate ~S" e))))))))
     (simplify (d (simplify expr)))))
 
 (defun %integrate-basic (expr var)

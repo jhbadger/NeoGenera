@@ -163,6 +163,9 @@
         (log (when (%sc-zero-p c0) (error "Cannot expand: logarithmic singularity at the expansion point"))
              (let ((ci (%sc-inv c0)) (l0 (simplify (list 'log c0))))
                (%ps-compose (lambda (k) (if (= k 0) l0 (%sc* (if (oddp k) 1 -1) (%sc* (/ 1 k) (%sc-expt ci k))))) h bound)))
+        (lambert-w (if (%sc-zero-p c0)
+                       (%ps-compose (lambda (k) (if (= k 0) 0 (/ (expt (- k) (- k 1)) (%expr-factorial k)))) h bound)
+                       (%ps-compose (%ps-taylor-coef fname c0) h bound)))
         (t (%ps-compose (%ps-taylor-coef fname c0) h bound))))))
 
 (defun %expr->ps (e var)
@@ -182,7 +185,7 @@
                            ((integerp ex) (%ps-pow-int (%expr->ps b var) ex))
                            (t (%ps-expt (%expr->ps b var) ex)))))
              (sqrt (%ps-expt (%expr->ps (cadr e) var) 1/2))
-             ((exp sin cos sinh cosh log atan asin acos tanh) (%ps-apply (car e) (%expr->ps (cadr e) var)))
+             ((exp sin cos sinh cosh log atan asin acos tanh erf erfc loggamma digamma gamma lambert-w) (%ps-apply (car e) (%expr->ps (cadr e) var)))
              (tan (let ((g (%expr->ps (cadr e) var))) (%ps-mul (%ps-apply 'sin g) (%ps-inv (%ps-apply 'cos g)))))
              (t (error "Cannot expand ~S in a series" e))))))
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Special functions and symbolic probability** (phase S6 of `docs/design/symbolic.md`). `gamma`, `loggamma`, `digamma`, `polygamma`, `beta`, `erf`, `erfc`, `zeta`, `lambert-w`, `bessel-j` and `bessel-i` (integer order)
+  are known to `evaluate-expr` (new numeric routines for digamma, polygamma, zeta, Lambert W and Bessel functions), `simplify` (exact values at integers and half-integers, `zeta` of even integers, `digamma` of integers),
+  `differentiate`, `integrate` (Gaussians come out as `erf`), `series` (including the Lambert W series) and `limit`. The constants `euler-gamma` and the imaginary unit `i` are new. A set of distributions
+  (`normal`, `uniform`, `exponential`, `gamma`, `chi-square`, `cauchy`, `poisson`, `binomial`, `bernoulli`, `geometric`) has `distribution-pdf`, `distribution-cdf`, `distribution-mean`, `distribution-variance`,
+  `moment-generating-function`, `characteristic-function`, `distribution-moment`, `expectation` and `probability`, all symbolic in the parameters and checked against `pnorm`, `ppois` and the other numeric
+  functions and against numerical integration.
+
 * **Transforms and identity rules** (phase S5 of `docs/design/symbolic.md`, plus a first use of the rewrite engine inside the algebra). `full-simplify` applies a rule list written with the S1 engine
   (`*identity-rules*`: `exp(a) exp(b) = exp(a+b)`, `sin^2 + cos^2 = 1`, `1 - sin^2 = cos^2`, `cosh^2 - sinh^2 = 1`, parity of `sin`, `tan`, `cos`) to the expression as it is, expanded and over a common
   denominator, and keeps the smallest; `wronskian` uses it, so the Wronskian of `sin` and `cos` is `-1`. New `laplace-transform` and `inverse-laplace-transform` (table, powers of `t` by differentiating in

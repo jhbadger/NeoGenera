@@ -232,7 +232,7 @@
 (defun %integrate-more (e var)
   (when (< *integrate-depth* 6)
     (let ((*integrate-depth* (+ *integrate-depth* 1)))
-      (dolist (m '(%int-linearity %int-rational %int-quad-param %int-table-form %int-trig-power %int-quad-root %int-exp-trig %int-parts-tabular %int-parts-log %int-substitution) nil)
+      (dolist (m '(%int-linearity %int-rational %int-quad-param %int-table-form %int-trig-power %int-quad-root %int-exp-trig %int-parts-tabular %int-parts-log %int-special %int-substitution) nil)
         (let ((r (handler-case (funcall m e var) (error () nil))))
           (when (and r (%integral-verified-p r e var)) (return r)))))))
 

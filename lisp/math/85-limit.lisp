@@ -78,6 +78,8 @@
              (tanh (case v (:inf 1) (:-inf -1) (:zero+ :zero+) (:zero- :zero-) (t (simplify (list 'tanh v)))))
              (sinh (case v (:inf :inf) (:-inf :-inf) (:zero+ :zero+) (:zero- :zero-) (t (simplify (list 'sinh v)))))
              (cosh (case v ((:inf :-inf) :inf) ((:zero+ :zero-) 1) (t (simplify (list 'cosh v)))))
+             (erf (case v (:inf 1) (:-inf -1) (:zero+ :zero+) (:zero- :zero-) (t (simplify (list 'erf v)))))
+             (erfc (case v (:inf :zero+) (:-inf 2) (t (simplify (list 'erfc v)))))
              (sin (case v ((:inf :-inf) :osc) (:zero+ :zero+) (:zero- :zero-) (t (simplify (list 'sin v)))))
              (cos (case v ((:inf :-inf) :osc) ((:zero+ :zero-) 1) (t (simplify (list 'cos v)))))
              (tan (case v ((:inf :-inf) :osc) (:zero+ :zero+) (:zero- :zero-) (t (simplify (list 'tan v)))))
@@ -151,7 +153,7 @@
                   (%ext-pow (%lim0 (cadr f) var) (caddr f))
                   (%lim0 (simplify (list 'exp (list '* (caddr f) (list 'log (cadr f))))) var)))
         (sqrt (%ext-pow (%lim0 (cadr f) var) 1/2))
-        ((exp log atan tanh sinh cosh sin cos tan asin acos) (%ext-fn (car f) (%lim0 (cadr f) var)))
+        ((exp log atan tanh sinh cosh sin cos tan asin acos erf erfc) (%ext-fn (car f) (%lim0 (cadr f) var)))
         (t :fail))))
 
 (defun %lim0 (f var)

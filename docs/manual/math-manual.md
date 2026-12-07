@@ -241,6 +241,30 @@ sequences `n^k r^n` times `sin` or `cos` of `b n` (a pole at 0 gives `(kronecker
 (full-simplify '(+ (expt (sin x) 2) (expt (cos x) 2)))      ; 1
 ```
 
+### Special functions and symbolic probability
+
+The symbolic layer knows `(gamma x)`, `(loggamma x)`, `(digamma x)`, `(polygamma n x)`, `(beta a b)`, `(erf x)`, `(erfc x)`, `(zeta s)`, `(lambert-w x)`, `(bessel-j n x)` and `(bessel-i n x)` (integer order), the
+constants `euler-gamma` and `pi`, and the imaginary unit `i`. `evaluate-expr` computes them numerically (real arguments); `simplify` gives exact values at integer and half-integer points (`(gamma 7/2)` is
+`15/8 sqrt(pi)`, `(zeta 4)` is `pi^4/90`, `(digamma 4)` is `11/6 - euler-gamma`, `(beta 1/2 1/2)` is `pi`) and leaves poles alone; `differentiate` has the rules (`gamma' = gamma digamma`,
+`erf' = 2/sqrt(pi) exp(-x^2)`, `W' = W/(x(1+W))`, `J_n' = (J_(n-1) - J_(n+1))/2`, ...); `integrate` knows `exp` of a quadratic with negative leading coefficient (as `erf`), `erf`, `erfc` and `digamma`;
+`series` and `limit` work through them (`(series '(lambert-w x) 'x 0 4)` is `x - x^2 + 3/2 x^3 - 8/3 x^4`, and the Gaussian integral over the real line is `sqrt(pi)`).
+
+A distribution is a list: `(normal mu sigma)`, `(uniform a b)`, `(exponential rate)`, `(gamma shape scale)`, `(chi-square k)`, `(cauchy x0 g)`, `(poisson rate)`, `(binomial n p)`, `(bernoulli p)`,
+`(geometric p)`; parameters may be symbols. [distribution-pdf](fn:distribution-pdf), [distribution-cdf](fn:distribution-cdf), [distribution-mean](fn:distribution-mean) and
+[distribution-variance](fn:distribution-variance) give the formulas; [moment-generating-function](fn:moment-generating-function) and [characteristic-function](fn:characteristic-function) (the same at `i t`);
+[distribution-moment](fn:distribution-moment) reads `E[X^k]` from the series of the generating function; [expectation](fn:expectation) of a polynomial times `exp(a x)` comes from it too, and anything else is
+integrated or summed against the density; [probability](fn:probability) takes conditions such as `(< x 1)`, `(and (> x 1) (< x 3))` and `(= x 2)`. The distribution function of `(gamma k scale)` needs an integer
+shape, and Poisson and binomial ones an integer argument.
+
+```
+(distribution-moment '(exponential lam) 3)                  ; 6/lam^3
+(expectation '(exp (* 2 x)) 'x '(normal 0 1))               ; e^2
+(characteristic-function '(normal mu sigma) 't)             ; exp(i mu t - sigma^2 t^2 / 2)
+(probability '(and (> x -1) (< x 1)) 'x '(normal 0 1))      ; erf(1/sqrt 2)
+(expectation '(/ 1 (+ x 1)) 'x '(uniform 0 1))              ; log 2
+(definite-integral '(exp (* -1 (expt x 2))) 'x '(- infinity) 'infinity)   ; sqrt(pi)
+```
+
 ### Solving equations
 
 An equation is `(= lhs rhs)` or an expression taken to equal zero. [solve](fn:solve) returns a list of solutions, each an alist `((var . value) ...)`; none gives `nil`. With one unknown it factors

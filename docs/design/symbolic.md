@@ -2,7 +2,7 @@
 
 Status: design (2026-12-05). Phases S1 (the rewrite engine, `lisp/math/81-rewrite.lisp`), S2 (polynomials,
 `82-polynomial.lisp` and `83-factor.lisp`) and S3 (calculus: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`,
-`87-integrate.lisp`, `88-vector-calculus.lisp`) S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) and S5 (transforms: `91-transforms.lisp`, plus the identity rules in `81-identities.lisp`) are implemented; S6 onward are planned.
+`87-integrate.lisp`, `88-vector-calculus.lisp`) S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) and S5 (transforms: `91-transforms.lisp`, plus the identity rules in `81-identities.lisp`) and S6 (special functions and probability: `92-special.lisp`, `93-probability.lisp`) are implemented; S7 is planned.
 
 ## Motivation
 
@@ -221,6 +221,24 @@ Limits of S5. Repeated irreducible quadratic factors (`1/(s^2+1)^2`) are not sup
 convolutions, no Heaviside or delta input, no `t^(1/2)` or `1/t`, no Mellin or Hankel transforms; Fourier knows only three pairs (no time shift or scaling); no region of convergence is tracked, so a generating
 function is formal. Parameters in Gaussian-type Fourier entries are assumed positive.
 
+## S6: special functions and probability (as built)
+
+Special functions (`92-special.lisp`). Four hooks connect the new heads to the existing layer without touching its structure: `simplify` calls `%simp-special` for heads it does not know, `evaluate-expr` calls
+`%eval-special`, `differentiate` calls `%special-derivative` (passing its own derivative function so the chain rule stays in one place), and `integrate` has one more method, `%int-special`. The numerics are new
+for digamma (shift to x >= 12, asymptotic series with Bernoulli numbers, reflection below 1/2), polygamma (shift to 20, asymptotic tail), zeta (Euler-Maclaurin with N = 24 and eight Bernoulli terms), Lambert W
+(Halley iteration from a branch-aware start) and Bessel functions of integer order (the trapezoidal rule on the periodic integral representation, which converges exponentially); gamma, log-gamma and erf were
+already in `00-numeric.lisp`. Exact values come from `%exact-gamma` (factorials and `sqrt(pi)` times a rational), the Bernoulli-number formulas for `zeta` at integers, and `digamma` at integers as harmonic numbers
+minus `euler-gamma`. `i` is a symbol with `i^2 = -1` built into `%simp-expt`, and `evaluate-expr` binds it to the complex unit when the caller has not.
+
+Probability (`93-probability.lisp`). A distribution is a plain list. For each one a table gives the density, distribution function, generating function, mean and variance; the characteristic function is the
+generating function at `i t`, so no separate table is needed, except for the Cauchy distribution whose generating function does not exist. Moments are not tabulated either: `E[X^k]` is `k!` times the coefficient
+of `t^k` in the series of the generating function, which reuses the S3 series engine (it divides by `t` for the uniform distribution and composes `exp` for the Poisson without special cases). An expectation
+of a sum of terms `c x^n exp(a x)` is read from the generating function (a derivative at `t = a`, or the moment series when `a = 0`); other terms are integrated or summed against the density by S3. A probability is
+a difference or complement of distribution functions, with the discrete case stepping strict bounds down by one.
+
+Limits of S6. Real arguments only (no complex gamma or zeta, and zeta is numeric for `s > 1` only); Bessel functions only of integer order and no `Y` or `K`; no hypergeometric functions, `Si`/`Ci`, or incomplete
+gamma and beta functions, so the gamma distribution function needs an integer shape; no multivariate or conditional distributions; no assumptions mechanism, so parameters are taken to be admissible.
+
 ## Later phases
 
 Each phase lists functions in the order to build them, and what must pass before moving on.
@@ -231,7 +249,7 @@ Each phase lists functions in the order to build them, and what must pass before
 | S3 (done) | Calculus: `limit`, general `series`, closed-form `symbolic-sum` / `symbolic-product`, rational and log / arctan integration, integration by parts, substitution, `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian`, `residue` | S1, S2 | derivative of every integral equals the integrand numerically |
 | S4 (done) | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
 | S5 (done) | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
-| S6 | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
+| S6 (done) | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
 | S7 | Optional: a Wolfram Language syntax reader, `(wl "Integrate[x^2, x]")` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax |
 
 Deliberately not planned: Fourier series, holonomic functions, `DifferentialRoot`, the `Function*`

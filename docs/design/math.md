@@ -29,6 +29,8 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `89-groebner.lisp` | `groebner-basis`, `eliminate` (Buchberger over the rationals, lexicographic order) |
 | `89-solve.lisp` | `solve`, `roots`, `find-root` |
 | `89-dsolve.lisp` | `dsolve`, `rsolve`, `recurrence-table` |
+| `92-special.lisp` | gamma, digamma, polygamma, beta, erf, zeta, Lambert W, Bessel: numerics, exact values, derivatives, integrals |
+| `93-probability.lisp` | symbolic distributions: pdf, cdf, moments, generating functions, `expectation`, `probability` |
 | `91-transforms.lisp` | Laplace, Z and Fourier transforms and their inverses, `generating-function` |
 
 ## Design decisions
