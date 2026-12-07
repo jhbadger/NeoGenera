@@ -78,6 +78,9 @@
     (lambert-w (%num-lambert-w (car a)))
     (bessel-j (%num-bessel :j (first a) (second a)))
     (bessel-i (%num-bessel :i (first a) (second a)))
+    (gamma-p (gamma-p (float (first a)) (float (second a))))
+    (gamma-q (gamma-q (float (first a)) (float (second a))))
+    (beta-inc (beta-inc (float (first a)) (float (second a)) (float (third a))))
     (t (error "No numeric value for ~S" op))))
 
 ;;; ---- exact values -------------------------------------------------------------------------------------------------
@@ -95,6 +98,10 @@
         (t nil)))
 
 (defun %simp-special (op args)
+  (let ((r (%simp-special-1 op args)))
+    (if (and (consp r) (member op '(gamma-p gamma-q beta-inc))) (simplify r) r)))
+
+(defun %simp-special-1 (op args)
   (flet ((a1 () (car args)))
     (case op
       (gamma (let ((a (a1))) (cond ((floatp a) (gamma-function a)) ((%exact-gamma a)) (t nil))))
@@ -131,6 +138,27 @@
                     ((and (rationalp a) (rationalp b) (> a 0) (> b 0) (%exact-gamma a) (%exact-gamma b) (%exact-gamma (+ a b)))
                      (simplify (list '/ (list '* (%exact-gamma a) (%exact-gamma b)) (%exact-gamma (+ a b)))))
                     (t nil))))
+      ((gamma-p gamma-q)
+       (let* ((a (first args)) (x (second args)) (lower (eq op 'gamma-p))
+              (tail (and (integerp a) (>= a 1)
+                         (list '* (list 'exp (list '- x)) (cons '+ (loop for j from 0 below a collect (list '/ (list 'expt x j) (%expr-factorial j))))))))
+         (cond ((and (realp a) (> a 0) (numberp x) (zerop x)) (if lower 0 1))
+               ((and (realp a) (> a 0) (floatp x)) (if lower (gamma-p (float a) x) (gamma-q (float a) x)))
+               ((and (floatp a) (realp x)) (if lower (gamma-p a (float x)) (gamma-q a (float x))))
+               (tail (if lower (list '- 1 tail) tail))
+               ((eql a 1/2) (if lower (list 'erf (list 'sqrt x)) (list 'erfc (list 'sqrt x))))
+               (t nil))))
+      (beta-inc
+       (let ((a (first args)) (b (second args)) (x (third args)))
+         (cond ((and (numberp x) (zerop x) (realp a) (> a 0)) 0)
+               ((and (numberp x) (= x 1) (realp b) (> b 0)) 1)
+               ((and (floatp x) (realp a) (realp b)) (beta-inc (float a) (float b) x))
+               ((and (or (floatp a) (floatp b)) (realp a) (realp b) (realp x)) (beta-inc (float a) (float b) (float x)))
+               ((and (integerp a) (integerp b) (>= a 1) (>= b 1))
+                (let ((n (+ a b -1)))
+                  (list '+ (cons '+ (loop for j from a to n
+                                          collect (list '* (/ (%expr-factorial n) (* (%expr-factorial j) (%expr-factorial (- n j)))) (list 'expt x j) (list 'expt (list '- 1 x) (- n j))))))))
+               (t nil))))
       ((bessel-j bessel-i)
        (let ((n (first args)) (x (second args)))
          (cond ((and (integerp n) (< n 0)) (if (eq op 'bessel-j) (list '* (if (evenp n) 1 -1) (list op (- n) x)) (list op (- n) x)))
@@ -153,6 +181,14 @@
         (erf (list '* 2 (list 'expt 'pi -1/2) (list 'exp (list '- (list 'expt (a1) 2))) (funcall d (a1))))
         (erfc (list '* -2 (list 'expt 'pi -1/2) (list 'exp (list '- (list 'expt (a1) 2))) (funcall d (a1))))
         (lambert-w (list '/ (list '* e (funcall d (a1))) (list '* (a1) (list '+ 1 e))))
+        ((gamma-p gamma-q)
+         (let ((a (first args)) (x (second args)))
+           (and (eql (simplify (funcall d a)) 0)
+                (list '* (if (eq op 'gamma-p) 1 -1) (list '/ (list '* (list 'expt x (list '- a 1)) (list 'exp (list '- x))) (list 'gamma a)) (funcall d x)))))
+        (beta-inc
+         (let ((a (first args)) (b (second args)) (x (third args)))
+           (and (eql (simplify (funcall d a)) 0) (eql (simplify (funcall d b)) 0)
+                (list '* (list '/ (list '* (list 'expt x (list '- a 1)) (list 'expt (list '- 1 x) (list '- b 1))) (list 'beta a b)) (funcall d x)))))
         (beta (let ((a (first args)) (b (second args)))
                 (list '+ (list '* e (list '- (list 'digamma a) (list 'digamma (list '+ a b))) (funcall d a))
                       (list '* e (list '- (list 'digamma b) (list 'digamma (list '+ a b))) (funcall d b)))))

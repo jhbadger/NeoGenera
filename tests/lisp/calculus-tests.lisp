@@ -263,3 +263,30 @@
   ;; never changes the value
   (dolist (e '((+ (* 2 (expt (sin x) 2)) (* 2 (expt (cos x) 2)) x) (* (exp x) (exp (* 2 x)) (sin x)) (+ 1 (* -1 (expt (cos x) 2)) (exp x))))
     (is (near (%ct-at (full-simplify e) 'x 0.7) (%ct-at e 'x 0.7) 1e-12))))
+
+(deftest calculus-trig-powers-and-identities
+  ;; products of sin and cos powers integrate (and the antiderivative differentiates back)
+  (dolist (e '((* (expt (sin x) 2) (expt (cos x) 3)) (* (expt (sin x) 3) (expt (cos x) 2)) (* (expt (sin x) 2) (expt (cos x) 2))
+               (* (expt (sin x) 4) (expt (cos x) 2)) (* (sin x) (cos x)) (* (sin (* 2 x)) (expt (cos (* 2 x)) 4))
+               (* (expt (sin x) 5) (expt (cos x) 4)) (* (expt (sin x) 3) (cos x)) (* (expt (cos x) 3) (sin x)) (* 3 (expt (sin x) 2) (expt (cos x) 4))))
+    (is (%ct-antiderivative-p (integrate e 'x) e)))
+  (is-equal '(* 1/4 (expt (sin x) 4)) (integrate '(* (expt (sin x) 3) (cos x)) 'x))
+  (is-equal '(* 1/2 (expt (sin x) 2)) (integrate '(* (sin x) (cos x)) 'x))
+  (is (near (definite-integral '(* (expt (sin x) 2) (expt (cos x) 2)) 'x 0 pi) (/ pi 8) 1e-12))
+  ;; trig-expand
+  (is-equal '(* 2 (cos x) (sin x)) (trig-expand '(sin (* 2 x))))
+  (is-equal '(+ (expt (cos x) 2) (* -1 (expt (sin x) 2))) (trig-expand '(cos (* 2 x))))
+  (is-equal '(+ (* (cos x) (sin y)) (* (cos y) (sin x))) (trig-expand '(sin (+ x y))))
+  (is-equal '(* -2 (cos x) (sin x)) (trig-expand '(sin (* -2 x))))
+  (is-equal '(* 2 (cosh x) (sinh x)) (trig-expand '(sinh (* 2 x))))
+  (dolist (e '((sin (* 3 x)) (cos (* 4 x)) (sin (+ x (* 2 y))) (cos (+ x y 1)) (tan (+ x y)) (sin (* 5 x)) (cosh (+ x y)) (* (sin (* 2 x)) (cos (* 3 x)))))
+    (is (near (evaluate-expr (trig-expand e) '((x . 0.37) (y . 0.81))) (evaluate-expr e '((x . 0.37) (y . 0.81))) 1e-10)))
+  ;; trig-reduce
+  (is-equal '(* 1/2 (sin (* 2 x))) (trig-reduce '(* (sin x) (cos x))))
+  (is-equal '(+ 1/2 (* -1/2 (cos (* 2 x)))) (trig-reduce '(expt (sin x) 2)))
+  (is-equal '(+ (* -1/2 (cos (* 3 x))) (* 1/2 (cos x))) (trig-reduce '(* (sin x) (sin (* 2 x)))))
+  (is-equal 1 (trig-reduce '(+ (expt (cos x) 2) (expt (sin x) 2))))
+  (dolist (e '((expt (sin x) 3) (expt (cos x) 4) (* (sin x) (cos y)) (* (expt (sin x) 2) (expt (cos y) 2)) (* 3 (sin x) (cos x) (sin y)) (+ (expt (sin x) 5) x)))
+    (is (near (evaluate-expr (trig-reduce e) '((x . 0.37) (y . 0.81))) (evaluate-expr e '((x . 0.37) (y . 0.81))) 1e-10)))
+  ;; they are inverse in effect: reducing an expansion recovers a single sine
+  (is-equal '(sin (* 3 x)) (trig-reduce (trig-expand '(sin (* 3 x))))))

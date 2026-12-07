@@ -53,3 +53,69 @@ tried on the expression as it is, expanded, and combined over a common denominat
       (let ((r (%apply-identities c)))
         (when (or (null best) (< (%tree-size r) (%tree-size best))) (setq best r))))
     best))
+
+;;; ---- trig-expand and trig-reduce ----------------------------------------------------------------------------------
+
+(defun %te-split (u)
+  "Split the angle U into (values a b) with U = a + b: the first term of a sum, or x and (n-1) x for U = n x with an integer n > 1; NIL otherwise."
+  (cond ((and (consp u) (eq (car u) '+) (cddr u)) (values (cadr u) (simplify (cons '+ (cddr u)))))
+        ((and (consp u) (eq (car u) '*) (integerp (cadr u)) (> (cadr u) 1))
+         (let ((x (simplify (cons '* (cddr u))))) (values x (simplify (list '* (- (cadr u) 1) x)))))
+        (t nil)))
+
+(defun %te-fn (fn u)
+  (if (and (consp u) (eq (car u) '*) (realp (cadr u)) (< (cadr u) 0))
+      (let ((pos (%te-fn fn (simplify (list '- u))))) (if (member fn '(cos cosh)) pos (list '* -1 pos)))
+      (multiple-value-bind (a b) (%te-split u)
+        (if (null a)
+            (list fn u)
+            (flet ((f (g x) (%te-fn g x)))
+              (ecase fn
+                (sin (list '+ (list '* (f 'sin a) (f 'cos b)) (list '* (f 'cos a) (f 'sin b))))
+                (cos (list '- (list '* (f 'cos a) (f 'cos b)) (list '* (f 'sin a) (f 'sin b))))
+                (tan (let ((ta (f 'tan a)) (tb (f 'tan b))) (list '/ (list '+ ta tb) (list '- 1 (list '* ta tb)))))
+                (sinh (list '+ (list '* (f 'sinh a) (f 'cosh b)) (list '* (f 'cosh a) (f 'sinh b))))
+                (cosh (list '+ (list '* (f 'cosh a) (f 'cosh b)) (list '* (f 'sinh a) (f 'sinh b))))))))))
+
+(defun trig-expand (expr)
+  "EXPR with sin, cos, tan, sinh and cosh of sums and of integer multiples expanded into functions of the single terms: sin(a+b) = sin a cos b + cos a sin b, cos(2x) = cos^2 x - sin^2 x, ... The result is multiplied out."
+  (labels ((walk (e)
+             (cond ((atom e) e)
+                   ((member (car e) '(sin cos tan sinh cosh))
+                    (%te-fn (car e) (simplify (walk (cadr e)))))
+                   (t (cons (car e) (mapcar #'walk (cdr e)))))))
+    (let ((r (expand (walk (simplify expr)))))
+      (handler-case (expand (%apply-identities r)) (error () r)))))
+
+(defun %tr-combine (a b)
+  "The product of the trig calls A and B (sin or cos) as a list of (coefficient . call)."
+  (let* ((fa (car a)) (fb (car b)) (u (cadr a)) (v (cadr b))
+         (sum (simplify (list '+ u v))) (dif (simplify (list '- u v))))
+    (cond ((and (eq fa 'sin) (eq fb 'sin)) (list (cons 1/2 (list 'cos dif)) (cons -1/2 (list 'cos sum))))
+          ((and (eq fa 'cos) (eq fb 'cos)) (list (cons 1/2 (list 'cos dif)) (cons 1/2 (list 'cos sum))))
+          ((and (eq fa 'sin) (eq fb 'cos)) (list (cons 1/2 (list 'sin sum)) (cons 1/2 (list 'sin dif))))
+          (t (list (cons 1/2 (list 'sin sum)) (cons 1/2 (list 'sin (simplify (list '- dif)))))))))
+
+(defun %tr-product (trigs)
+  (cond ((null trigs) (list (cons 1 nil)))
+        ((null (cdr trigs)) (list (cons 1 (car trigs))))
+        (t (let ((out nil))
+             (dolist (c (%tr-combine (car trigs) (cadr trigs)))
+               (dolist (r (%tr-product (cons (cdr c) (cddr trigs)))) (push (cons (* (car c) (car r)) (cdr r)) out)))
+             (nreverse out)))))
+
+(defun trig-reduce (expr)
+  "EXPR with products and integer powers of sin and cos turned into sums of sines and cosines of sums and differences of the angles: sin^2 x = 1/2 - cos(2x)/2, sin x cos x = sin(2x)/2."
+  (let ((terms (%terms-of (simplify expr))) (out nil))
+    (dolist (term terms)
+      (let ((trigs nil) (rest nil))
+        (dolist (f (%factors-of term))
+          (cond ((and (consp f) (member (car f) '(sin cos)) (= (length f) 2)) (push f trigs))
+                ((and (consp f) (eq (car f) 'expt) (integerp (caddr f)) (> (caddr f) 0) (consp (cadr f)) (member (car (cadr f)) '(sin cos)))
+                 (dotimes (i (caddr f)) (push (cadr f) trigs)))
+                (t (push f rest))))
+        (let ((c (simplify (cons '* (reverse rest)))))
+          (dolist (r (%tr-product (reverse trigs)))
+            (push (list '* c (car r) (or (cdr r) 1)) out)))))
+    (let ((r (simplify (cons '+ (nreverse out)))))
+      (simplify (expand (handler-case (%apply-identities r) (error () r)))))))

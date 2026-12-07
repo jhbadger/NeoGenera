@@ -175,7 +175,7 @@ argument; reduction formulas for powers of `sin`, `cos`, `tan`; square roots of 
 by parts for a polynomial times `log`, `atan`, `asin`, `acos`; and u-substitution over the subexpressions in order of size. Every antiderivative from the later methods is differentiated and compared with the
 integrand at five sample points (symbolic parameters get sample values); one that disagrees is discarded, so the failure mode is "Cannot integrate", never a wrong answer.
 
-Limits of S3. No Risch algorithm: integrals that need special functions (`erf`, `Si`, `Li`) are errors. Products of trigonometric powers (`sin^2 cos^3`) are not handled directly (some succeed by substitution).
+Limits of S3. No Risch algorithm: integrals that need special functions (`erf`, `Si`, `Li`) are errors. Products of sine and cosine powers `sin^m cos^n` are handled by `%int-trig-product` (substitution for an odd power, the double angle for two even ones); other trigonometric products (different angles, `tan` with `sec`) are not.
 `simplify` does not know trigonometric identities, so a Wronskian of `sin` and `cos` is `-(sin^2 + cos^2)` rather than `-1`, and `exp(a) exp(b)` is not combined into `exp(a+b)`. Series with logarithmic terms,
 two-variable limits, and limits at complex points are not supported. `symbolic-sum` has no closed forms with harmonic numbers or polygamma functions.
 
@@ -217,7 +217,7 @@ gets powers of `t` from `L{t^n f} = (-1)^n d^n F / ds^n` and powers of `n` from 
 `e^(-pt)(K1 cos wt + K2/w sin wt)` or the hyperbolic form; for Z the quotient `X/z` is expanded and `c/(z-a)^m` gives `c binomial(n, m-1) a^(n-m+1)`, a pole at zero a Kronecker delta.
 `generating-function` is the Z transform at `z = 1/x`. Fourier uses Mathematica's convention and a three-entry table of mutually dual pairs.
 
-Limits of S5. Repeated irreducible quadratic factors (`1/(s^2+1)^2`) are not supported by the inverse Laplace transform, nor complex poles by the inverse Z transform; no transforms of derivatives or
+Limits of S5. Repeated complex poles are not supported by the inverse Z transform; no transforms of derivatives or
 convolutions, no Heaviside or delta input, no `t^(1/2)` or `1/t`, no Mellin or Hankel transforms; Fourier knows only three pairs (no time shift or scaling); no region of convergence is tracked, so a generating
 function is formal. Parameters in Gaussian-type Fourier entries are assumed positive.
 
@@ -236,8 +236,15 @@ of `t^k` in the series of the generating function, which reuses the S3 series en
 of a sum of terms `c x^n exp(a x)` is read from the generating function (a derivative at `t = a`, or the moment series when `a = 0`); other terms are integrated or summed against the density by S3. A probability is
 a difference or complement of distribution functions, with the discrete case stepping strict bounds down by one.
 
-Limits of S6. Real arguments only (no complex gamma or zeta, and zeta is numeric for `s > 1` only); Bessel functions only of integer order and no `Y` or `K`; no hypergeometric functions, `Si`/`Ci`, or incomplete
-gamma and beta functions, so the gamma distribution function needs an integer shape; no multivariate or conditional distributions; no assumptions mechanism, so parameters are taken to be admissible.
+Limits of S6. Real arguments only (no complex gamma or zeta, and zeta is numeric for `s > 1` only); Bessel functions only of integer order and no `Y` or `K`; no hypergeometric functions or `Si`/`Ci`; the incomplete gamma and beta heads (`gamma-p`, `gamma-q`, `beta-inc`) are differentiable in `x` only; no multivariate or conditional distributions; no assumptions mechanism, so parameters are taken to be admissible.
+
+## Follow-up batch B (limits removed after S6)
+
+* **Inverse Laplace, repeated irreducible quadratics.** `1/(s^2+q)^m` is inverted by the recurrence `I_m = (I_(m-1) - J_m') / q` with `J_m = t I_(m-1) / (2 (m-1))`, which follows from `s/(s^2+q)^m = -(1/(2(m-1))) d/ds (s^2+q)^-(m-1)` and `L{f'} = s F` for `f(0) = 0`; the shift `s + p` becomes a factor `exp(-p t)`. Checked by transforming the result back by numerical integration.
+* **Inverse Z, quadratic factors.** Complex poles `rho e^(+-i theta)` give `rho^n (r1 cos n theta + c sin n theta)`, with theta from `atan` of the imaginary part over the real part (shifted by `pi` for a negative real part); two irrational real poles give two real powers. Repeated complex poles still raise an error.
+* **`sin^m cos^n`.** An odd power of one function becomes a polynomial in the other (substitution `v = sin u` or `cos u`); two even powers are reduced with `sin^2 = (1 - cos 2u)/2`, `cos^2 = (1 + cos 2u)/2` and handed back to `integrate`.
+* **`trig-expand`, `trig-reduce`.** Separate functions rather than rules in `full-simplify`, because expansion and reduction are opposite directions and each can grow an expression. `trig-expand` splits `f(a + b)` and `f(n x)` recursively (parity for negative multiples); `trig-reduce` folds every product of two trigonometric factors with the product-to-sum formulas until each term has one.
+* **`gamma-p`, `gamma-q`, `beta-inc`.** The regularized incomplete gamma and beta functions as heads: numerics from `00-numeric.lisp`, elementary closed forms where the first argument is an integer (and `erf`/`erfc` of `sqrt x` for `a = 1/2`), derivative in `x` as the density. They make the gamma, chi-square and new `beta-distribution` distribution functions work for any parameters.
 
 ## Later phases
 

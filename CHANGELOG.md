@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Symbolic limits removed.** `inverse-laplace-transform` now inverts repeated irreducible quadratic factors (`1/(s^2+1)^2` is `(sin t - t cos t)/2`), and `inverse-z-transform` complex and irrational real poles
+  (`rho^n` times cosines and sines, so `z/(z^2-z-1)` gives the Fibonacci numbers). `integrate` handles products `sin^m cos^n`. New `trig-expand` and `trig-reduce` (`cos 2x = cos^2 x - sin^2 x`,
+  `sin^2 x = 1/2 - cos(2x)/2`, `sin x cos y` into sums of angles). New `gamma-p`, `gamma-q` and `beta-inc` heads (regularized incomplete gamma and beta functions: numeric, closed forms for integer shapes, derivative in `x`),
+  which give the gamma and chi-square distribution functions for any shape, and a `beta-distribution`.
+
 * **Special functions and symbolic probability** (phase S6 of `docs/design/symbolic.md`). `gamma`, `loggamma`, `digamma`, `polygamma`, `beta`, `erf`, `erfc`, `zeta`, `lambert-w`, `bessel-j` and `bessel-i` (integer order)
   are known to `evaluate-expr` (new numeric routines for digamma, polygamma, zeta, Lambert W and Bessel functions), `simplify` (exact values at integers and half-integers, `zeta` of even integers, `digamma` of integers),
   `differentiate`, `integrate` (Gaussians come out as `erf`), `series` (including the Lambert W series) and `limit`. The constants `euler-gamma` and the imaginary unit `i` are new. A set of distributions

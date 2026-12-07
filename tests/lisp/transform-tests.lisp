@@ -43,7 +43,14 @@
     (let ((back (inverse-laplace-transform (laplace-transform f 't 's) 's 't)))
       (is (near (%tt-at back 't 0.9) (%tt-at f 't 0.9) 1e-10))))
   (is (search "delta" (%tt-error (lambda () (inverse-laplace-transform '(/ (expt s 2) (+ s 1)) 's 't)))))
-  (is (search "not supported" (%tt-error (lambda () (inverse-laplace-transform '(/ 1 (expt (+ (expt s 2) 1) 2)) 's 't))))))
+  ;; repeated irreducible quadratic factors: 1/(s^2+1)^2 is (sin t - t cos t)/2
+  (is (near (%tt-at (inverse-laplace-transform '(/ 1 (expt (+ (expt s 2) 1) 2)) 's 't) 't 1.3) (/ (- (sin 1.3) (* 1.3 (cos 1.3))) 2) 1e-12))
+  (dolist (f '((/ 1 (expt (+ (expt s 2) 1) 2)) (/ s (expt (+ (expt s 2) 4) 2)) (/ (+ s 1) (expt (+ (expt s 2) (* 2 s) 5) 3))
+               (/ 1 (expt (+ (expt s 2) -2) 2)) (+ (/ 1 (expt (+ (expt s 2) 1) 3)) (/ 1 (+ s 1)))))
+    ;; the transform of the inverse is the original, checked by numerical integration at a point of convergence
+    (let ((g (inverse-laplace-transform f 's 't)))
+      (is (near (%tt-laplace-numeric g 3.0) (%tt-at f 's 3.0) 1e-6))))
+  (is (search "delta" (%tt-error (lambda () (inverse-laplace-transform '(/ (expt s 4) (expt (+ (expt s 2) 1) 2)) 's 't))))))
 
 (deftest transform-z-and-generating-functions
   (is-equal '(/ z (+ -1 z)) (z-transform 1 'n 'z))
@@ -58,7 +65,15 @@
   (dolist (f '((* n (expt 2 n)) (+ (expt 3 n) (expt 2 n)) (* (expt n 2) (expt 1/2 n)) n))
     (let ((back (inverse-z-transform (z-transform f 'n 'z) 'z 'n)))
       (loop for k from 1 to 6 do (is (near (%tt-at back 'n k) (%tt-at f 'n k) 1e-9)))))
-  (is (search "Complex poles" (%tt-error (lambda () (inverse-z-transform '(/ z (+ (expt z 2) 1)) 'z 'n)))))
+  ;; complex and irrational poles
+  (let ((f (inverse-z-transform '(/ z (+ (expt z 2) 1)) 'z 'n)))
+    (loop for k from 0 to 7 do (is (near (%tt-at f 'n k) (nth (mod k 4) '(0 1 0 -1)) 1e-12))))
+  (dolist (f '((* (expt 2 n) (cos (* 1/3 pi n))) (* (expt 3 n) (cos (* 2/3 pi n))) (+ (expt 3 n) (* (expt 2 n) (cos (* 1/2 pi n)))) (cos (* 1/2 pi n))))
+    (let ((back (inverse-z-transform (z-transform f 'n 'z) 'z 'n)))
+      (loop for k from 1 to 7 do (is (near (%tt-at back 'n k) (%tt-at f 'n k) 1e-9)))))
+  (let ((back (inverse-z-transform '(/ z (+ (expt z 2) (* -1 z) -1)) 'z 'n)))                ; the Fibonacci numbers, irrational real poles
+    (loop for k from 0 to 12 do (is (near (%tt-at back 'n k) (nth k '(0 1 1 2 3 5 8 13 21 34 55 89 144)) 1e-9))))
+  (is (search "Repeated complex" (%tt-error (lambda () (inverse-z-transform '(/ z (expt (+ (expt z 2) 1) 2)) 'z 'n)))))
   ;; generating functions: the power series of the result has the sequence as its coefficients
   (dolist (f '(1 n (expt 2 n) (expt n 2) (* n (expt 3 n))))
     (let ((sd (series (generating-function f 'n 'x) 'x 0 6)))

@@ -50,8 +50,22 @@ repeated differentiation in S for the powers of VAR; a rational function of S. O
                (list '* c (if (evenp n) 1 -1) (%nth-derivative (%laplace-base kind a b s) s n))))
            (%terms-of expr))))
 
+(defun %il-quad-i (m q var)
+  "The inverse Laplace transform of 1/(s^2 + q)^m (rational q /= 0) as an expression in VAR, by the recurrence I_m = (I_(m-1) - J_m') / q, J_m = t I_(m-1) / (2 (m-1))."
+  (if (= m 1)
+      (if (> q 0) (simplify (list '/ (list 'sin (list '* (list 'sqrt q) var)) (list 'sqrt q)))
+          (simplify (list '/ (list 'sinh (list '* (list 'sqrt (- q)) var)) (list 'sqrt (- q)))))
+      (let* ((prev (%il-quad-i (- m 1) q var)) (j (simplify (list '/ (list '* var prev) (* 2 (- m 1))))))
+        (simplify (list '/ (list '- prev (differentiate j var)) q)))))
+
+(defun %il-quad-j (m q var)
+  "The inverse Laplace transform of s/(s^2 + q)^m for m >= 2: t I_(m-1) / (2 (m-1)); for m = 1 cos or cosh."
+  (if (= m 1)
+      (if (> q 0) (simplify (list 'cos (list '* (list 'sqrt q) var))) (simplify (list 'cosh (list '* (list 'sqrt (- q)) var))))
+      (simplify (list '/ (list '* var (%il-quad-i (- m 1) q var)) (* 2 (- m 1))))))
+
 (defun inverse-laplace-transform (expr s var)
-  "The inverse Laplace transform of EXPR, a rational function of S with rational coefficients and a proper fraction (the numerator of lower degree), as a function of VAR."
+  "The inverse Laplace transform of EXPR, a rational function of S with rational coefficients and a proper fraction (the numerator of lower degree), as a function of VAR. Irreducible quadratic factors may be repeated."
   (multiple-value-bind (x q parts) (%apart-raw expr s)
     (declare (ignore x))
     (when q (error "The inverse Laplace transform of an improper rational function involves delta functions"))
@@ -62,16 +76,20 @@ repeated differentiation in S for the powers of VAR; a rational function of S. O
                        (case (- (length f) 1)
                          (1 (let ((a (/ (- (first f)) (second f))) (c (/ (first rem) (expt (second f) m))))
                               (list '* c (list '/ (list 'expt var (- m 1)) (%expr-factorial (- m 1))) (list 'exp (list '* a var)))))
-                         (2 (unless (= m 1) (error "A repeated irreducible quadratic factor is not supported"))
-                          (let* ((aa (third f)) (p (/ (second f) (* 2 aa))) (qq (- (/ (first f) aa) (* p p)))
-                                 (k1 (/ (or (second rem) 0) aa)) (k2 (/ (- (first rem) (* (or (second rem) 0) p)) aa)))
-                            (if (> qq 0)
-                                (let ((w (list 'sqrt qq)))
-                                  (list '* (list 'exp (list '* (- p) var))
-                                        (list '+ (list '* k1 (list 'cos (list '* w var))) (list '* (list '/ k2 w) (list 'sin (list '* w var))))))
-                                (let ((d (list 'sqrt (- qq))))
-                                  (list '* (list 'exp (list '* (- p) var))
-                                        (list '+ (list '* k1 (list 'cosh (list '* d var))) (list '* (list '/ k2 d) (list 'sinh (list '* d var)))))))))
+                         (2 (let* ((aa (third f)) (p (/ (second f) (* 2 aa))) (qq (- (/ (first f) aa) (* p p))) (r1 (or (second rem) 0))
+                                   (k1 (/ r1 aa)) (k2 (/ (- (first rem) (* r1 p)) aa)))
+                              (declare (ignorable k1 k2))
+                              (if (= m 1)
+                                  (if (> qq 0)
+                                      (let ((w (list 'sqrt qq)))
+                                        (list '* (list 'exp (list '* (- p) var))
+                                              (list '+ (list '* k1 (list 'cos (list '* w var))) (list '* (list '/ k2 w) (list 'sin (list '* w var))))))
+                                      (let ((d (list 'sqrt (- qq))))
+                                        (list '* (list 'exp (list '* (- p) var))
+                                              (list '+ (list '* k1 (list 'cosh (list '* d var))) (list '* (list '/ k2 d) (list 'sinh (list '* d var)))))))
+                                  ;; repeated quadratic: (r1 s + r0)/(A ((s+p)^2 + q))^m = e^(-p t) / A^m (r1 J_m + (r0 - r1 p) I_m)
+                                  (list '* (list 'exp (list '* (- p) var)) (/ 1 (expt aa m))
+                                        (list '+ (list '* r1 (%il-quad-j m qq var)) (list '* (- (first rem) (* r1 p)) (%il-quad-i m qq var)))))))
                          (t (error "An irreducible factor of degree ~D is not supported" (- (length f) 1))))))
                    parts)))))
 
@@ -112,7 +130,7 @@ Powers of n come from applying -z d/dz to the transform."
 
 (defun inverse-z-transform (expr z n)
   "The inverse Z transform of EXPR, a rational function of Z with rational coefficients and no poles at infinity beyond a constant: linear factors (any multiplicity) give
-binomial(n, m-1) a^(n-m+1); a pole at 0 gives (kronecker-delta n k). Irreducible quadratic factors are not supported."
+binomial(n, m-1) a^(n-m+1); a pole at 0 gives (kronecker-delta n k); an irreducible quadratic factor (to the first power) gives rho^n times cos and sin of n theta, or two real powers."
   (let* ((e (simplify (list '/ expr z))))
     (multiple-value-bind (x q parts) (%apart-raw e z)
       (declare (ignore x))
@@ -121,11 +139,27 @@ binomial(n, m-1) a^(n-m+1); a pole at 0 gives (kronecker-delta n k). Irreducible
        (cons '+
              (mapcar (lambda (pt)
                        (destructuring-bind (rem f m) pt
-                         (unless (= (length f) 2) (error "Complex poles are not supported by the inverse Z transform"))
-                         (let ((a (/ (- (first f)) (second f))) (c (/ (first rem) (expt (second f) m))))
-                           (if (zerop a)
-                               (list '* c (list 'kronecker-delta n (- m 1)))
-                               (list '* c (list '/ (%falling n (- m 1)) (%expr-factorial (- m 1))) (list 'expt a (list '- n (- m 1))))))))
+                         (cond
+                           ((= (length f) 2)
+                            (let ((a (/ (- (first f)) (second f))) (c (/ (first rem) (expt (second f) m))))
+                              (if (zerop a)
+                                  (list '* c (list 'kronecker-delta n (- m 1)))
+                                  (list '* c (list '/ (%falling n (- m 1)) (%expr-factorial (- m 1))) (list 'expt a (list '- n (- m 1)))))))
+                           ((and (= (length f) 3) (= m 1))
+                            ;; (r1 z + r0) / (A (z^2 + b z + c)): real irrational poles, or complex ones as rho^n (cos, sin)(n theta)
+                            (let* ((aa (third f)) (b (/ (second f) aa)) (cc (/ (first f) aa)) (r1 (or (second rem) 0)) (r0 (first rem)) (disc (- (* b b) (* 4 cc))))
+                              (if (> disc 0)
+                                  (let* ((sd (list 'sqrt disc)) (z1 (list '/ (list '+ (- b) sd) 2)) (z2 (list '/ (list '- (- b) sd) 2)))
+                                    (list '* (/ 1 aa)
+                                          (list '+ (list '* (list '/ (list '+ (list '* r1 z1) r0) sd) (list 'expt z1 n))
+                                                (list '* (list '/ (list '+ (list '* r1 z2) r0) (list '- sd)) (list 'expt z2 n)))))
+                                  (let* ((rho (list 'sqrt cc)) (w (list 'sqrt (- cc (/ (* b b) 4)))) (cth (- (/ b 2)))
+                                         (theta (cond ((zerop cth) (list '* 1/2 'pi)) ((> cth 0) (list 'atan (list '/ w cth))) (t (list '+ 'pi (list 'atan (list '/ w cth)))))))
+                                    (list '* (/ 1 aa) (list 'expt rho n)
+                                          (list '+ (list '* r1 (list 'cos (list '* n theta)))
+                                                (list '* (list '/ (- r0 (/ (* r1 b) 2)) w) (list 'sin (list '* n theta)))))))))
+                           ((= (length f) 3) (error "Repeated complex poles are not supported by the inverse Z transform"))
+                           (t (error "A pole factor of degree ~D is not supported by the inverse Z transform" (- (length f) 1))))))
                      parts))))))
 
 (defun generating-function (expr n x)

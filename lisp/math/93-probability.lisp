@@ -35,12 +35,19 @@
                  (list :kind :continuous :support (list 0 'infinity)
                        :pdf (lambda (x) (s (list '/ (list '* (list 'expt x (list '- k 1)) (list 'exp (list '* -1 x (list 'expt th -1))))
                                                  (list '* (list 'gamma k) (list 'expt th k)))))
-                       :cdf (and (integerp k) (> k 0)
-                                 (lambda (x) (s (list '- 1 (list '* (list 'exp (list '* -1 x (list 'expt th -1)))
-                                                                 (cons '+ (loop for j from 0 below k collect (list '/ (list 'expt (list '/ x th) j) (%expr-factorial j)))))))))
+                       :cdf (lambda (x) (s (list 'gamma-p k (list '/ x th))))
                        :mgf (lambda (tt) (s (list 'expt (list '- 1 (list '* th tt)) (list '- k))))
                        :mean (s (list '* k th)) :variance (s (list '* k (list 'expt th 2))))))
         (chi-square (destructuring-bind (k) p (%dist-spec (list 'gamma (s (list '/ k 2)) 2))))
+        (beta-distribution
+         (destructuring-bind (a b) p
+           (list :kind :continuous :support (list 0 1)
+                 :pdf (lambda (x) (s (list '/ (list '* (list 'expt x (list '- a 1)) (list 'expt (list '- 1 x) (list '- b 1))) (list 'beta a b))))
+                 :cdf (lambda (x) (s (list 'beta-inc a b x)))
+                 :mgf nil
+                 :moment (lambda (k) (s (cons '* (loop for r from 0 below k collect (list '/ (list '+ a r) (list '+ a b r))))))
+                 :mean (s (list '/ a (list '+ a b)))
+                 :variance (s (list '/ (list '* a b) (list '* (list 'expt (list '+ a b) 2) (list '+ a b 1)))))))
         (cauchy (destructuring-bind (x0 g) p
                   (list :kind :continuous :support '((- infinity) infinity)
                         :pdf (lambda (x) (s (list '/ g (list '* 'pi (list '+ (list 'expt g 2) (list 'expt (list '- x x0) 2))))))
@@ -114,6 +121,7 @@
 (defun distribution-moment (d k)
   "E[X^K] for the distribution D, from the series of its moment generating function."
   (when (zerop k) (return-from distribution-moment 1))
+  (let ((mf (getf (%dist-spec d) :moment))) (when mf (return-from distribution-moment (%tidy (funcall mf k)))))
   (let* ((tt (make-symbol "T")) (mgf (funcall (%dist-get d :mgf) tt))
          (sd (series mgf tt 0 k)))
     (%tidy (list '* (%expr-factorial k) (if (and (consp sd) (eq (car sd) 'series-data)) (series-coefficient sd k)

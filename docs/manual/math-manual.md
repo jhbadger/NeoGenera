@@ -204,7 +204,7 @@ expression, [series-coefficient](fn:series-coefficient) reads one coefficient, a
 [symbolic-sum](fn:symbolic-sum) and [symbolic-product](fn:symbolic-product) give closed forms: polynomials (Faulhaber), polynomial times geometric terms, telescoping rational terms, the p-series
 (`pi^2/6` and `(zeta 3)`), the exponential series, and, for sums to `infinity`, the limit of the finite closed form. Products come out in factorials, powers and exponentials. With integer
 bounds the terms are simply added. [integrate](fn:integrate) tries the basic table and then rational functions by partial fractions, `log`, `atan`, `asin`, `acos`, `sinh`, `cosh`, `tan`, `tanh`,
-powers of `sin`, `cos` and `tan`, square roots of quadratics, `exp` times `sin` or `cos`, polynomials times `exp`, `sin`, `cos`, `log` or `atan` (by parts), and u-substitution. Every antiderivative found
+powers of `sin`, `cos` and `tan`, products `sin^m cos^n` (an odd power by substitution, two even ones by the double angle), square roots of quadratics, `exp` times `sin` or `cos`, polynomials times `exp`, `sin`, `cos`, `log` or `atan` (by parts), and u-substitution. Every antiderivative found
 by these later methods is verified by differentiating it at sample points, so an integral with no elementary antiderivative (`sin(x^2)`) is an error, never a wrong answer.
 [definite-integral](fn:definite-integral) takes `infinity` as a bound.
 
@@ -224,12 +224,12 @@ and [hessian](fn:hessian) (lists of rows), and [wronskian](fn:wronskian). The el
 
 [simplify](fn:simplify) is purely algebraic. [full-simplify](fn:full-simplify) also applies identity rules written with the rewrite engine (the list `*identity-rules*`): `exp(a) exp(b) = exp(a+b)`,
 `sin^2 + cos^2 = 1`, `1 - sin^2 = cos^2`, `cosh^2 - sinh^2 = 1`, and the parity of `sin`, `tan` and `cos`. It tries the expression as it is, expanded and combined over a common denominator, and returns
-the smallest result; [wronskian](fn:wronskian) uses it, so the Wronskian of `sin` and `cos` is `-1`. Add rules by pushing `make-rule` objects onto `*identity-rules*`.
+the smallest result; [trig-expand](fn:trig-expand) expands `sin`, `cos`, `tan`, `sinh` and `cosh` of sums and integer multiples (`cos 2x = cos^2 x - sin^2 x`) and [trig-reduce](fn:trig-reduce) goes the other way, turning products and powers of `sin` and `cos` into sums of multiple angles (`sin^2 x = 1/2 - cos(2x)/2`); [wronskian](fn:wronskian) uses `full-simplify`, so the Wronskian of `sin` and `cos` is `-1`. Add rules by pushing `make-rule` objects onto `*identity-rules*`.
 
 [laplace-transform](fn:laplace-transform) handles sums of terms constant times `t^n` times `exp(a t)` times `sin`, `cos`, `sinh` or `cosh` of `b t` (powers of `t` by differentiating in `s`), and returns
 a rational function; [inverse-laplace-transform](fn:inverse-laplace-transform) takes a proper rational function of `s` with rational coefficients (partial fractions: exponentials times powers of `t` for
-linear factors, damped sines and cosines or hyperbolic functions for irreducible quadratics to the first power). [z-transform](fn:z-transform) and [inverse-z-transform](fn:inverse-z-transform) do the same for
-sequences `n^k r^n` times `sin` or `cos` of `b n` (a pole at 0 gives `(kronecker-delta n k)`), and [generating-function](fn:generating-function) is the Z transform with `z = 1/x`.
+linear factors, damped sines and cosines or hyperbolic functions for irreducible quadratics, repeated to any power). [z-transform](fn:z-transform) and [inverse-z-transform](fn:inverse-z-transform) do the same for
+sequences `n^k r^n` times `sin` or `cos` of `b n` (a pole at 0 gives `(kronecker-delta n k)`; complex poles give `rho^n` times cosines and sines, irrational real ones two real powers), and [generating-function](fn:generating-function) is the Z transform with `z = 1/x`.
 [fourier-transform](fn:fourier-transform) and [inverse-fourier-transform](fn:inverse-fourier-transform) use Mathematica's convention `1/sqrt(2 pi) integral f(t) exp(i w t) dt` and know the Gaussian
 `exp(-a t^2)`, `exp(-a abs(t))` and `1/(t^2 + a^2)`, with `a` taken as positive. Anything else is an error.
 
@@ -253,8 +253,9 @@ A distribution is a list: `(normal mu sigma)`, `(uniform a b)`, `(exponential ra
 `(geometric p)`; parameters may be symbols. [distribution-pdf](fn:distribution-pdf), [distribution-cdf](fn:distribution-cdf), [distribution-mean](fn:distribution-mean) and
 [distribution-variance](fn:distribution-variance) give the formulas; [moment-generating-function](fn:moment-generating-function) and [characteristic-function](fn:characteristic-function) (the same at `i t`);
 [distribution-moment](fn:distribution-moment) reads `E[X^k]` from the series of the generating function; [expectation](fn:expectation) of a polynomial times `exp(a x)` comes from it too, and anything else is
-integrated or summed against the density; [probability](fn:probability) takes conditions such as `(< x 1)`, `(and (> x 1) (< x 3))` and `(= x 2)`. The distribution function of `(gamma k scale)` needs an integer
-shape, and Poisson and binomial ones an integer argument.
+integrated or summed against the density; [probability](fn:probability) takes conditions such as `(< x 1)`, `(and (> x 1) (< x 3))` and `(= x 2)`. The gamma and chi-square distribution functions use the regularized incomplete gamma function `(gamma-p k x)` (closed forms for integer and half-integer `k`), and `(beta-distribution a b)` uses `(beta-inc a b x)`; the
+Poisson and binomial ones need an integer argument. The heads `gamma-p`, `gamma-q` (regularized lower and upper incomplete gamma) and `beta-inc` are numeric, simplify to elementary functions where `a` is an integer (or `1/2`),
+and differentiate with respect to `x`.
 
 ```
 (distribution-moment '(exponential lam) 3)                  ; 6/lam^3

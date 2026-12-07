@@ -102,7 +102,7 @@
   (is-equal '(expt sigma 2) (distribution-variance '(normal mu sigma)))
   (is-equal '(expt lam -1) (distribution-mean '(exponential lam)))
   (is (search "not available" (%sp-error (lambda () (distribution-mean '(cauchy 0 1))))))
-  (is (search "not available" (%sp-error (lambda () (distribution-cdf '(gamma 1.5 1) 2)))))
+  (is (near (%sp-num (distribution-cdf '(gamma 1.5 1) 2.0)) (pgamma 2.0 1.5) 1e-12))               ; any shape, through gamma-p
   ;; the densities integrate to one (Simpson), and match the numeric library
   (is (near (%sp-simpson (lambda (x) (%sp-at (distribution-pdf '(normal 1 2) 'x) 'x x)) -30.0 30.0 6000) 1.0 1e-9))
   (is (near (%sp-at (distribution-pdf '(normal 1 2) 'x) 'x 0.4) (dnorm 0.4 :mean 1.0 :sd 2.0) 1e-12))
@@ -157,3 +157,36 @@
   (is (near (%sp-num (probability '(and (> x -1) (< x 1)) 'x '(normal 0 1))) (- (pnorm 1.0) (pnorm -1.0)) 1e-12))
   (is (search "one lower and one upper" (%sp-error (lambda () (probability '(and (< x 1) (< x 2)) 'x '(normal 0 1))))))
   (is (search "Cannot read the condition" (%sp-error (lambda () (probability '(< y 1) 'x '(normal 0 1)))))))
+
+(deftest special-incomplete-gamma-and-beta
+  (is (near (%sp-num '(gamma-p 2.5 1.7)) (gamma-p 2.5 1.7) 1e-14))
+  (is (near (%sp-num '(gamma-q 2.5 1.7)) (gamma-q 2.5 1.7) 1e-14))
+  (is (near (%sp-num '(beta-inc 2.5 1.5 0.4)) (beta-inc 2.5 1.5 0.4) 1e-14))
+  ;; closed forms for integer and half-integer shapes agree with the numeric routines
+  (dolist (a '(1 2 3 5))
+    (is (near (%sp-at (simplify (list 'gamma-p a 'x)) 'x 1.7) (gamma-p (float a) 1.7) 1e-12))
+    (is (near (%sp-at (simplify (list 'gamma-q a 'x)) 'x 1.7) (gamma-q (float a) 1.7) 1e-12)))
+  (is (near (%sp-at (simplify '(gamma-p 1/2 x)) 'x 1.7) (gamma-p 0.5 1.7) 1e-12))
+  (is-equal '(erf (expt x 1/2)) (simplify '(gamma-p 1/2 x)))
+  (is-equal '(gamma-p 5/2 x) (simplify '(gamma-p 5/2 x)))
+  (is-equal 0 (simplify '(gamma-p 3 0)))
+  (is-equal 1 (simplify '(gamma-q 3 0)))
+  (dolist (ab '((2 3) (1 4) (3 1) (4 4)))
+    (is (near (%sp-at (simplify (list 'beta-inc (first ab) (second ab) 'x)) 'x 0.35) (beta-inc (float (first ab)) (float (second ab)) 0.35) 1e-12)))
+  (is-equal 0 (simplify '(beta-inc 2 3 0)))
+  (is-equal 1 (simplify '(beta-inc 2 3 1)))
+  ;; derivatives are the densities
+  (is (near (%sp-at (differentiate '(gamma-p 3 (* 2 x)) 'x) 'x 0.8) (%sp-num-deriv '(gamma-p 3.0 (* 2 x)) 0.8) 1e-5))
+  (is (near (%sp-at (differentiate '(gamma-p 2.5 x) 'x) 'x 1.1) (%sp-num-deriv '(gamma-p 2.5 x) 1.1) 1e-6))
+  (is (near (%sp-at (differentiate '(beta-inc 2.5 1.5 x) 'x) 'x 0.4) (%sp-num-deriv '(beta-inc 2.5 1.5 x) 0.4) 1e-6))
+  (is (search "Cannot differentiate" (%sp-error (lambda () (differentiate '(gamma-p a x) 'a)))))
+  ;; the distribution functions that need them
+  (is (near (%sp-num (distribution-cdf '(gamma 1.5 2) 3.0)) (pgamma 3.0 1.5 :scale 2.0) 1e-12))
+  (is (near (%sp-num (distribution-cdf '(chi-square 3) 2.0)) (pgamma 2.0 1.5 :scale 2.0) 1e-12))
+  (is-equal '(gamma-p 3/2 (* x (expt th -1))) (distribution-cdf '(gamma 3/2 th) 'x))
+  (is (near (%sp-num (distribution-cdf '(beta-distribution 2.5 1.5) 0.4)) (beta-inc 2.5 1.5 0.4) 1e-12))
+  (is-equal 11/16 (probability '(< x 1/2) 'x '(beta-distribution 2 3)))
+  (is-equal 2/5 (expectation 'x 'x '(beta-distribution 2 3)))
+  (is-equal 1/25 (distribution-variance '(beta-distribution 2 3)))
+  (is-equal 4/35 (expectation '(expt x 3) 'x '(beta-distribution 2 3)))
+  (is (near (%sp-simpson (lambda (x) (%sp-at (distribution-pdf '(beta-distribution 2.5 1.5) 'x) 'x x)) 1e-9 (- 1.0 1e-9) 20000) 1.0 1e-4)))

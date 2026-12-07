@@ -178,6 +178,27 @@
           (simplify (list '* (list 'expt (list '* a cc) -1/2)
                           (list 'atan (list '* var (list 'expt (list '/ a cc) 1/2))))))))))
 
+(defun %int-trig-product (e var)
+  "Integral of sin(u)^m cos(u)^n for a linear u and nonnegative integers m, n: an odd power gives a polynomial in the other function; two even powers are reduced with the double angle."
+  (let ((m 0) (n 0) (u nil))
+    (dolist (f (%factors-of e))
+      (let* ((pw (and (consp f) (eq (car f) 'expt) (integerp (caddr f)) (> (caddr f) 0)))
+             (base (if pw (cadr f) f)) (k (if pw (caddr f) 1)))
+        (if (and (consp base) (member (car base) '(sin cos)) (= (length base) 2) (or (null u) (equal u (cadr base))))
+            (progn (setq u (cadr base)) (if (eq (car base) 'sin) (setq m (+ m k)) (setq n (+ n k))))
+            (return-from %int-trig-product nil))))
+    (when (and u (%int-coef u var) (or (> m 0) (> n 0)))
+      (let ((a (%int-coef u var)) (v (make-symbol "V")))
+        (cond ((oddp n)
+               (let ((ip (integrate (expand (list '* (list 'expt v m) (list 'expt (list '- 1 (list 'expt v 2)) (/ (- n 1) 2)))) v)))
+                 (simplify (list '/ (substitute-expr ip v (list 'sin u)) a))))
+              ((oddp m)
+               (let ((ip (integrate (expand (list '* (list 'expt v n) (list 'expt (list '- 1 (list 'expt v 2)) (/ (- m 1) 2)))) v)))
+                 (simplify (list '/ (list '- (substitute-expr ip v (list 'cos u))) a))))
+              (t (let* ((c (make-symbol "C"))
+                        (poly (expand (list '* (list 'expt (list '/ (list '- 1 c) 2) (/ m 2)) (list 'expt (list '/ (list '+ 1 c) 2) (/ n 2))))))
+                   (integrate (simplify (substitute-expr poly c (list 'cos (simplify (list '* 2 u))))) var))))))))
+
 ;;; ---- integration by parts -----------------------------------------------------------------------------------------
 
 (defun %split-poly-times-call (e var names)
@@ -232,7 +253,7 @@
 (defun %integrate-more (e var)
   (when (< *integrate-depth* 6)
     (let ((*integrate-depth* (+ *integrate-depth* 1)))
-      (dolist (m '(%int-linearity %int-rational %int-quad-param %int-table-form %int-trig-power %int-quad-root %int-exp-trig %int-parts-tabular %int-parts-log %int-special %int-substitution) nil)
+      (dolist (m '(%int-linearity %int-rational %int-quad-param %int-table-form %int-trig-power %int-trig-product %int-quad-root %int-exp-trig %int-parts-tabular %int-parts-log %int-special %int-substitution) nil)
         (let ((r (handler-case (funcall m e var) (error () nil))))
           (when (and r (%integral-verified-p r e var)) (return r)))))))
 
