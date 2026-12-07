@@ -39,6 +39,60 @@
             (t (push (cons x 1) out))))
     (nreverse out)))
 
+(defvar *solve-families* nil "True while SOLVE is asked for general (periodic) solution families.")
+(defvar *family-count* 0)
+(defvar *family-params* nil)
+
+(defun %family-param ()
+  (let ((k (intern (format nil "K~D" (incf *family-count*))))) (pushnew k *family-params*) k))
+
+(defun %num-abs (e) (handler-case (abs (evaluate-expr e nil)) (error () nil)))
+
+(defun %cubic-roots (c)
+  "The three roots of the cubic with rational coefficients C = (c0 c1 c2 c3) by Cardano's formula, as expressions (complex values through the symbol I)."
+  (let* ((a3 (fourth c)) (p (/ (third c) a3)) (q (/ (second c) a3)) (r (/ (first c) a3))
+         (pp (- q (/ (* p p) 3))) (qq (+ (/ (* 2 p p p) 27) (- (/ (* p q) 3)) r))
+         (delta (+ (/ (* qq qq) 4) (/ (* pp pp pp) 27)))
+         (sd (list 'sqrt delta))
+         (arg+ (list '+ (- (/ qq 2)) sd)) (arg- (list '- (- (/ qq 2)) sd))
+         (arg (let ((v (%num-abs arg+))) (if (and v (> v 1e-12)) arg+ arg-)))
+         (u (simplify (list 'expt arg 1/3)))
+         (v (if (zerop pp) 0 (simplify (list '/ (- pp) (list '* 3 u)))))
+         (w (list '+ -1/2 (list '* 1/2 'i (list 'sqrt 3)))) (w2 (list '+ -1/2 (list '* -1/2 'i (list 'sqrt 3)))))
+    (when (and (zerop pp) (zerop qq)) (return-from %cubic-roots (list (simplify (- (/ p 3))) (simplify (- (/ p 3))) (simplify (- (/ p 3))))))
+    (when (zerop pp) (setq u (simplify (list 'expt (- qq) 1/3))))
+    (mapcar #'simplify
+            (list (list '+ (- (/ p 3)) u v)
+                  (list '+ (- (/ p 3)) (list '* w u) (list '* w2 v))
+                  (list '+ (- (/ p 3)) (list '* w2 u) (list '* w v))))))
+
+(defun %quartic-roots (c)
+  "The four roots of the quartic with rational coefficients C = (c0 .. c4) by Ferrari's method, as expressions."
+  (let* ((a4 (fifth c)) (a (/ (fourth c) a4)) (b (/ (third c) a4)) (cc (/ (second c) a4)) (d (/ (first c) a4))
+         (pp (- b (/ (* 3 a a) 8))) (qq (+ cc (- (/ (* a b) 2)) (/ (* a a a) 8)))
+         (rr (+ d (- (/ (* a cc) 4)) (/ (* a a b) 16) (- (/ (* 3 a a a a) 256))))
+         (shift (- (/ a 4))) (ys nil))
+    (if (zerop qq)
+        (let ((sd (list 'sqrt (- (* pp pp) (* 4 rr)))))
+          (dolist (sg '(+ -))
+            (let ((y2 (list '/ (list sg (- pp) sd) 2)))
+              (push (list 'sqrt y2) ys) (push (list '* -1 (list 'sqrt y2)) ys))))
+        (let* ((ms (%uni-poly-roots-exact (list (- (* qq qq)) (- (* 2 pp pp) (* 8 rr)) (* 8 pp) 8)))
+               (m (or (find-if (lambda (mm) (let ((v (%num-abs mm))) (and v (> v 1e-9)))) ms) (error "Quartic: no nonzero resolvent root")))
+               (s2m (list 'sqrt (list '* 2 m))) (cq (list '/ (list '* s2m qq) (list '* 4 m))))
+          (dolist (sg '(+ -))
+            (let* ((bb (if (eq sg '+) (list '- s2m) s2m))
+                   (c0 (list '+ (list '/ pp 2) m (if (eq sg '+) cq (list '- cq))))
+                   (sdisc (list 'sqrt (list '- (list 'expt bb 2) (list '* 4 c0)))))
+              (push (list '/ (list '+ (list '- bb) sdisc) 2) ys)
+              (push (list '/ (list '- (list '- bb) sdisc) 2) ys)))))
+    (mapcar (lambda (y) (simplify (list '+ shift y))) (nreverse ys))))
+
+(defun %uni-poly-roots-exact (dense)
+  "Exact roots of the polynomial with the rational coefficient list DENSE (lowest degree first)."
+  (let ((x (make-symbol "X")))
+    (%uni-poly-roots (simplify (cons '+ (let ((i -1)) (mapcar (lambda (cf) (setq i (+ i 1)) (list '* cf (list 'expt x i))) dense)))) x)))
+
 (defun %uni-poly-roots (num var &optional numeric)
   "All roots (with multiplicity) of the polynomial NUM in VAR."
   (let ((cl (poly-coefficient-list num var)))
@@ -52,6 +106,8 @@
                    (cond ((= d 1) (push (simplify (list '/ (list '- (first c)) (second c))) out))
                          ((= d 2) (dolist (r (%quad-roots (third c) (second c) (first c))) (push r out)))
                          (numeric (dolist (r (polynomial-roots (reverse (mapcar #'float c)))) (push r out)))
+                         ((= d 3) (dolist (r (%cubic-roots c)) (push r out)))
+                         ((= d 4) (dolist (r (%quartic-roots c)) (push r out)))
                          (t (error "No closed form for the roots of ~S (degree ~D, irreducible): use ROOTS for numeric values"
                                    (car fk) d))))))
              (nreverse out)))
@@ -66,12 +122,24 @@
         (t (let ((op (car lhs)) (args (cdr lhs)))
              (flet ((rec (l r) (%invert (simplify l) (simplify r) var)))
                (case op
-                 (exp (rec (car args) (list 'log rhs)))
+                 (exp (if *solve-families*
+                          (rec (car args) (list '+ (list 'log rhs) (list '* 2 'pi 'i (%family-param))))
+                          (rec (car args) (list 'log rhs))))
                  (log (rec (car args) (list 'exp rhs)))
                  (sqrt (rec (car args) (list 'expt rhs 2)))
-                 (sin (rec (car args) (list 'asin rhs)))
-                 (cos (rec (car args) (list 'acos rhs)))
-                 (tan (rec (car args) (list 'atan rhs)))
+                 (sin (if *solve-families*
+                          (let ((k (%family-param)))
+                            (append (rec (car args) (list '+ (list 'asin rhs) (list '* 2 'pi k)))
+                                    (rec (car args) (list '+ 'pi (list '- (list 'asin rhs)) (list '* 2 'pi k)))))
+                          (rec (car args) (list 'asin rhs))))
+                 (cos (if *solve-families*
+                          (let ((k (%family-param)))
+                            (append (rec (car args) (list '+ (list 'acos rhs) (list '* 2 'pi k)))
+                                    (rec (car args) (list '+ (list '- (list 'acos rhs)) (list '* 2 'pi k)))))
+                          (rec (car args) (list 'acos rhs))))
+                 (tan (if *solve-families*
+                          (rec (car args) (list '+ (list 'atan rhs) (list '* 'pi (%family-param))))
+                          (rec (car args) (list 'atan rhs))))
                  (atan (rec (car args) (list 'tan rhs)))
                  (sinh (rec (car args) (list 'asinh rhs)))
                  (+ (let ((with (remove-if (lambda (x) (%free-of x var)) args)) (without (remove-if-not (lambda (x) (%free-of x var)) args)))
@@ -106,6 +174,13 @@
        (handler-case (mapcar (lambda (s) (cons (car s) (evaluate-expr (cdr s) nil))) solution) (error () nil))))
 
 (defun %solution-ok-p (sol exprs)
+  (let ((params (and *family-params* (remove-duplicates (remove-if-not (lambda (s) (member s *family-params*)) (mapcan (lambda (b) (copy-list (%expr-free-symbols (cdr b)))) sol))))))
+    (if params
+        (every (lambda (k) (%solution-ok-1 (mapcar (lambda (b) (cons (car b) (let ((v (cdr b))) (dolist (p params v) (setq v (substitute-expr v p k)))))) sol) exprs))
+               '(0 1 -2 3))
+        (%solution-ok-1 sol exprs))))
+
+(defun %solution-ok-1 (sol exprs)
   (let ((nb (%numeric-binds sol)))
     (every (lambda (e)
              (let ((r (if nb (%residual-small-p e nb)
@@ -127,12 +202,14 @@
                          (push (append s (list (cons v r))) out)))
                      (nreverse out))))))))
 
-(defun solve (eqs vars)
+(defun solve (eqs vars &key families)
   "Solutions of the equation or equations EQS (each (= lhs rhs) or an expression equal to zero) for VARS (a symbol or a list).
 Returns a list of solutions, each an alist ((var . value) ...); NIL when there is none. A single unknown handles polynomials (rational roots, then the quadratic
 formula) and inverts exp, log, sqrt, sin, cos, tan and atan (principal branch); several unknowns use a Groebner basis, with free variables left as parameters.
-Roots of irreducible polynomials of degree 3 or more are an error here; ROOTS gives them numerically."
-  (let* ((vs (mapcar #'simplify (if (listp vars) vars (list vars)))) (es (mapcar #'%eq->expr (%eqs-list eqs))))
+Irreducible cubics and quartics are solved by the Cardano and Ferrari formulas (complex values through the symbol I); higher degrees are an error here, and ROOTS gives them numerically.
+With :FAMILIES true, sin, cos, tan and exp are inverted to their whole families of solutions, with integer parameters K1, K2, ... (sin x = 1/2 gives pi/6 + 2 pi K1 and 5 pi/6 + 2 pi K1)."
+  (let* ((vs (mapcar #'simplify (if (listp vars) vars (list vars)))) (es (mapcar #'%eq->expr (%eqs-list eqs)))
+         (*solve-families* families) (*family-count* 0) (*family-params* nil))
     (let ((sols (if (and (null (cdr vs)) (null (cdr es)))
                     (mapcar (lambda (r) (list (cons (car vs) r))) (%dedupe (%solve-one (car es) (car vs))))
                     (let ((basis (groebner-basis es vs)))
@@ -145,7 +222,7 @@ Roots of irreducible polynomials of degree 3 or more are an error here; ROOTS gi
 
 (defun roots (expr var)
   "All roots of the polynomial EXPR in VAR, repeated by multiplicity: exact where the factorisation gives rational or quadratic factors, floating point for
-irreducible factors of higher degree (which may be complex)."
+irreducible factors of degree 3 or more (which may be complex); SOLVE gives exact cubic and quartic roots."
   (%uni-poly-roots (%eq->expr expr) var t))
 
 (defun find-root (expr var start &key (tolerance 1d-12) (max-iterations 100))

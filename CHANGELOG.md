@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **`solve` handles cubics and quartics, and solution families.** Irreducible cubic and quartic factors are solved exactly by the Cardano and Ferrari formulas (including three-real-root cubics, which go through
+  complex intermediates, and biquadratics), instead of being an error; every root is checked against the equation. `(solve eq 'x :families t)` returns whole solution families with integer parameters `k1`, `k2`, ...
+  for `sin`, `cos`, `tan` and `exp` (`sin x = 1/2` gives `pi/6 + 2 pi k1` and `5 pi/6 + 2 pi k1`); without the keyword the principal solution is returned as before.
+
 * **Symbolic limits removed.** `inverse-laplace-transform` now inverts repeated irreducible quadratic factors (`1/(s^2+1)^2` is `(sin t - t cos t)/2`), and `inverse-z-transform` complex and irrational real poles
   (`rho^n` times cosines and sines, so `z/(z^2-z-1)` gives the Fibonacci numbers). `integrate` handles products `sin^m cos^n`. New `trig-expand` and `trig-reduce` (`cos 2x = cos^2 x - sin^2 x`,
   `sin^2 x = 1/2 - cos(2x)/2`, `sin x cos y` into sums of angles). New `gamma-p`, `gamma-q` and `beta-inc` heads (regularized incomplete gamma and beta functions: numeric, closed forms for integer shapes, derivative in `x`),

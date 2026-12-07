@@ -41,7 +41,7 @@
   (is-equal '(((x . 8))) (solve '(= (sqrt (+ x 1)) 3) 'x))
   (is-equal nil (solve '(= (sqrt x) -3) 'x))                                           ; a spurious root from squaring is dropped
   (is-equal '(((x * 1/6 pi))) (solve '(= (sin x) 1/2) 'x))
-  (is (search "No closed form" (%st-error (lambda () (solve '(+ (expt x 3) x 1) 'x)))))
+  (is (search "No closed form" (%st-error (lambda () (solve '(+ (expt x 5) (* -1 x) 1) 'x)))))   ; an irreducible quintic
   (is (search "Every value" (%st-error (lambda () (solve '(- x x) 'x)))))
   (is (search "Cannot solve" (%st-error (lambda () (solve '(+ (sin x) x) 'x))))))
 
@@ -113,3 +113,56 @@
   (is-equal '(1 1 2 6 24 120) (recurrence-table '((= (a (+ n 1)) (* (+ n 1) (a n))) (= (a 0) 1)) 'a 'n 0 5))
   (is (search "constant rational" (%st-error (lambda () (rsolve '(= (a (+ n 1)) (* n (a n))) 'a 'n)))))
   (is (search "No value" (%st-error (lambda () (recurrence-table '((= (a (+ n 1)) (a n))) 'a 'n 0 3))))))
+
+(defun %st-max-residual (e sols)
+  (reduce #'max (mapcar (lambda (s) (abs (evaluate-expr e (list (cons 'x (evaluate-expr (cdr (assoc 'x s)) nil)))))) sols)))
+
+(deftest solve-cubic-and-quartic
+  ;; every irreducible cubic and quartic gives all its roots, exactly (as expressions) and accurately
+  (dolist (e '((+ (expt x 3) x 1) (+ (expt x 3) (* -3 x) 1) (+ (expt x 3) -2) (+ (expt x 3) (* 3 (expt x 2)) 3) (+ (* 2 (expt x 3)) (* 3 (expt x 2)) 5)
+               (+ (expt x 3) (* -7 x) 7) (+ (expt x 3) (expt x 2) (* 2 x) 3)))
+    (let ((s (solve e 'x)))
+      (is-equal 3 (length s))
+      (is (< (%st-max-residual e s) 1e-10))))
+  (dolist (e '((+ (expt x 4) (* 4 x) 1) (+ (expt x 4) x 1) (+ (expt x 4) 1) (+ (expt x 4) (* 2 (expt x 2)) 3) (+ (expt x 4) (* -4 (expt x 2)) 2)
+               (+ (expt x 4) (expt x 3) (expt x 2) x 1) (+ (expt x 4) -2) (+ (* 3 (expt x 4)) (* 2 x) -5)))
+    (let ((s (solve e 'x)))
+      (is-equal 4 (length s))
+      (is (< (%st-max-residual e s) 1e-10))))
+  ;; the real cube root of 2, and the three roots of unity times it
+  (is (near (evaluate-expr (cdr (car (car (solve '(+ (expt x 3) -2) 'x)))) nil) (expt 2.0 1/3) 1e-12))
+  ;; casus irreducibilis: three real roots, found through complex intermediates, with no imaginary part left
+  (let ((vals (mapcar (lambda (sol) (evaluate-expr (cdr (assoc 'x sol)) nil)) (solve '(+ (expt x 3) (* -3 x) 1) 'x))))
+    (is (every (lambda (v) (< (abs (imagpart v)) 1e-9)) vals))
+    (is (near (reduce #'+ (mapcar #'realpart vals)) 0.0 1e-9)))                          ; the roots sum to minus the x^2 coefficient
+  ;; factors are split off first, so a reducible quartic gives rational roots
+  (is-equal '(((x . 1)) ((x . 2)) ((x . 3)) ((x . 4))) (solve '(* (+ x -1) (+ x -2) (+ x -3) (+ x -4)) 'x))
+  ;; a quartic as a system of equations in one unknown, and a product of a cubic and a quadratic
+  (is-equal 5 (length (solve '(* (+ (expt x 3) x 1) (+ (expt x 2) 1)) 'x)))
+  ;; roots still gives floats
+  (is-equal 4 (length (roots '(+ (expt x 4) x 1) 'x))))
+
+(deftest solve-families
+  (flet ((vals (sols k) (mapcar (lambda (s) (evaluate-expr (let ((v (cdr (assoc 'x s)))) (substitute-expr v 'k1 k)) nil)) sols)))
+    ;; sin x = 1/2: both families, checked at several values of the integer parameter
+    (let ((s (solve '(= (sin x) 1/2) 'x :families t)))
+      (is-equal 2 (length s))
+      (is-equal '(+ (* 1/6 pi) (* 2 k1 pi)) (cdr (assoc 'x (first s))))
+      (is-equal '(+ (* 5/6 pi) (* 2 k1 pi)) (cdr (assoc 'x (second s))))
+      (dolist (k '(-3 0 1 7)) (is (every (lambda (v) (near (sin v) 0.5 1e-10)) (vals s k)))))
+    (let ((s (solve '(= (cos x) 0) 'x :families t)))
+      (dolist (k '(-2 0 5)) (is (every (lambda (v) (< (abs (cos v)) 1e-10)) (vals s k)))))
+    (let ((s (solve '(= (tan x) 1) 'x :families t)))
+      (is-equal 1 (length s))
+      (dolist (k '(-2 0 5)) (is (every (lambda (v) (near (tan v) 1.0 1e-8)) (vals s k)))))
+    ;; the argument may be a multiple of x, or the equation shifted
+    (let ((s (solve '(= (sin (* 2 x)) 1/2) 'x :families t)))
+      (dolist (k '(-1 0 2)) (is (every (lambda (v) (near (sin (* 2 v)) 0.5 1e-10)) (vals s k)))))
+    (let ((s (solve '(= (+ (sin x) 2) 3) 'x :families t)))
+      (dolist (k '(-1 0 2)) (is (every (lambda (v) (near (sin v) 1.0 1e-10)) (vals s k))))))
+  ;; the exponential has the complex family log 2 + 2 pi i k
+  (is-equal '(((x + (* 2 i k1 pi) (log 2)))) (solve '(= (exp x) 2) 'x :families t))
+  ;; without :families the principal solution only, as before
+  (is-equal '(((x * 1/6 pi))) (solve '(= (sin x) 1/2) 'x))
+  ;; each periodic inversion gets its own parameter
+  (is (> (length (solve '(= (cos (sin x)) 1/2) 'x :families t)) 1)))

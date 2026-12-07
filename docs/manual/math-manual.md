@@ -271,8 +271,10 @@ and differentiate with respect to `x`.
 An equation is `(= lhs rhs)` or an expression taken to equal zero. [solve](fn:solve) returns a list of solutions, each an alist `((var . value) ...)`; none gives `nil`. With one unknown it factors
 polynomials (rational roots, then the quadratic formula for irreducible quadratics, also with symbolic coefficients), cancels rational functions, and inverts `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`
 and `atan` (principal branch). With several unknowns it computes a [groebner-basis](fn:groebner-basis) and solves from the last variable up; a free variable stays as a parameter. Every solution is
-checked against the original equations, so a root introduced by squaring is dropped. Complex roots appear as square roots of negative numbers, `(expt -4 1/2)`. [roots](fn:roots) gives all roots of a
-polynomial with multiplicity, numerically for irreducible factors of degree 3 or more (where `solve` signals an error); [find-root](fn:find-root) is Newton's method with the symbolic derivative, or
+checked against the original equations, so a root introduced by squaring is dropped. Complex roots appear as square roots of negative numbers, `(expt -4 1/2)`, or through the symbol `i`. Irreducible cubics and quartics are solved by the Cardano and Ferrari formulas (an exact
+but unwieldy expression, correct to rounding error even when the roots are real and the formula passes through complex numbers); a quintic or higher irreducible factor is an error. With `:families t`, `sin`, `cos`,
+`tan` and `exp` equations return all their solutions with integer parameters `k1`, `k2`, ...: `(solve '(= (sin x) 1/2) 'x :families t)` gives `pi/6 + 2 pi k1` and `5 pi/6 + 2 pi k1`. [roots](fn:roots) gives all roots of a
+polynomial with multiplicity, as floating point numbers for irreducible factors of degree 3 or more; [find-root](fn:find-root) is Newton's method with the symbolic derivative, or
 bisection on a bracket `(lo hi)`; [eliminate](fn:eliminate) removes variables from a set of polynomials.
 
 ```
