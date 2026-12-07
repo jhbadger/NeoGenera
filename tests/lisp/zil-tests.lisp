@@ -95,6 +95,35 @@
   (let ((out (zil-run-string "<ROUTINE GO () <TELL N </ 1 0>>>" nil)))
     (is (zil-has out "ZIL error"))))
 
+;;; Idioms of Infocom's own games, which have their own parser instead of zillib (as The Lurking Horror does).
+(defparameter *zil-infocom-idioms* "<VERSION ZIP>
+<COND (<GASSIGNED? ZILCH>
+       <DEFINE MULTIFROB (X ATMS) <COND (<==? .X ',PRSA> <FORM EQUAL? .X <GVAL <PARSE <STRING \"V?\" <SPNAME <1 .ATMS>>>>>>)>>
+       <DEFMAC VERB? (\"ARGS\" ATMS) <MULTIFROB ',PRSA .ATMS>>)>
+<TELL-TOKENS (CRLF CR) <CRLF> D ,PRSO <DPRINT-PRSO> D * <DPRINT .X> THE ,PRSO <THE-PRINT-PRSO> THE * <THE-PRINT .X>>
+<CONSTANT V?LOOK 3>
+<GLOBAL PRSA 3> <GLOBAL PRSO <>> <GLOBAL HERE <>>
+<DEFINE THINGS-OF (\"TUPLE\" V) <MAPF ,PLTABLE <FUNCTION (X) <VOC <SPNAME .X> NOUN>> .V>>
+<ROOM KITCHEN (DESC \"Kitchen\") (THINGS <THINGS-OF POT PAN>)>
+<OBJECT LAMP (IN KITCHEN) (DESC \"lamp\")>
+<ROUTINE DPRINT (O) <PRINTD .O>>
+<ROUTINE THE-PRINT (O) <TELL \"the \" D .O>>
+<ROUTINE THE-PRINT-PRSO () <THE-PRINT ,PRSO>>
+<ROUTINE GO () <SETG HERE ,KITCHEN> <SETG PRSO ,LAMP>
+  <TELL 'HERE \": \" D ,PRSO \", \" THE ,PRSO \", \" N <GET <GETP ,KITCHEN ,P?THINGS> 0> \" things\" CR>
+  <COND (<VERB? LOOK> <TELL \"looking\" CR>)>
+  <TELL N ,NEXIT \" \" N ,CEXITFLAG \" \" N ,SERIAL CR>>")
+
+(deftest zil-infocom-idioms
+  (let ((out (zil-run-string *zil-infocom-idioms* nil)))
+    ;; 'X prints X's name; D ,PRSO falls through to D * because DPRINT-PRSO is never defined; ,PRSO in TELL-TOKENS is a
+    ;; token, not an output form; the THINGS table made by a FORM in a property is laid out
+    (is (zil-has out "Kitchen: lamp, the lamp, 2 things"))
+    ;; ZILCH is assigned, and <==? .X ',PRSA> is true of two ,PRSA forms, so VERB? LOOK compares PRSA with V?LOOK
+    (is (zil-has out "looking"))
+    ;; the exit constants (version 3) and SERIAL that ZILCH defines
+    (is (zil-has out "2 1 0"))))
+
 ;;; ---- a game with the library -------------------------------------------------------------------------------------------
 
 (defparameter *zil-walkthrough*

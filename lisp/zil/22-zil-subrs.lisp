@@ -65,10 +65,18 @@
         ((and (characterp a) (characterp b)) (char= a b))
         (t nil)))
 
+(defun %zil-variable-form-p (x)
+  "X is ,ATOM or .ATOM."
+  (and (zil-form-p x) (let ((v (zobj-value x)))
+                        (and (= (length v) 2) (zatom-p (first v)) (zatom-p (second v))
+                             (member (zatom-name (first v)) '("GVAL" "LVAL") :test #'string=)))))
+
 (defun zil-eq (a b)
-  "MDL ==?: the same object (numbers, characters and atoms by value)."
+  "MDL ==?: the same object (numbers, characters and atoms by value). Two ,X (or .X) of the same atom are the same too:
+Infocom's MULTIFROB, behind The Lurking Horror's VERB?, asks <==? .X ',PRSA> of a ,PRSA read elsewhere."
   (or (eql a b) (and (stringp a) (stringp b) (= (length a) 0) (= (length b) 0))
-      (and (zil-false-p a) (zil-false-p b) (null (zobj-value a)) (null (zobj-value b)))))
+      (and (zil-false-p a) (zil-false-p b) (null (zobj-value a)) (null (zobj-value b)))
+      (and (%zil-variable-form-p a) (%zil-variable-form-p b) (zil-equal a b))))
 
 ;;; ---- types and CHTYPE --------------------------------------------------------------------------------------------------
 

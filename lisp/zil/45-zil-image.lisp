@@ -28,7 +28,10 @@
 (defun %zl-max-props () (if (< (zlink-version *zlink*) 4) 31 63))
 (defun %zl-max-flags () (if (< (zlink-version *zlink*) 4) 32 48))
 
-(defun %zl-error (fmt &rest args) (error 'zil-error :text (apply #'format nil fmt args)))
+(defvar *zl-where* nil "What the linker is laying out or resolving (\"the object FOO\"), for its error messages.")
+
+(defun %zl-error (fmt &rest args)
+  (error 'zil-error :text (format nil "~?~@[ (in ~A)~]" fmt args *zl-where*)))
 
 ;;; ---- before translation --------------------------------------------------------------------------------------------
 
@@ -53,7 +56,19 @@
                                 (%zl-error "the PROPSPEC for ~A of ~A gave ~A" (zatom-name (first p)) (zatom-name (zobjdef-name o)) (zil-unparse r)))
                               (cons (first p) (%zl-flatten-splices (rest r))))
                             p)))
+                    (zobjdef-props o)))
+      ;; A FORM still among the values is evaluated now, before memory is laid out, so the tables it makes are laid out
+      ;; too: The Lurking Horror's (THINGS <PSEUDO ...>) makes a PLTABLE.
+      (setf (zobjdef-props o)
+            (mapcar (lambda (p) (if (consp p) (cons (first p) (%zl-flatten-splices (mapcar #'%zl-eval-property-value (rest p)))) p))
                     (zobjdef-props o))))))
+
+(defun %zl-eval-property-value (v)
+  (if (and (zil-form-p v) (zobj-value v)
+           (not (and (zatom-p (first (zobj-value v)))
+                     (member (zatom-name (first (zobj-value v))) '("GVAL" "LVAL" "QUOTE") :test #'string=))))
+      (let ((*zenv* nil)) (zil-eval v))
+      v))
 
 (defun %zl-number-globals (game)
   (let* ((globals (reverse (zgame-globals game)))
@@ -186,6 +201,12 @@
 
 (defun %zl-prefixed (name prefix) (and (> (length name) (length prefix)) (string= prefix name :end2 (length prefix)) (subseq name (length prefix))))
 
+(defparameter *zl-exit-constants*
+  '(("REXIT" 0 0) ("UEXIT" 1 2) ("NEXIT" 2 3) ("FEXIT" 3 4) ("CEXIT" 4 5) ("DEXIT" 5 6)
+    ("NEXITSTR" 0 0) ("FEXITFCN" 0 0) ("CEXITFLAG" 1 4) ("CEXITSTR" 1 1) ("DEXITOBJ" 1 1) ("DEXITSTR" 1 2))
+  "The sizes of direction exits and the offsets of their fields (version 3, version 4 and later), which ZILCH and ZILF
+define for games that don't: Infocom's own parsers read exits with them.")
+
 (defun %zl-atom-value (a)
   (let ((n (zatom-name a)) (key (zatom-key a)) (l *zlink*))
     (cond ((string= n "T") 1)
@@ -213,6 +234,9 @@
                                      (if (and w (%zword-has w +ps-adj+)) (zword-adj w) (%zl-error "no adjective ~A" n))))
           ((zatom-zil-get a :global-index) (+ 16 (zatom-zil-get a :global-index)))
           ((and (zil-gassigned-p a) (not (zil-type-is (zatom-gval a) +za-zil-global+))) (%zl-value (zatom-gval a)))
+          ((string= n "SERIAL") 0)       ; ZILCH's count of compilations, which Infocom's $VERIFY 1066 prints
+          ((assoc n *zl-exit-constants* :test #'string=)
+           (let ((e (cdr (assoc n *zl-exit-constants* :test #'string=)))) (if (< (zlink-version l) 4) (first e) (second e))))
           (t (%zl-error "~A has no value: it is not an object, routine, constant, flag or property" n)))))
 
 (defun %zl-word-address (text)
@@ -256,7 +280,8 @@
   (incf *zl-pos* 2))
 (defun %zl-emit-bytes (bytes) (dolist (b bytes) (%zl-emit-byte b)))
 
-(defun %zl-emit-table (tb)
+(defun %zl-emit-table (tb &aux (*zl-where* (format nil "the table ~:[of ~D elements~*~;~*~A~]" (ztable-name tb)
+                                                       (length (ztable-elements tb)) (and (ztable-name tb) (zatom-name (ztable-name tb))))))
   (setf (ztable-address tb) *zl-pos*)
   (loop for v across (ztable-elements tb) for k across (ztable-kinds tb)
         do (case k
@@ -309,7 +334,8 @@
 (defun %zl-items-size (items) (reduce #'+ items :key (lambda (i) (if (eq (first i) :byte) 1 2))))
 
 (defun %zl-emit-property-table (o)
-  (let* ((desc (find "DESC" (zobjdef-props o) :key #'%zl-prop-name :test #'equal))
+  (let* ((*zl-where* (format nil "the object ~A" (zatom-name (zobjdef-name o))))
+         (desc (find "DESC" (zobjdef-props o) :key #'%zl-prop-name :test #'equal))
          (text (if (and desc (stringp (second desc))) (zm-encode-text (zil-translate-string (second desc)) (zlink-version *zlink*)) nil))
          (v3 (< (zlink-version *zlink*) 4))
          (props (remove-if (lambda (p) (or (null (%zl-prop-name p)) (member (%zl-prop-name p) '("DESC" "FLAGS") :test #'string=)
@@ -526,8 +552,12 @@ fit, a direction wins over a verb and a verb over an adjective, as the parser ne
           (let ((*zl-mem* (make-array size :element-type '(unsigned-byte 8) :initial-element 0)) (*zl-writing* t))
             (%zl-layout)
             (%zl-write-header *zl-mem* static)
-            (let* ((fns (map 'simple-vector (lambda (c) (%zl-resolve-code c)) code))
-                   (gvals (map 'simple-vector (lambda (g) (%zl-value (zglobal-value g))) globals))
+            (let* ((fns (map 'simple-vector (lambda (c r) (let ((*zl-where* (format nil "the routine ~A" (zatom-name (zroutine-name r)))))
+                                                          (%zl-resolve-code c)))
+                             code routines))
+                   (gvals (map 'simple-vector (lambda (g) (let ((*zl-where* (format nil "the global ~A" (zatom-name (zglobal-name g)))))
+                                                          (%zl-value (zglobal-value g))))
+                              globals))
                    (m (%make-zmachine :version (zlink-version l) :initial-mem *zl-mem* :initial-globals gvals
                                       :global-names (map 'simple-vector (lambda (g) (zatom-name (zglobal-name g))) globals)
                                       :objects-addr (getf (zlink-addresses l) :objects)

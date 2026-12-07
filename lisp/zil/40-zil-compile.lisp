@@ -571,7 +571,7 @@ second space after a full stop is dropped."
 (def-zop "DIROUT" (args) `(zm-dirout ,@(mapcar #'zc-expr args)))
 
 ;;; TELL: each argument is matched against the TELL tokens (the game's, then CR, D, N, C, B); what is left prints as a
-;;; string literal, a character, a number written as one, or the string an expression gives.
+;;; string literal, a character, a number written as one, an object's name for 'X, or the string an expression gives.
 (defun %zc-tell-match (pattern args)
   "Match the TELL token PATTERN (TOKENS . OUTPUT) against ARGS: (values output-form rest-args) or NIL."
   (let ((captures nil) (rest args))
@@ -581,6 +581,9 @@ second space after a full stop is dropped."
         (cond ((and (zatom-p tok) (string= (zatom-name tok) "*")) (push a captures))
               ((zatom-p tok) (unless (eq a tok) (return-from %zc-tell-match nil)))
               ((consp tok) (unless (member a tok) (return-from %zc-tell-match nil)))
+              ((zil-adecl-p tok)            ; *:STRING matches an argument written as a STRING
+               (unless (zil-decl-match-p a (aref (zobj-value tok) 1)) (return-from %zc-tell-match nil))
+               (push a captures))
               ((zil-form-p tok) (unless (zil-equal a tok) (return-from %zc-tell-match nil)))
               (t (return-from %zc-tell-match nil))))
       (pop rest))
@@ -596,6 +599,14 @@ second space after a full stop is dropped."
                        (t x))))
         (values (subst-form (cdr pattern)) rest)))))
 
+(defun %zc-tell-output-defined-p (form)
+  "Whether a TELL token's output FORM calls something that exists. Infocom's games declare tokens for routines they
+never define (The Lurking Horror's D ,PRSO gives <DPRINT-PRSO>); such a token is passed over for the next that matches."
+  (let ((head (and (zil-form-p form) (first (zobj-value form)))))
+    (or (not (zatom-p head))
+        (member (zatom-name head) '("LVAL" "GVAL" "QUOTE") :test #'string=)
+        (%zc-routine-index head) (gethash (zatom-name head) *zil-ops*) (%zc-macro-p head) (%zc-local head))))
+
 (def-zop "TELL" (args)
   (let ((patterns (append (zgame-tell-tokens (%zg)) (%zil-default-tell-tokens))) (out nil))
     (loop while args
@@ -605,11 +616,15 @@ second space after a full stop is dropped."
                    (let ((matched nil))
                      (dolist (p patterns)
                        (multiple-value-bind (form rest) (%zc-tell-match p args)
-                         (when form (push (zc-expr form) out) (setq args rest matched t) (return))))
+                         (when (and form (%zc-tell-output-defined-p form))
+                           (push (zc-expr form) out) (setq args rest matched t) (return))))
                      (unless matched
                        (pop args)
                        (push (cond ((characterp a) `(zm-printc ,(char-code a)))
                                    ((integerp a) `(zm-printn ,a))
+                                   ;; 'X prints the object X's name, as <TELL D ,X>: Infocom's games use it
+                                   ((and (zil-form-p a) (equal (%zc-form-head-name a) "QUOTE") (zatom-p (second (zobj-value a))))
+                                    `(zm-printd ,(zc-expr (%zobj +za-form+ (list (zil-atom "GVAL") (second (zobj-value a)))))))
                                    (t `(zm-print ,(zc-expr a))))
                              out))))))
     `(progn ,@(nreverse out) 1)))

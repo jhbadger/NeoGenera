@@ -37,6 +37,12 @@
              *zil-atoms*)
     (list :atoms atoms :types (copy-list *zil-types*) :prefix *zil-prefix-macros*)))
 
+(defun %zil-set-compiler-globals ()
+  "ZIL-VERSION, and ZILCH: Infocom's games test <GASSIGNED? ZILCH> to tell their compiler from an MDL interpreter, and
+ZILF sets it for them."
+  (zil-setg (zil-atom "ZIL-VERSION") *zil-version-string*)
+  (zil-setg (zil-atom "ZILCH") +za-t+))
+
 (defun zil-reset ()
   "Return the MDL world to its state when the tool kit was loaded: no game, no definitions but the built-in ones."
   (let ((s *zil-world-snapshot*))
@@ -48,7 +54,7 @@
               (zatom-type a) type (zatom-zil a) (copy-list zil))))
     (setq *zil-types* (copy-list (getf s :types)) *zil-prefix-macros* (getf s :prefix)
           *zil-game* nil *zenv* nil *zil-activation* nil)
-    (zil-setg (zil-atom "ZIL-VERSION") *zil-version-string*)
+    (%zil-set-compiler-globals)
     t))
 
 ;;; ---- compiling ---------------------------------------------------------------------------------------------------------
@@ -243,5 +249,5 @@ RESTORE ask for a file name."
 ;;; ---- setting up ----------------------------------------------------------------------------------------------------------------
 
 (setq *zil-read-eval-hook* #'zil-eval)
-(zil-setg (zil-atom "ZIL-VERSION") *zil-version-string*)
+(%zil-set-compiler-globals)
 (setq *zil-world-snapshot* (%zil-snapshot))

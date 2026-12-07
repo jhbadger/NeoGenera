@@ -97,6 +97,17 @@ cost is replaying the moves so far, which is milliseconds for a game of hundreds
 are tiny and need no serialisation of Lisp closures or memory. The one requirement is that a game be deterministic
 given its input and seed, which a Z-machine game is.
 
+## Infocom's own games
+
+Infocom's games (The Lurking Horror, for one) bring their own parser and macros instead of zillib, and lean on ZILCH,
+Infocom's compiler, as ZILF does for them. `ZILCH` is assigned, so their `<COND (<GASSIGNED? ZILCH> ...)>` picks the
+compiler's macros. `==?` is true of two `,X` (or `.X`) of the same atom, which their `MULTIFROB` (behind `VERB?`)
+relies on. In `TELL-TOKENS`, `,PRSO` is a token, and a token whose output calls a routine the game never defines is
+passed over for the next that matches. In `TELL`, `'X` prints the object's name. A FORM among an object's property
+values is evaluated before memory is laid out, so a table it makes (`(THINGS <PSEUDO ...>)`) is laid out too. The
+exit constants (`UEXIT`, `NEXIT`, `CEXITFLAG`, `DEXITOBJ` and so on) and `SERIAL` have ZILCH's values unless the game
+defines them. The linker's errors name the routine, object, global or table being laid out.
+
 ## Not done
 
 * Z-code output: use ZILF.

@@ -300,10 +300,11 @@ FORM among them is evaluated, which lets a macro supply properties."
 ;;; ---- TELL tokens -------------------------------------------------------------------------------------------------------
 
 (defun %zil-parse-tell-tokens (args)
-  "Read ADD-TELL-TOKENS arguments: token specs (atoms, lists of atoms, *, GVAL forms) each followed by an output FORM."
+  "Read ADD-TELL-TOKENS arguments: token specs (atoms, lists of atoms, *, *:DECL, ,X and .X) each followed by an output
+FORM. A ,X or .X is a FORM too, but a token: it matches the same form written in a TELL."
   (let ((out nil) (tokens nil))
     (dolist (a args)
-      (if (zil-form-p a)
+      (if (and (zil-form-p a) (not (member (let ((h (first (zobj-value a)))) (and (zatom-p h) (zatom-name h))) '("GVAL" "LVAL") :test #'equal)))
           (progn (push (cons (nreverse tokens) a) out) (setq tokens nil))
           (push a tokens)))
     (nreverse out)))
