@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Equation solving** (phase S4 of `docs/design/symbolic.md`). `solve` returns the solutions of an equation or a system as alists: polynomials in one unknown by factoring over the integers and
+  the quadratic formula (symbolic coefficients allowed), rational functions, inversion of `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `atan`, and systems through a new `groebner-basis` (Buchberger,
+  lexicographic) solved from the last variable up, with free variables left as parameters; every solution is checked against the original equations, so roots introduced by squaring are dropped.
+  `eliminate`, `roots` (numeric for irreducible factors of degree 3 or more) and `find-root` (Newton, or bisection on a bracket) come with it. `dsolve` solves linear ODEs with constant coefficients of
+  any order (repeated and complex roots, forcing by undetermined coefficients with resonance), first-order linear equations with variable coefficients and separable equations, with initial conditions
+  (`y' = -x y^2, y(0) = 1` gives `2/(2 + x^2)`); `rsolve` does linear recurrences with constant coefficients (Fibonacci gives Binet's formula) and `recurrence-table` tabulates them. Every ODE and
+  recurrence solution is verified numerically against its equation before it is returned.
+
 * **Tab completes file names in commands.** A command argument of type `pathname` completes file names with Tab, typed after the
   command (`:Compile Pascal ~/src/li`) or in answer to its prompt; `:completion` in an argument spec gives another type or function.
   The commands that take a file now declare `pathname` (the language toolkits' compile and load commands, `:Save World`, `:Files`,

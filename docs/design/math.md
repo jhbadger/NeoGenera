@@ -25,6 +25,9 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `86-sums.lisp` | `symbolic-sum`, `symbolic-product`: Faulhaber, geometric, telescoping, p-series |
 | `87-integrate.lisp` | `integrate`: partial fractions, standard forms, by parts, substitution, each verified |
 | `88-vector-calculus.lisp` | `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian` |
+| `89-groebner.lisp` | `groebner-basis`, `eliminate` (Buchberger over the rationals, lexicographic order) |
+| `89-solve.lisp` | `solve`, `roots`, `find-root` |
+| `89-dsolve.lisp` | `dsolve`, `rsolve`, `recurrence-table` |
 
 ## Design decisions
 

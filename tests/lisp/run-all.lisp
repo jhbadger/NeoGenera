@@ -38,6 +38,7 @@
 (load "tests/lisp/rewrite-tests.lisp")
 (load "tests/lisp/polynomial-tests.lisp")
 (load "tests/lisp/calculus-tests.lisp")
+(load "tests/lisp/solve-tests.lisp")
 (load "tests/lisp/optimize-tests.lisp")
 (load "tests/lisp/regression-diag-tests.lisp")
 (load "tests/lisp/xlispstat-tests.lisp")

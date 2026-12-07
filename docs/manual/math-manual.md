@@ -220,6 +220,35 @@ Vector calculus works on lists of expressions: [gradient](fn:gradient), [diverge
 and [hessian](fn:hessian) (lists of rows), and [wronskian](fn:wronskian). The elementary functions known to `simplify`, `differentiate` and `evaluate-expr` now include `atan`, `asin`, `acos`, `sinh`,
 `cosh`, `tanh` and `factorial`, and `sin`, `cos` and `tan` are exact at multiples of `pi/6` and `pi/4`.
 
+### Solving equations
+
+An equation is `(= lhs rhs)` or an expression taken to equal zero. [solve](fn:solve) returns a list of solutions, each an alist `((var . value) ...)`; none gives `nil`. With one unknown it factors
+polynomials (rational roots, then the quadratic formula for irreducible quadratics, also with symbolic coefficients), cancels rational functions, and inverts `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`
+and `atan` (principal branch). With several unknowns it computes a [groebner-basis](fn:groebner-basis) and solves from the last variable up; a free variable stays as a parameter. Every solution is
+checked against the original equations, so a root introduced by squaring is dropped. Complex roots appear as square roots of negative numbers, `(expt -4 1/2)`. [roots](fn:roots) gives all roots of a
+polynomial with multiplicity, numerically for irreducible factors of degree 3 or more (where `solve` signals an error); [find-root](fn:find-root) is Newton's method with the symbolic derivative, or
+bisection on a bracket `(lo hi)`; [eliminate](fn:eliminate) removes variables from a set of polynomials.
+
+```
+(solve '((+ (* x y) -6) (+ x y -5)) '(x y))     ; (((x . 3) (y . 2)) ((x . 2) (y . 3)))
+(solve '(= (log (+ x 1)) 3) 'x)                  ; x = e^3 - 1
+(eliminate '((- x (expt t 2)) (- y (expt t 3))) '(t))   ; x^3 - y^2: the cusp
+(find-root '(- (cos x) x) 'x 1)                  ; 0.7390851332151607
+```
+
+[dsolve](fn:dsolve) solves ordinary differential equations. The unknown is written `(y x)` and its derivatives `(diff (y x) x)` and `(diff (y x) x n)`; initial conditions are `(= (y 0) 1)` and
+`(= (diff (y 0) x) 0)`. It returns a list of expressions for `y(x)` with constants `c1`, `c2`, ... It handles linear equations with constant rational coefficients of any order (repeated and complex
+characteristic roots; forcing terms polynomial times `exp(a x)` times `cos` or `sin(b x)`, with resonance), first-order linear equations with variable coefficients, and first-order separable
+equations. [rsolve](fn:rsolve) does the same for linear recurrences with constant coefficients, written `(a n)`, `(a (+ n 1))`, with forcing terms polynomial(n) times `r^n`;
+[recurrence-table](fn:recurrence-table) lists the values of a recurrence from its initial conditions. Each solution is verified against the equation before it is returned.
+
+```
+(dsolve '((= (diff (y x) x) (* -1 x (expt (y x) 2))) (= (y 0) 1)) 'y 'x)    ; (2/(2 + x^2))
+(dsolve '(= (+ (diff (y x) x 2) (y x)) (cos x)) 'y 'x)                       ; c1 cos x + c2 sin x + (x/2) sin x
+(rsolve '((= (a (+ n 2)) (+ (a (+ n 1)) (a n))) (= (a 0) 0) (= (a 1) 1)) 'a 'n)   ; Binet's formula
+(recurrence-table '((= (a (+ n 2)) (+ (a (+ n 1)) (a n))) (= (a 0) 0) (= (a 1) 1)) 'a 'n 0 10)
+```
+
 ## XLISP-STAT compatibility
 
 XLISP-STAT (Tierney's *Lisp-Stat*) made arithmetic work on whole data sets: `(+ x y)`, `(sqrt x)` and `(normal-cdf x)` accept lists and

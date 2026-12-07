@@ -2,7 +2,7 @@
 
 Status: design (2026-12-05). Phases S1 (the rewrite engine, `lisp/math/81-rewrite.lisp`), S2 (polynomials,
 `82-polynomial.lisp` and `83-factor.lisp`) and S3 (calculus: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`,
-`87-integrate.lisp`, `88-vector-calculus.lisp`) are implemented; S4 onward are planned.
+`87-integrate.lisp`, `88-vector-calculus.lisp`) and S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) are implemented; S5 onward are planned.
 
 ## Motivation
 
@@ -179,6 +179,31 @@ Limits of S3. No Risch algorithm: integrals that need special functions (`erf`, 
 `simplify` does not know trigonometric identities, so a Wronskian of `sin` and `cos` is `-(sin^2 + cos^2)` rather than `-1`, and `exp(a) exp(b)` is not combined into `exp(a+b)`. Series with logarithmic terms,
 two-variable limits, and limits at complex points are not supported. `symbolic-sum` has no closed forms with harmonic numbers or polygamma functions.
 
+## S4: solving (as built)
+
+Files: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`.
+
+* **`groebner-basis`, `eliminate`.** Buchberger's algorithm over the rationals on the sparse polynomials of S2, lexicographic order with the variables ranked as listed, with the coprime-leading-monomial
+  criterion, then a minimal, reduced, monic basis. `eliminate` ranks the eliminated variables first and keeps the basis elements free of them. Other symbols are treated as variables ranked after the
+  listed ones, so parameters inside a system give the generic answer, not a parametric one.
+* **`solve`.** A solution is an alist; the result is a list of solutions. One unknown: rational functions are put over a common denominator, the numerator is factored over the integers and its irreducible
+  factors of degree 1 and 2 solved (formula, also with symbolic coefficients of degree up to 2); poles are removed; non-polynomial equations in which the unknown occurs once are peeled by inverting the outer
+  function (principal branches only: `sin x = 1/2` gives `pi/6`, not the family of solutions). Systems: Groebner basis, then from the last variable up take the smallest basis element involving only that
+  variable, solve it, substitute, and recurse; a variable with no such element stays free. Every candidate is substituted into the original equations, numerically when no symbols remain, and dropped if it
+  fails, which removes the spurious roots of squaring (`sqrt x = -3`).
+* **`dsolve`.** The equation is made linear in placeholder symbols for `y`, `y'`, ... If the coefficients are rational constants: factor the characteristic polynomial (irreducible factors of degree 3 or more
+  are an error), write the homogeneous solution from real roots `x^j e^(r x)` and complex roots `x^j e^(a x) (c cos b x + c sin b x)`, and add a particular solution by undetermined coefficients: each forcing term
+  `P(x) e^(a x) cos|sin (b x)` is matched by `x^m e^(a x) (Q1 cos b x + Q2 sin b x)` where `m` is the multiplicity of the root `a + i b`, computed through the shift `p(D + a)` so that no exponentials need
+  cancelling, and the coefficients come from a linear system solved by `solve`. First-order linear equations with variable coefficients use the integrating factor and `integrate`; first-order separable ones
+  integrate both sides and solve for `y` by `solve`. Initial conditions give equations for the constants, again by `solve`. Every solution is checked numerically against the equation (with the constants
+  set to arbitrary values) before it is returned, so a wrong candidate is an error.
+* **`rsolve`, `recurrence-table`.** The same scheme for linear recurrences with constant rational coefficients: roots `r^n n^j`, complex roots as `rho^n (c cos n theta + c sin n theta)`, forcing
+  `poly(n) r^n` by `n^m` times an unknown polynomial, verified at three values of `n`. `recurrence-table` simply iterates.
+
+Limits of S4. No cubic or quartic formulas (irreducible factors of degree 3 or more are numeric in `roots` and an error in `solve`); no inequalities, assumptions or `reduce`; transcendental equations that need
+more than one inversion or have the unknown in several places are errors; Groebner bases use only lexicographic order and can be slow beyond a handful of variables; `dsolve` has no variable-coefficient
+equations of order 2 or more, no systems, no exact or Bernoulli equations; initial conditions at a point must be numbers. Solutions of ODEs use `c1`, `c2` as constants and are not simplified beyond `simplify`.
+
 ## Later phases
 
 Each phase lists functions in the order to build them, and what must pass before moving on.
@@ -187,7 +212,7 @@ Each phase lists functions in the order to build them, and what must pass before
 |---|---|---|---|
 | S2 (done) | Multivariate polynomials: `poly-coefficient`, `poly-coefficient-list`, `poly-exponent`, `poly-variables`; `factor`, `together`, `apart`, `cancel`, `collect-terms`, quotient / remainder / gcd, `poly-resultant`, `poly-discriminant` | S1 | `expand(factor(p)) = p` on random polynomials |
 | S3 (done) | Calculus: `limit`, general `series`, closed-form `symbolic-sum` / `symbolic-product`, rational and log / arctan integration, integration by parts, substitution, `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian`, `residue` | S1, S2 | derivative of every integral equals the integrand numerically |
-| S4 | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
+| S4 (done) | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
 | S5 | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
 | S6 | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
 | S7 | Optional: a Wolfram Language syntax reader, `(wl "Integrate[x^2, x]")` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax |
