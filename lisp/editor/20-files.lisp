@@ -293,10 +293,16 @@
 (defun find-editor-window (wm)
   (dolist (w (wm-windows wm) nil) (when (typep w 'editor-window) (return w))))
 
+(defun make-editor-window (wm)
+  "Add a new editor window to WM, offset from any already open, and return it."
+  (let ((n (count-if (lambda (w) (typep w 'editor-window)) (wm-windows wm))))
+    (wm-add-window wm (make-instance 'editor-window :title (if (zerop n) "Editor" (format nil "Editor ~D" (+ n 1)))
+                                                    :x (+ 4 (* 2 n)) :y (+ 1 n)
+                                                    :w (max 40 (- (wm-cols wm) 8)) :h (max 10 (- (wm-area-height wm) 2))))))
+
 (defun open-editor (wm &key file position line)
   "Open (or reuse) an editor window; visit FILE and go to POSITION (a character offset) or LINE."
-  (let ((ed (or (find-editor-window wm)
-                (wm-add-window wm (make-instance 'editor-window :title "Editor" :x 4 :y 1 :w (max 40 (- (wm-cols wm) 8)) :h (max 10 (- (wm-area-height wm) 2)))))))
+  (let ((ed (or (find-editor-window wm) (make-editor-window wm))))
     (wm-raise wm ed)
     (when file
       (let ((b (ed-visit-file ed (resolve-source-path file))))
@@ -317,4 +323,5 @@
   (let ((n (count-if (lambda (b) (and (buffer-file b) (buffer-modified b))) (ed-buffers w))))
     (and (> n 0) (format nil "~D modified buffer~:P" n))))
 
-(define-select-activity #\E "Editor" (lambda (w) (typep w 'editor-window)) (lambda (wm) (open-editor wm)))
+(define-select-activity #\E "Editor" (lambda (w) (typep w 'editor-window))
+  (lambda (wm) (let ((ed (make-editor-window wm))) (wm-raise wm ed) ed)))

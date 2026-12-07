@@ -593,5 +593,8 @@ stops at the first error."
 
 ;;; F9 L selects a Listener (only plain ones: report windows are Listener subclasses)
 (define-select-activity #\L "Listener" (lambda (w) (eq (class-of w) (find-class 'listener-window)))
-  (lambda (wm) (let ((lw (make-instance 'listener-window :title "Listener" :x 2 :y 1 :w (max 40 (- (wm-cols wm) 6)) :h (max 8 (- (wm-area-height wm) 4)))))
+  (lambda (wm) (let* ((n (count-if (lambda (w) (eq (class-of w) (find-class 'listener-window))) (wm-windows wm)))
+                      (lw (make-instance 'listener-window :title (if (zerop n) "Listener" (format nil "Listener ~D" (+ n 1)))
+                                                          :x (+ 2 (* 2 n)) :y (+ 1 n)
+                                                          :w (max 40 (- (wm-cols wm) 6)) :h (max 8 (- (wm-area-height wm) 4)))))
                  (wm-add-window wm lw) lw)))

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **More than one Listener or Editor.** F9 then Control and a letter always opens a new window of that activity, as Genera's c-SELECT did:
+  F9 C-l a second Listener ("Listener 2"), F9 C-e a second Editor. Plain F9 and the letter still selects the most recent one, then cycles.
+  New `wm-select-new-activity` and `make-editor-window`; an activity whose window cannot be made from the key says so.
+
 * **Calculus for the symbolic layer** (phase S3 of `docs/design/symbolic.md`). `series` expands an expression about a point (or `infinity`) as Mathematica's `SeriesData`, with Laurent and Puiseux
   terms (`1/x`, `sqrt x`) and symbolic coefficients; `series-normal`, `series-coefficient` and `residue` read it. `limit` decides limits by series, then by infinity arithmetic and L'Hopital's rule, with
   one-sided limits and `infinity`: `sin x / x`, `x log x`, `(1 + 1/x)^x`, `x^x`, `cos(x)^(1/x^2)` and `sqrt(x^2+x) - x` all come out right, and a limit that does not exist is `indeterminate`.

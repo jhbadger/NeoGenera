@@ -616,12 +616,39 @@
     (type-line wm "(+ 1 1)")
     (is (screen-has wm "=> 2"))))
 
+(deftest select-key-control-letter-makes-a-new-window
+  (multiple-value-bind (wm lw) (make-test-wm 30 100)
+    (flet ((listeners () (count-if (lambda (w) (eq (class-of w) (find-class 'listener-window))) (wm-windows wm)))
+           (editors () (count-if (lambda (w) (typep w 'editor-window)) (wm-windows wm))))
+      (wm-draw wm)
+      (wm-feed wm (esc "[20~")) (wm-draw wm)
+      (is (screen-has wm "C-letter: a new one"))
+      (wm-feed wm (string (code-char 12)))      ; F9 C-l: a second Listener, though one is open
+      (is-equal 2 (listeners))
+      (is (not (eq lw (wm-focus wm))))
+      (is-equal "Listener 2" (window-title (wm-focus wm)))
+      (type-line wm "(+ 2 3)")
+      (is (screen-has wm "=> 5"))
+      (wm-feed wm (esc "[20~")) (wm-feed wm "l") ; plain F9 L still cycles
+      (is-equal 2 (listeners))
+      (wm-feed wm (esc "[20~")) (wm-feed wm "e") ; F9 E, F9 C-e, F9 C-e: three editors
+      (wm-feed wm (esc "[20~")) (wm-feed wm (string (code-char 5)))
+      (wm-feed wm (esc "[20~")) (wm-feed wm (string (code-char 5)))
+      (is-equal 3 (editors))
+      (is (typep (wm-focus wm) 'editor-window))
+      (wm-feed wm (esc "[20~")) (wm-feed wm "e") ; plain F9 E opens no more
+      (is-equal 3 (editors))
+      (wm-feed wm (esc "[20~")) (wm-feed wm (string (code-char 20))) ; F9 C-t: a Data Frame Inspector cannot be made here
+      (wm-draw wm)
+      (is (screen-has wm "cannot be made from the Select key"))
+      (is (null (wm-pending wm))))))
+
 (deftest select-key-and-quit-warnings
   (multiple-value-bind (wm lw) (make-test-wm 30 100)
     (wm-feed wm (esc "[20~"))                    ; F9
     (wm-draw wm)
     (is (eq :select (wm-pending wm)))
-    (is (screen-has wm "Select:"))
+    (is (screen-has wm "Select (C-letter"))
     (is (screen-has wm "E Editor"))
     (wm-feed wm "e")                             ; F9 E opens an editor
     (let ((ed (find-if (lambda (w) (typep w 'editor-window)) (wm-windows wm))))

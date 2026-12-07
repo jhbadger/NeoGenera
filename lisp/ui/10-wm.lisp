@@ -552,8 +552,8 @@ not take OSC 52).  Only on a live terminal."
 
 ;;; ---- F9: the Select key -------------------------------------------------------------------------------------
 ;;; F9 then a letter selects an activity, as Genera's SELECT key did: the most recent window of that kind, the
-;;; next one if one is already selected, or a new one if there is none.  Activities are registered by the
-;;; files that define their windows.
+;;; next one if one is already selected, or a new one if there is none.  F9 then Control-letter always makes a
+;;; new one, as c-SELECT did.  Activities are registered by the files that define their windows.
 
 (defvar *select-activities* nil "Entries (char label predicate open-function), in the order they are listed.")
 
@@ -568,7 +568,7 @@ one, or is NIL when the activity cannot be started from the key."
     char))
 
 (defun %select-prompt ()
-  (format nil "Select:~{  ~A~}   any other key: cancel"
+  (format nil "Select (C-letter: a new one):~{  ~A~}   any other key: cancel"
           (mapcar (lambda (e) (format nil "~A ~A" (car e) (cadr e))) *select-activities*)))
 
 (defun wm-begin-select (wm)
@@ -586,15 +586,27 @@ one, or is NIL when the activity cannot be started from the key."
               ((cadddr e) (funcall (cadddr e) wm))
               (t (setf (wm-message wm) (format nil "No ~A window is open" (cadr e))) nil))))))
 
+(defun wm-select-new-activity (wm char)
+  "Open a new window of the activity registered for CHAR, as c-SELECT did; returns the window, or NIL."
+  (let ((e (find (char-upcase char) *select-activities* :key #'car)))
+    (when e
+      (if (cadddr e)
+          (let* ((before (wm-windows wm)) (w (funcall (cadddr e) wm)))
+            (when (and w (member w before))
+              (setf (wm-message wm) (format nil "~A has only one window; selected it" (cadr e))))
+            w)
+          (progn (setf (wm-message wm) (format nil "A new ~A window cannot be made from the Select key" (cadr e))) nil)))))
+
 (defun wm-pending-key (wm key)
   (let ((what (wm-pending wm)) (c (key-code key)))
     (setf (wm-pending wm) nil (wm-message wm) nil)
     (case what
       (:quit (if (%quit-confirm-key-p key) (setf (wm-quit wm) t) (setf (wm-message wm) "Quit cancelled")))
-      (:select (if (and (integerp c) (< c 128) (zerop (logand (key-mods key) (logior +ctrl+ +meta+)))
-                        (find (char-upcase (code-char c)) *select-activities* :key #'car))
-                   (wm-select-activity wm (code-char c))
-                   (unless (eq c :f9) (setf (wm-message wm) "Select cancelled")))))
+      (:select (let ((e (and (integerp c) (< c 128) (zerop (logand (key-mods key) +meta+))
+                             (find (char-upcase (code-char c)) *select-activities* :key #'car))))
+                 (cond ((null e) (unless (eq c :f9) (setf (wm-message wm) "Select cancelled")))
+                       ((zerop (logand (key-mods key) +ctrl+)) (wm-select-activity wm (code-char c)))
+                       (t (wm-select-new-activity wm (code-char c)))))))
     (setf (wm-dirty wm) t)
     t))
 

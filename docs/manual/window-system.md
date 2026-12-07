@@ -16,6 +16,10 @@ colour themes and a Genera-style status line.
 
 F9 followed by a letter brings the most recent window of that kind to the front; if one is already selected
 it goes to the next one, and if there is none it opens one (the Inspector only opens with `:inspect`).
+F9 followed by Control and the letter always opens a new one, as Genera's c-SELECT did: F9 C-l starts another
+Listener and F9 C-e another Editor, each placed a little below and to the right of the last. Commands that show a
+file, such as going to a definition, still use the first Editor. A letter that a terminal sends as another
+key (C-i is Tab, C-m is Return, C-h is Backspace) cannot be used this way.
 `define-select-activity` registers more.
 
 A terminal does not report a modifier key pressed on its own, and sends the same codes for both Alt keys,
