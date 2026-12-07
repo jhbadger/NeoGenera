@@ -208,14 +208,7 @@ character before them.  BYTES holds the byte offset in LINE of the character sho
 
 (defun %paren-match-offsets (b)
   "Offsets of the two parentheses to highlight (or NIL)."
-  (let ((before (buf-char-before b)) (after (buf-char-after b)))
-    (cond ((and before (char= before #\)))
-           (let* ((s (buffer-string b)) (off (point-offset b)) (st (sexp-start-before s off)))
-             (and st (char= (char s st) #\() (list st (- off 1)))))
-          ((and after (char= after #\())
-           (let* ((s (buffer-string b)) (off (point-offset b)) (e (sexp-end s off)))
-             (and e (list off (- e 1)))))
-          (t nil))))
+  (string-paren-match-offsets (buffer-string b) (point-offset b)))
 
 (defun %pos-in-region-p (b l c)
   (multiple-value-bind (l1 c1 l2 c2) (region-bounds b)

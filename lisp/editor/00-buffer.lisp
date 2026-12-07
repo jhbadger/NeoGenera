@@ -513,6 +513,17 @@ list of offsets of the unclosed open parens (innermost first)."
             (setq last k) (setq j e))))
       last)))
 
+(defun string-paren-match-offsets (s off)
+  "With the cursor at OFF in S: the offsets of the parenthesis just before it (a close) or just after it (an open)
+and of the one matching it, or NIL."
+  (cond ((and (> off 0) (<= off (length s)) (char= (char s (- off 1)) #\)))
+         (let ((st (sexp-start-before s off)))
+           (and st (char= (char s st) #\() (list st (- off 1)))))
+        ((and (< off (length s)) (char= (char s off) #\())
+         (let ((e (sexp-end s off)))
+           (and e (list off (- e 1)))))
+        (t nil)))
+
 (defun %list-start-column (b off)
   (let ((p (buf-pos-of-offset b off))) (display-col (buf-line b (car p)) (cdr p))))
 

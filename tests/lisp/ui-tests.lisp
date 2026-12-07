@@ -616,6 +616,33 @@
     (type-line wm "(+ 1 1)")
     (is (screen-has wm "=> 2"))))
 
+(deftest listener-highlights-matching-parenthesis
+  (multiple-value-bind (wm lw) (make-test-wm 24 80)
+    (flet ((hi-p (pos) (= (third (screen-cell (wm-screen wm) (car pos) (cdr pos))) (tc :link))))
+      (wm-feed wm "(list (+ 1 2) 3)")
+      (wm-draw wm)
+      (let* ((at (screen-find-text (wm-screen wm) "(list (+ 1 2) 3)"))
+             (open1 at) (close1 (cons (car at) (+ (cdr at) 15)))
+             (open2 (cons (car at) (+ (cdr at) 6))) (close2 (cons (car at) (+ (cdr at) 12))))
+        ;; after the last ")": it and the first "(" stand out
+        (is (hi-p open1)) (is (hi-p close1)) (is (not (hi-p open2))) (is (not (hi-p close2)))
+        ;; three left: after the inner ")"
+        (wm-feed wm (esc "[D")) (wm-feed wm (esc "[D")) (wm-feed wm (esc "[D"))
+        (wm-draw wm)
+        (is (hi-p open2)) (is (hi-p close2)) (is (not (hi-p open1)))
+        ;; on the inner "(" (drawn as the cursor): its match stands out
+        (setf (lw-cursor-pos lw) 6)
+        (wm-draw wm)
+        (is (hi-p close2)) (is (not (hi-p close1)))
+        ;; inside a symbol: nothing
+        (setf (lw-cursor-pos lw) 3)
+        (wm-draw wm)
+        (is (not (hi-p open1))) (is (not (hi-p open2)))
+        ;; an unbalanced list: nothing, and no error
+        (setf (lw-input lw) "(list (+ 1" (lw-cursor-pos lw) 0)
+        (wm-draw wm)
+        (is (not (hi-p open1)))))))
+
 (deftest select-key-control-letter-makes-a-new-window
   (multiple-value-bind (wm lw) (make-test-wm 30 100)
     (flet ((listeners () (count-if (lambda (w) (eq (class-of w) (find-class 'listener-window))) (wm-windows wm)))

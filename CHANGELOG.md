@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **The Listener highlights matching parentheses.** With the cursor just after a `)` or on a `(`, the input line shows the pair
+  the way the editor does, across continuation lines. The matching itself is now `string-paren-match-offsets`, shared by both.
+
 * **More than one Listener or Editor.** F9 then Control and a letter always opens a new window of that activity, as Genera's c-SELECT did:
   F9 C-l a second Listener ("Listener 2"), F9 C-e a second Editor. Plain F9 and the letter still selects the most recent one, then cycles.
   New `wm-select-new-activity` and `make-editor-window`; an activity whose window cannot be made from the key says so.

@@ -121,20 +121,30 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
 
 (defun %cursor-row-col (w iw)
   "Row and column of the input cursor within the input rows."
+  (%input-row-col w iw (lw-cursor-pos w)))
+
+(defun %input-row-col (w iw offset)
+  "Row and column of OFFSET in the input within the input rows."
   (let* ((prompt (%display-prompt w)) (text (%string-concat prompt (lw-input w)))
-         (target (+ (length prompt) (lw-cursor-pos w))) (start 0) (row 0))
+         (target (+ (length prompt) offset)) (start 0) (row 0))
     (loop
       (let* ((nl (%string-position-char text #\Newline start)) (line-end (or nl (length text))) (pos start))
         (loop
           (let ((end (min line-end (utf8-prefix-end text pos (max 1 iw)))))
             (when (and (>= target pos) (<= target end) (or (< target end) (>= end line-end)))
-              (return-from %cursor-row-col (values row (utf8-length (subseq text pos target)))))
+              (return-from %input-row-col (values row (utf8-length (subseq text pos target)))))
             (setq row (+ row 1))
             (setq pos end)
             (when (>= pos line-end) (return))))
         (if nl (setq start (+ nl 1)) (return))))
     (values row 0)))
 
+
+(defun %listener-paren-offsets (w)
+  "The offsets in W's input of the parenthesis at the cursor and its match, as the editor shows them; NIL when the
+input is not read as Lisp (a line mode such as :Forth, or an ACCEPT)."
+  (unless (or (lw-read-only w) (lw-accepts w) (assoc w *listener-line-modes*))
+    (ignore-errors (string-paren-match-offsets (lw-input w) (lw-cursor-pos w)))))
 
 (defgeneric window-word-wrap (window))
 (defmethod window-word-wrap ((w listener-window)) nil)
@@ -170,8 +180,15 @@ returns :EXIT to leave the mode.  Used by interactive tool-kit loops such as :Fo
                 (screen-draw-string screen (+ top r) ix line (tc :fg) (tc :bg) 0))
             (setq r (+ r 1))))
         (unless (lw-read-only w)
-          (multiple-value-bind (crow ccol) (%cursor-row-col w iw)
-            (let ((skip (max 0 (- (length in-rows) n-in))))
+          (let ((skip (max 0 (- (length in-rows) n-in))))
+            ;; the parenthesis at the cursor and its match stand out, as in the editor
+            (when focused
+              (dolist (off (%listener-paren-offsets w))
+                (multiple-value-bind (prow pcol) (%input-row-col w iw off)
+                  (when (and (>= (- prow skip) 0) (< (- prow skip) n-in) (< pcol iw))
+                    (screen-put screen (+ top (- prow skip)) (+ ix pcol) (char-code (char (lw-input w) off))
+                                (tc :sel-fg) (tc :link) (+ +bold+ (if (= -1 (tc :link)) +reverse+ 0)))))))
+            (multiple-value-bind (crow ccol) (%cursor-row-col w iw)
               (when focused (setf (window-cursor w) (cons (+ top (max 0 (- crow skip))) (+ ix (min ccol (max 0 (- iw 1)))))))))))
       (setf (window-content-height w) (+ nrows n-in) (window-scroll w) start))))
 

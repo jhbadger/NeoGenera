@@ -216,7 +216,9 @@ the window system the `accept`s simply ask one after the other.
 ## The Listener window
 
 Emacs-style editing keys work on the input line: Control-a/e/b/f/k/u/w/y, Meta-b/f, Up/Down or Meta-p/n for
-history. An unbalanced form continues on the next line. Page Up and Page Down scroll the output.
+history. An unbalanced form continues on the next line. As in the editor, when the cursor is just after a `)` or
+on a `(`, that parenthesis and the one matching it are highlighted (not in a line mode such as `:Forth`, or while
+a program waits for a line with `accept`). Page Up and Page Down scroll the output.
 
 ## The debugger
 
