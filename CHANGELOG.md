@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Transforms and identity rules** (phase S5 of `docs/design/symbolic.md`, plus a first use of the rewrite engine inside the algebra). `full-simplify` applies a rule list written with the S1 engine
+  (`*identity-rules*`: `exp(a) exp(b) = exp(a+b)`, `sin^2 + cos^2 = 1`, `1 - sin^2 = cos^2`, `cosh^2 - sinh^2 = 1`, parity of `sin`, `tan`, `cos`) to the expression as it is, expanded and over a common
+  denominator, and keeps the smallest; `wronskian` uses it, so the Wronskian of `sin` and `cos` is `-1`. New `laplace-transform` and `inverse-laplace-transform` (table, powers of `t` by differentiating in
+  `s`, partial fractions with damped trigonometric and hyperbolic terms), `z-transform` and `inverse-z-transform`, `generating-function`, and `fourier-transform` / `inverse-fourier-transform` for the
+  Gaussian, `exp(-a abs t)` and `1/(t^2 + a^2)` pairs in Mathematica's convention. Forward transforms are tested against numerical integration, generating functions against the series of the result.
+
 * **Equation solving** (phase S4 of `docs/design/symbolic.md`). `solve` returns the solutions of an equation or a system as alists: polynomials in one unknown by factoring over the integers and
   the quadratic formula (symbolic coefficients allowed), rational functions, inversion of `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `atan`, and systems through a new `groebner-basis` (Buchberger,
   lexicographic) solved from the last variable up, with free variables left as parameters; every solution is checked against the original equations, so roots introduced by squaring are dropped.

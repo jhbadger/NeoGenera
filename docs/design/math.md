@@ -18,6 +18,7 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `70-plot.lisp` | braille canvas and block-character plots, SVG writers, `show-plot` |
 | `80-symbolic.lisp` | simplifier, expansion, differentiation, integration, Taylor series, polynomial arithmetic |
 | `81-rewrite.lisp` | pattern matching and rewrite rules (see `symbolic.md`) |
+| `81-identities.lisp` | `full-simplify` and the identity rule list `*identity-rules*` |
 | `82-polynomial.lisp` | sparse multivariate polynomials, gcd, resultants, discriminants, `together`, `cancel` |
 | `83-factor.lisp` | `factor`, `factor-square-free`, `apart` (Hensel lifting, Zassenhaus, Kronecker substitution) |
 | `84-series.lisp` | `series`, `residue`: Laurent and Puiseux series with rational exponents |
@@ -28,6 +29,7 @@ and NaNs; `/` by zero still signals, `%sdiv` gives the IEEE result where a libra
 | `89-groebner.lisp` | `groebner-basis`, `eliminate` (Buchberger over the rationals, lexicographic order) |
 | `89-solve.lisp` | `solve`, `roots`, `find-root` |
 | `89-dsolve.lisp` | `dsolve`, `rsolve`, `recurrence-table` |
+| `91-transforms.lisp` | Laplace, Z and Fourier transforms and their inverses, `generating-function` |
 
 ## Design decisions
 

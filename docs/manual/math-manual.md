@@ -220,6 +220,27 @@ Vector calculus works on lists of expressions: [gradient](fn:gradient), [diverge
 and [hessian](fn:hessian) (lists of rows), and [wronskian](fn:wronskian). The elementary functions known to `simplify`, `differentiate` and `evaluate-expr` now include `atan`, `asin`, `acos`, `sinh`,
 `cosh`, `tanh` and `factorial`, and `sin`, `cos` and `tan` are exact at multiples of `pi/6` and `pi/4`.
 
+### Identities and transforms
+
+[simplify](fn:simplify) is purely algebraic. [full-simplify](fn:full-simplify) also applies identity rules written with the rewrite engine (the list `*identity-rules*`): `exp(a) exp(b) = exp(a+b)`,
+`sin^2 + cos^2 = 1`, `1 - sin^2 = cos^2`, `cosh^2 - sinh^2 = 1`, and the parity of `sin`, `tan` and `cos`. It tries the expression as it is, expanded and combined over a common denominator, and returns
+the smallest result; [wronskian](fn:wronskian) uses it, so the Wronskian of `sin` and `cos` is `-1`. Add rules by pushing `make-rule` objects onto `*identity-rules*`.
+
+[laplace-transform](fn:laplace-transform) handles sums of terms constant times `t^n` times `exp(a t)` times `sin`, `cos`, `sinh` or `cosh` of `b t` (powers of `t` by differentiating in `s`), and returns
+a rational function; [inverse-laplace-transform](fn:inverse-laplace-transform) takes a proper rational function of `s` with rational coefficients (partial fractions: exponentials times powers of `t` for
+linear factors, damped sines and cosines or hyperbolic functions for irreducible quadratics to the first power). [z-transform](fn:z-transform) and [inverse-z-transform](fn:inverse-z-transform) do the same for
+sequences `n^k r^n` times `sin` or `cos` of `b n` (a pole at 0 gives `(kronecker-delta n k)`), and [generating-function](fn:generating-function) is the Z transform with `z = 1/x`.
+[fourier-transform](fn:fourier-transform) and [inverse-fourier-transform](fn:inverse-fourier-transform) use Mathematica's convention `1/sqrt(2 pi) integral f(t) exp(i w t) dt` and know the Gaussian
+`exp(-a t^2)`, `exp(-a abs(t))` and `1/(t^2 + a^2)`, with `a` taken as positive. Anything else is an error.
+
+```
+(laplace-transform '(* t (exp (* -2 t))) 't 's)           ; 1/(s+2)^2, as (/ 1 (+ 4 (* 4 s) (expt s 2)))
+(inverse-laplace-transform '(/ (+ s 3) (+ (expt s 2) (* 2 s) 5)) 's 't)   ; e^-t (cos 2t + sin 2t)
+(generating-function '(expt n 2) 'n 'x)                    ; (x + x^2)/(1 - x)^3
+(fourier-transform '(exp (* -1 (expt t 2))) 't 'w)         ; exp(-w^2/4) / sqrt 2
+(full-simplify '(+ (expt (sin x) 2) (expt (cos x) 2)))      ; 1
+```
+
 ### Solving equations
 
 An equation is `(= lhs rhs)` or an expression taken to equal zero. [solve](fn:solve) returns a list of solutions, each an alist `((var . value) ...)`; none gives `nil`. With one unknown it factors

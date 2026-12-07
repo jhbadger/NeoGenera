@@ -2,7 +2,7 @@
 
 Status: design (2026-12-05). Phases S1 (the rewrite engine, `lisp/math/81-rewrite.lisp`), S2 (polynomials,
 `82-polynomial.lisp` and `83-factor.lisp`) and S3 (calculus: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`,
-`87-integrate.lisp`, `88-vector-calculus.lisp`) and S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) are implemented; S5 onward are planned.
+`87-integrate.lisp`, `88-vector-calculus.lisp`) S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) and S5 (transforms: `91-transforms.lisp`, plus the identity rules in `81-identities.lisp`) are implemented; S6 onward are planned.
 
 ## Motivation
 
@@ -204,6 +204,23 @@ Limits of S4. No cubic or quartic formulas (irreducible factors of degree 3 or m
 more than one inversion or have the unknown in several places are errors; Groebner bases use only lexicographic order and can be slow beyond a handful of variables; `dsolve` has no variable-coefficient
 equations of order 2 or more, no systems, no exact or Bernoulli equations; initial conditions at a point must be numbers. Solutions of ODEs use `c1`, `c2` as constants and are not simplified beyond `simplify`.
 
+## S5: identities and transforms (as built)
+
+Identity rules (`81-identities.lisp`). `simplify` is unchanged: it stays fast and purely algebraic, so nothing that worked before can move. `full-simplify` applies the rule list `*identity-rules*` (a list of
+`make-rule` objects, written with the S1 engine and flat-orderless patterns such as `(+ (expt (sin ?x) 2) (expt (cos ?x) 2) ??r) -> (+ 1 ??r)`) with `simplify` as the normaliser, to three candidates (the expression,
+its expansion, its `together`), and returns the smallest by tree size. Rules that only shrink an expression are safe in a fixed-point loop; direction-ambiguous identities (double angle, product to sum) are deliberately
+not included, because either direction can grow an expression. The rewrite engine therefore earns its place here: a new identity is one line.
+
+Transforms (`91-transforms.lisp`). Every forward transform decomposes each expanded term into `c * t^n * exp(a t) * f(b t)` (or the sequence analogue) and applies a table entry for the `n = 0` case, then
+gets powers of `t` from `L{t^n f} = (-1)^n d^n F / ds^n` and powers of `n` from `Z{n x} = -z dX/dz`. Results are put over a common denominator with `together`. The inverse Laplace and Z transforms use the
+`%apart-raw` data of S2 (so denominators must have rational coefficients): linear factors `1/(s-a)^m` give `t^(m-1)/(m-1)! e^(at)`, irreducible quadratics to the first power complete the square into
+`e^(-pt)(K1 cos wt + K2/w sin wt)` or the hyperbolic form; for Z the quotient `X/z` is expanded and `c/(z-a)^m` gives `c binomial(n, m-1) a^(n-m+1)`, a pole at zero a Kronecker delta.
+`generating-function` is the Z transform at `z = 1/x`. Fourier uses Mathematica's convention and a three-entry table of mutually dual pairs.
+
+Limits of S5. Repeated irreducible quadratic factors (`1/(s^2+1)^2`) are not supported by the inverse Laplace transform, nor complex poles by the inverse Z transform; no transforms of derivatives or
+convolutions, no Heaviside or delta input, no `t^(1/2)` or `1/t`, no Mellin or Hankel transforms; Fourier knows only three pairs (no time shift or scaling); no region of convergence is tracked, so a generating
+function is formal. Parameters in Gaussian-type Fourier entries are assumed positive.
+
 ## Later phases
 
 Each phase lists functions in the order to build them, and what must pass before moving on.
@@ -213,7 +230,7 @@ Each phase lists functions in the order to build them, and what must pass before
 | S2 (done) | Multivariate polynomials: `poly-coefficient`, `poly-coefficient-list`, `poly-exponent`, `poly-variables`; `factor`, `together`, `apart`, `cancel`, `collect-terms`, quotient / remainder / gcd, `poly-resultant`, `poly-discriminant` | S1 | `expand(factor(p)) = p` on random polynomials |
 | S3 (done) | Calculus: `limit`, general `series`, closed-form `symbolic-sum` / `symbolic-product`, rational and log / arctan integration, integration by parts, substitution, `gradient`, `divergence`, `curl`, `laplacian`, `jacobian`, `hessian`, `wronskian`, `residue` | S1, S2 | derivative of every integral equals the integrand numerically |
 | S4 (done) | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
-| S5 | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
+| S5 (done) | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
 | S6 | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
 | S7 | Optional: a Wolfram Language syntax reader, `(wl "Integrate[x^2, x]")` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax |
 
