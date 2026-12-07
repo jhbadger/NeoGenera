@@ -32,7 +32,7 @@ error; a failed notebook is still saved (with the error in the cell's result) bu
             (values nil msg))))))
 
 (define-command (run-notebook :documentation "Run all cells of a notebook file and export it: :run-notebook FILE [html|pdf]")
-    ((file string :prompt "Notebook file") (format word :default "html"))
+    ((file pathname :prompt "Notebook file") (format word :default "html"))
   (multiple-value-bind (ok info) (run-notebook file :export format)
     (declare (ignore info))
     (unless ok (format t "~&The notebook did not run to the end.~%"))))

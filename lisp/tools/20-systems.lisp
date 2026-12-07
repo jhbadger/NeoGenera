@@ -229,6 +229,6 @@ Background processes cannot be saved, so none may be running; open files and the
   (let ((file (make-patch name description)))
     (format t "~&Patch file ~A~%" (namestring file))
     (when (and (boundp '*wm*) *wm* (fboundp 'open-editor)) (funcall 'open-editor *wm* :file (namestring file)))))
-(define-command (save-world :documentation "Save the running world as an image file") ((path string :prompt "Image file"))
+(define-command (save-world :documentation "Save the running world as an image file") ((path pathname :prompt "Image file"))
   (multiple-value-bind (file size) (save-world path)
     (format t "~&Saved ~A (~:D bytes).  Start it with: bin/neogenera -i ~A~%" (namestring file) (or size 0) (namestring file))))

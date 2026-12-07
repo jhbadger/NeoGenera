@@ -224,7 +224,7 @@ cell's options hide are left out, as in the HTML."
           (t (error "~A is not a format: use html, pdf or one of ~{~A~^, ~}" format (mapcar #'car *notebook-language-info*))))))
 
 (define-command (export-notebook :documentation "Export a notebook: :export-notebook FILE html, pdf, or a language (lisp, c, ...) to tangle")
-    ((file string :prompt "Notebook file") (format word :default "html"))
+    ((file pathname :prompt "Notebook file") (format word :default "html"))
   (let ((out (export-notebook (read-notebook file) file format)))
     (format t "~&Wrote ~A~%" out)))
 

@@ -105,10 +105,10 @@ modules are defined when that file is loaded (immediately with LOAD).  Returns t
                  (error (e) (format t "~A~%" e) nil))))
     (when names (format t "~{~A~^, ~} compiled~%" names))))
 
-(define-command (compile-oberon-file :documentation "Compile an Oberon file into the running world") ((path string :prompt "Oberon file"))
+(define-command (compile-oberon-file :documentation "Compile an Oberon file into the running world") ((path pathname :prompt "Oberon file"))
   (%oberon-compile-file-command path))
 
-(define-command (compile-oberon :documentation "Compile an Oberon file into the running world") ((path string :prompt "Oberon file"))
+(define-command (compile-oberon :documentation "Compile an Oberon file into the running world") ((path pathname :prompt "Oberon file"))
   (%oberon-compile-file-command path))
 
 (define-command (show-oberon-modules :documentation "List the compiled Oberon modules, with their commands") ()

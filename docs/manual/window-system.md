@@ -180,14 +180,19 @@ Programs ask for typed input with `accept`:
 In the window Listener the prompt replaces the Listener's prompt: `How many (an integer):`. Type the answer
 and press Return, or click a presentation that fits: an integer printed earlier, for example. Text of the wrong
 type is reported, and you are asked again. Return on an empty line takes the default, Tab completes the names
-of members, packages and symbols, and C-g on an empty line gives up the evaluation. Outside the window system
+of members, packages, symbols and files, and C-g on an empty line gives up the evaluation. Outside the window system
 `accept` reads a line.
 
 The types are classes and type names such as `integer`, `string`, `symbol`, `keyword`, `character`,
 `package`, `number` and `function`, as well as presentation types like `frame`. There are also `boolean`
 (yes or no), `expression` (any form, not evaluated) and `pathname`, and the compound types `(integer 1 10)`,
 `(member a b c)`, `(or integer string)`, `(sequence integer)` (separated by commas) and `(null-or-type type)`.
-`define-command` arguments can have any of these types.
+`define-command` arguments can have any of these types, and Tab completes a command's argument by its type,
+whether it is typed after the command name or in answer to the command's prompt: a `pathname` argument completes
+file names (`~/` included). A `pathname` argument is the rest of the line when it is the command's last one, so a
+file name can have spaces; otherwise it is one word, or a string in double quotes. `:completion` in an argument's
+spec completes it another way: a presentation type, or a function of the text typed so far that returns the
+completions (`:Edit` completes both file names and symbols).
 
 A presentation that is not of the type can still answer if a **translator** turns it into one. A backtrace frame
 can answer for a symbol (its function's name), a condition for a string (its message), and a process for a

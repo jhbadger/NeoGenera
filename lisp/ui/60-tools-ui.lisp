@@ -249,7 +249,13 @@
 (defun %resolve-symbol-arg (text)
   (or (%find-symbol-named text) (error "No symbol named ~A" text)))
 
-(define-command (edit :documentation "Edit a file or the definition of a function") ((target word :prompt "File or function"))
+(defun file-or-symbol-completions (prefix)
+  "For :Edit: file names, and, unless PREFIX looks like a file name, the names of symbols too."
+  (if (or (= (length prefix) 0) (find #\/ prefix) (find #\. prefix) (char= (char prefix 0) #\~))
+      (%home-relative-file-completions prefix)
+      (sort (union (%home-relative-file-completions prefix) (complete-symbol-names prefix) :test #'string=) #'string<)))
+
+(define-command (edit :documentation "Edit a file or the definition of a function") ((target word :prompt "File or function" :completion file-or-symbol-completions))
   (let ((sym (unless (probe-file target) (ignore-errors (%find-symbol-named target))))
         (path-like (or (find #\. target) (find #\/ target))))
     (cond ((probe-file target) (open-editor *wm* :file target))

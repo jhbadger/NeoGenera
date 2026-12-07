@@ -259,6 +259,6 @@ table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.2em .6em;tex
         (setq files (cons (write-pdf (%string-concat dir "/manual.pdf") lines) files))))
     (nreverse files)))
 
-(define-command (export-docs :documentation "Write the documentation as HTML and PDF to a directory") ((dir string :prompt "Directory"))
+(define-command (export-docs :documentation "Write the documentation as HTML and PDF to a directory") ((dir pathname :prompt "Directory"))
   (let ((files (export-documentation dir)))
     (format t "~&Wrote ~D files to ~A~%" (length files) dir)))

@@ -388,10 +388,10 @@ function of the list of step descriptions returning true to proceed.  Returns th
     ((path word :prompt "Database pathname") (name word :prompt "New schema name"))
   (st-set-schema-name path (read-from-string name)) (format t "Done.~%"))
 
-(define-command (dump-database :documentation "Dump a Statice database to a host file") ((path word :prompt "Database pathname") (file string :prompt "Dump file"))
+(define-command (dump-database :documentation "Dump a Statice database to a host file") ((path word :prompt "Database pathname") (file pathname :prompt "Dump file"))
   (format t "Dumped ~D entities.~%" (st-dump-database path file)))
 
-(define-command (load-database :documentation "Create a Statice database from a dump file") ((file string :prompt "Dump file") (path word :prompt "Database pathname"))
+(define-command (load-database :documentation "Create a Statice database from a dump file") ((file pathname :prompt "Dump file") (path word :prompt "Database pathname"))
   (st-load-database file path) (format t "Loaded ~A.~%" path))
 
 (define-command (copy-statice-database :documentation "Copy a Statice database") ((from word :prompt "From pathname") (to word :prompt "To pathname"))

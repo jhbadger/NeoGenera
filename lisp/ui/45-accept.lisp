@@ -156,7 +156,7 @@ for the object itself or the documentation of the translator used."
         (package (starting (mapcar (lambda (p) (string-downcase (package-name p))) (list-all-packages))))
         ((symbol function) (complete-symbol-names prefix))
         (keyword (starting (mapcar (lambda (s) (string-downcase (symbol-name s))) (%package-symbols (find-package "KEYWORD") nil))))
-        (pathname (and (fboundp 'file-completions) (funcall 'file-completions prefix)))
+        (pathname (%home-relative-file-completions prefix))
         (or (let ((acc nil)) (dolist (ty args) (setq acc (union acc (accept-completions ty prefix) :test #'string=))) (sort acc #'string<)))
         (null-or-type (accept-completions (car args) prefix))
         (t nil)))))

@@ -112,10 +112,10 @@
   (handler-case (progn (forth-load-file path) (format t "~A loaded~%" path))
     (error (e) (format t "~&Error: ~A~%" e))))
 
-(define-command (load-forth-file :documentation "Load a Forth source file into the Forth system") ((path string :prompt "Forth file"))
+(define-command (load-forth-file :documentation "Load a Forth source file into the Forth system") ((path pathname :prompt "Forth file"))
   (%forth-load-file-command path))
 
-(define-command (compile-forth-file :documentation "Load a Forth source file into the Forth system") ((path string :prompt "Forth file"))
+(define-command (compile-forth-file :documentation "Load a Forth source file into the Forth system") ((path pathname :prompt "Forth file"))
   (%forth-load-file-command path))
 
 (define-command (show-forth-stack :documentation "Show the Forth data and floating-point stacks") ()

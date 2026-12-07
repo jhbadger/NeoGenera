@@ -616,6 +616,39 @@
     (type-line wm "(+ 1 1)")
     (is (screen-has wm "=> 2"))))
 
+(deftest command-file-name-arguments
+  ;; a PATHNAME argument: the rest of the line when last, else one word or a quoted string
+  (is-equal '("a b.md" "") (multiple-value-list (%parse-arg 'pathname "a b.md" t)))
+  (is-equal '("a" "b.md") (multiple-value-list (%parse-arg 'pathname "a b.md")))
+  (is-equal "a b.md" (values (%parse-arg 'pathname "\"a b.md\" pdf")))
+  (let ((home (getenv "HOME")))
+    (when home (is-equal (%string-concat home "/x.md") (values (%parse-arg 'pathname "~/x.md" t))))))
+
+(deftest tab-completes-file-name-arguments
+  (let ((dir "/tmp/ng-complete-test/"))
+    (ensure-directories-exist (%string-concat dir "sub dir/"))
+    (dolist (f '("alpha.pas" "alphabet.pas" "beta.md")) (with-open-file (o (%string-concat dir f) :direction :output :if-exists :supersede) (write-line "x" o)))
+    (multiple-value-bind (wm lw) (make-test-wm 24 100)
+      (flet ((tab (text &optional pending)
+               (setf (lw-pending lw) (and pending (execute-command-line pending)))
+               (setf (lw-input lw) text (lw-cursor-pos lw) (length text))
+               (wm-feed wm (string (code-char 9)))
+               (lw-input lw)))
+        (is-equal (%string-concat ":compile pascal " dir "alpha") (tab (%string-concat ":compile pascal " dir "al")))
+        (is-equal (%string-concat ":compile pascal " dir "alphabet.pas") (tab (%string-concat ":compile pascal " dir "alphab")))
+        ;; the second argument of a command, after a word
+        (is-equal (%string-concat ":dump database x:>y " dir "beta.md") (tab (%string-concat ":dump database x:>y " dir "b")))
+        ;; the first of two, quoted because of a space
+        (is-equal (%string-concat ":load database \"" dir "sub dir/") (tab (%string-concat ":load database \"" dir "su")))
+        ;; :Edit completes file names, and symbols when the text does not look like a file name
+        (is-equal (%string-concat ":edit " dir "beta.md") (tab (%string-concat ":edit " dir "be")))
+        (is-equal ":edit with-open-file" (tab ":edit with-open-fi"))
+        ;; command words still come first; a word or expression argument is completed as a symbol
+        (is-equal ":compile pascal FILE" (tab ":compile pascal fi"))
+        ;; answering a command's prompt for a file
+        (is-equal (%string-concat dir "beta.md") (tab (%string-concat dir "be") "compile pascal"))
+        (setf (lw-pending lw) nil)))))
+
 (deftest listener-highlights-matching-parenthesis
   (multiple-value-bind (wm lw) (make-test-wm 24 80)
     (flet ((hi-p (pos) (= (third (screen-cell (wm-screen wm) (car pos) (cdr pos))) (tc :link))))

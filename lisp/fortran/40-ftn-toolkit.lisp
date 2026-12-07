@@ -433,10 +433,10 @@ leading words; a Boolean option with no value means yes."
                  (error (e) (format t "~A~%" e) nil))))
     (when names (format t "~{~A~^, ~} compiled~%" (mapcar (lambda (n) (string-downcase (symbol-name n))) names)))))
 
-(define-command (compile-fortran-file :documentation "Compile a FORTRAN file into the running world") ((path string :prompt "FORTRAN file"))
+(define-command (compile-fortran-file :documentation "Compile a FORTRAN file into the running world") ((path pathname :prompt "FORTRAN file"))
   (%f77-compile-file-command path))
 
-(define-command (compile-fortran :documentation "Compile a FORTRAN file into the running world") ((path string :prompt "FORTRAN file"))
+(define-command (compile-fortran :documentation "Compile a FORTRAN file into the running world") ((path pathname :prompt "FORTRAN file"))
   (%f77-compile-file-command path))
 
 (define-command (show-fortran-programs :documentation "List the compiled FORTRAN main programs") ()

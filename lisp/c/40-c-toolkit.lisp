@@ -205,11 +205,11 @@ that file is loaded (immediately with LOAD).  Returns the output file's name."
       (when (cwarning-warning w) (format t "~A: line ~D: warning: ~A~%" (cwarning-source w) (cwarning-line w) (cwarning-message w))))
     (when names (format t "~{~A~^, ~} compiled~%" (mapcar #'symbol-name names)))))
 
-(define-command (compile-c-file :documentation "Compile a C file into the running world") ((path string :prompt "C file"))
+(define-command (compile-c-file :documentation "Compile a C file into the running world") ((path pathname :prompt "C file"))
   (%c-compile-file-command path))
 
 ;;; :Compile C test.c -- the shorter spelling
-(define-command (compile-c :documentation "Compile a C file into the running world") ((path string :prompt "C file"))
+(define-command (compile-c :documentation "Compile a C file into the running world") ((path pathname :prompt "C file"))
   (%c-compile-file-command path))
 
 (define-command (show-c-functions :documentation "List the C functions compiled into C-USER") ()

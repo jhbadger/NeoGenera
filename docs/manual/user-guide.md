@@ -34,8 +34,8 @@ opens it in the editor and `:init-file load` runs it again. To skip it, set `NG_
 ## The Listener
 
 Type a form and press Return; an unbalanced form continues on the next line. The value is printed after `=>`.
-`*`, `**` and `***` hold the last three values. Press Tab to complete symbols and commands, Up and Down to
-recall earlier input.
+`*`, `**` and `***` hold the last three values. Press Tab to complete symbols and commands, and file names for a
+command that takes one (`:Compile Pascal ~/src/li` Tab), Up and Down to recall earlier input.
 
 Lines that start with a colon are *commands*. They can be abbreviated word by word:
 

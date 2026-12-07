@@ -384,13 +384,13 @@ list of Lisp values to be unified (as terms) with the arguments in turn."
     (pl-error (c) (format t "ERROR: ~A~%" (pl-error-message (pl-error-ball c))))
     (pl-halt () (format t "% halt~%"))))
 
-(define-command (consult-prolog :documentation "Load a Prolog file into the Prolog database") ((path string :prompt "Prolog file"))
+(define-command (consult-prolog :documentation "Load a Prolog file into the Prolog database") ((path pathname :prompt "Prolog file"))
   (%pl-report-consult path))
 
-(define-command (compile-prolog :documentation "Load a Prolog file into the Prolog database") ((path string :prompt "Prolog file"))
+(define-command (compile-prolog :documentation "Load a Prolog file into the Prolog database") ((path pathname :prompt "Prolog file"))
   (%pl-report-consult path))
 
-(define-command (load-prolog :documentation "Load a Prolog file into the Prolog database") ((path string :prompt "Prolog file"))
+(define-command (load-prolog :documentation "Load a Prolog file into the Prolog database") ((path pathname :prompt "Prolog file"))
   (%pl-report-consult path))
 
 (define-command (prolog :documentation "Enter the Prolog top level: type goals ending with a full stop; ; asks for the next answer; halt. returns")

@@ -971,7 +971,7 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
 ;;; ---- the command and the activity key ---------------------------------------------------------------------------
 
 (define-command (notebook :documentation "Open a notebook window: :notebook FILE reads (or starts) the Markdown notebook FILE")
-    ((file string :default ""))
+    ((file pathname :prompt "Notebook file" :default ""))
   (if *wm*
       (open-notebook *wm* (if (string= file "") nil file))
       (format t "~&Notebooks need the window system~%")))

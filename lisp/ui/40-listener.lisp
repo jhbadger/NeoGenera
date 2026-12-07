@@ -346,6 +346,10 @@ input is not read as Lisp (a line mode such as :Forth, or an ACCEPT)."
   (let* ((in (lw-input w)) (pos (lw-cursor-pos w)) (before (subseq in 0 pos)) (out (lw-stream w)))
     (cond
       ((lw-accepts w) (%apply-completion w (accept-completions (as-type (car (lw-accepts w))) before) 0 pos out))
+      ;; answering a command's prompt for an argument
+      ((and (lw-pending w) (not (assoc w *listener-line-modes*)))
+       (multiple-value-bind (cands start) (complete-argument (cadddr (lw-pending w)) before)
+         (if cands (%apply-completion w cands start pos out) (%complete-symbol w before pos out))))
       ((and (> (length before) 0) (char= (char before 0) #\:) (not (%string-position-char before #\Space 0)))
        (let* ((word (string-upcase (subseq before 1))) (cands (complete-command-words (list word))))
          (%apply-completion w cands 1 (length before) out)))
@@ -356,7 +360,13 @@ input is not read as Lisp (a line mode such as :Forth, or an ACCEPT)."
               (cands (complete-command-words (mapcar #'string-upcase tokens))))
          (if cands
              (%apply-completion w cands (- pos (length (car (last tokens)))) pos out)
-             (%complete-symbol w before pos out))))
+             ;; an argument: complete it by its type (file names for a pathname)
+             (let* ((hit (%command-at (subseq before 1)))
+                    (args (and hit (< (cdr hit) (length tokens)) (%rest-after-tokens (subseq before 1) (cdr hit)))))
+               (multiple-value-bind (acands start) (and args (complete-argument (cmd-args (car hit)) args))
+                 (if acands
+                     (%apply-completion w acands (- pos (- (length args) start)) pos out)
+                     (%complete-symbol w before pos out)))))))
       (t (%complete-symbol w before pos out)))))
 
 (defun %complete-symbol (w before pos out)

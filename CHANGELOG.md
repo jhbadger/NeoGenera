@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Tab completes file names in commands.** A command argument of type `pathname` completes file names with Tab, typed after the
+  command (`:Compile Pascal ~/src/li`) or in answer to its prompt; `:completion` in an argument spec gives another type or function.
+  The commands that take a file now declare `pathname` (the language toolkits' compile and load commands, `:Save World`, `:Files`,
+  `:Export Docs`, `:Notebook`, the notebook export commands, the Statice dump commands, the ZIL commands); `:Edit` completes files and symbols.
+  A `pathname` argument is the rest of the line when last (spaces allowed), else one word or a quoted string, so a file can now be
+  followed by another argument without quotes (`:Export Notebook notes.md pdf`). `~/` is expanded.
+
 * **The Listener highlights matching parentheses.** With the cursor just after a `)` or on a `(`, the input line shows the pair
   the way the editor does, across continuation lines. The matching itself is now `string-paren-match-offsets`, shared by both.
 

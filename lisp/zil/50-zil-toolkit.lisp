@@ -222,12 +222,12 @@ RESTORE ask for a file name."
           (length (zmachine-routines m)) (zmachine-object-count m) (length (zmachine-initial-mem m))))
 
 (define-command (compile-zil-game :documentation "Compile a ZIL game (its main .zil file); :Play ZIL Game then plays it")
-    ((path string :prompt "ZIL file"))
+    ((path pathname :prompt "ZIL file"))
   (%with-zil-errors
     (let ((m (zil-compile-file path))) (setq *zil-last-game* m) (%zil-describe-game m))))
 
 (define-command (play-zil-game :documentation "Play a ZIL game: a .zil file, or (with no file) the one compiled last")
-    ((path string :prompt "ZIL file" :default ""))
+    ((path pathname :prompt "ZIL file" :default ""))
   (%with-zil-errors
     (let ((m (if (string= (string-trim '(#\Space #\Tab #\Newline #\Return) path) "")
                  (or *zil-last-game* (progn (format t "No ZIL game has been compiled.~%") nil))

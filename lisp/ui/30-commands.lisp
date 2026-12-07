@@ -3,7 +3,8 @@
 ;;;; Commands are typed as ":Show Packages" or abbreviated (any unique prefix of
 ;;;; each word).  DEFINE-COMMAND declares typed arguments; missing arguments are
 ;;;; prompted for by the Listener.  Argument types: SYMBOL, STRING, INTEGER,
-;;;; PACKAGE, EXPRESSION, WORD.  Lines that do not start with ":" are Lisp forms.
+;;;; PACKAGE, EXPRESSION, WORD, PATHNAME (or any presentation type).  Lines that do
+;;;; not start with ":" are Lisp forms.
 
 (in-package :cl)
 
@@ -19,10 +20,13 @@
     name))
 
 (defmacro define-command ((name &key (documentation "")) args &body body)
-  "ARGS: list of (var type &key default prompt).  The body runs with output going to the Listener."
+  "ARGS: list of (var type &key default prompt completion).  The body runs with output going to the Listener.
+Tab completes an argument by its type (a PATHNAME argument completes file names), or by COMPLETION: a presentation
+type, or a function of the text typed so far that returns the completions."
   `(%register-command ',name
                       (list ,@(mapcar (lambda (a) `(list ',(car a) ',(cadr a) ,(if (getf (cddr a) :default) `(lambda () ,(getf (cddr a) :default)) nil)
-                                                         ,(or (getf (cddr a) :prompt) (string-capitalize (symbol-name (car a))))))
+                                                         ,(or (getf (cddr a) :prompt) (string-capitalize (symbol-name (car a))))
+                                                         ',(getf (cddr a) :completion)))
                                       args))
                       ,documentation
                       (lambda ,(mapcar #'car args) ,@body)))
@@ -56,8 +60,9 @@
       (setq k (+ k 1)))
     (subseq text i)))
 
-(defun %parse-arg (type text)
-  "Parse one argument of TYPE from TEXT.  Returns (values value rest) or :missing."
+(defun %parse-arg (type text &optional lastp)
+  "Parse one argument of TYPE from TEXT.  Returns (values value rest) or :missing.  LASTP: it is the command's last
+argument, so a PATHNAME takes the rest of the line (a file name may have spaces)."
   (let ((text (string-left-trim " " text)))
     (if (= (length text) 0)
         :missing
@@ -74,6 +79,11 @@
                       (multiple-value-bind (obj pos) (%read-from-string text 0) (values obj (subseq text pos)))
                       (values (string-trim " " text) "")))
           (word (let ((toks (%split-tokens text))) (values (car toks) (%rest-after-tokens text 1))))
+          ;; a file name: quoted, the rest of the line when it is the last argument, or else one word
+          (pathname (cond ((char= (char text 0) #\")
+                           (multiple-value-bind (obj pos) (%read-from-string text 0) (values (accept-from-string 'pathname obj) (subseq text pos))))
+                          (lastp (values (accept-from-string 'pathname text) ""))
+                          (t (values (accept-from-string 'pathname (%first-token text)) (%rest-after-tokens text 1)))))
           ;; any other presentation type: one word, parsed as ACCEPT would (a sequence takes the rest of the line)
           (t (if (and (consp type) (eq (car type) 'sequence))
                  (values (accept-from-string type text) "")
@@ -105,7 +115,7 @@ argument is missing, or signals an error for unknown/ambiguous commands."
   (if (null specs)
       (progn (apply (cmd-fn c) (reverse done)) (list :done))
       (let* ((spec (car specs)) (type (cadr spec)))
-        (multiple-value-bind (val more) (%parse-arg type rest)
+        (multiple-value-bind (val more) (%parse-arg type rest (null (cdr specs)))
           (cond ((eq val :missing)
                  (if (caddr spec)
                      (%collect-args c (cons (funcall (caddr spec)) done) (cdr specs) rest)
@@ -122,7 +132,7 @@ argument is missing, or signals an error for unknown/ambiguous commands."
   "PENDING is the (:prompt ...) list; TEXT is the user's answer for the first missing argument."
   (destructuring-bind (c done specs rest) (cdr pending)
     (declare (ignore rest))
-    (multiple-value-bind (val more) (%parse-arg (cadr (car specs)) text)
+    (multiple-value-bind (val more) (%parse-arg (cadr (car specs)) text (null (cdr specs)))
       (if (eq val :missing)
           pending
           (%collect-args c (cons val done) (cdr specs) more)))))
@@ -161,12 +171,62 @@ argument is missing, or signals an error for unknown/ambiguous commands."
       (dolist (u (package-use-list *package*)) (scan u t)))
     (sort acc #'string<)))
 
+(defun %arg-at-end (specs text)
+  "The argument being typed at the end of TEXT, the arguments for SPECS: (values spec its-text), or NIL.  Parses as
+the command will, so a quoted argument or an expression may contain spaces."
+  (loop
+    (when (null specs) (return nil))
+    (let* ((spec (car specs)) (lastp (null (cdr specs))) (trimmed (string-left-trim " " text))
+           (ends-in-space (and (> (length text) 0) (char= (char text (- (length text) 1)) #\Space))))
+      (when (or lastp (= (length trimmed) 0)) (return (values spec trimmed)))
+      (multiple-value-bind (val more) (handler-case (%parse-arg (cadr spec) trimmed nil) (error () :missing))
+        (cond ((or (null more) (eq val :missing)) (return (values spec trimmed)))      ; incomplete: still being typed
+              ((and (= (length more) 0) (not ends-in-space)) (return (values spec trimmed)))
+              (t (setq specs (cdr specs) text more)))))))
+
+(defun %command-at (text)
+  "The command TEXT (after the colon) names, with how many of its words were typed; NIL unless it names exactly one."
+  (let* ((hits (find-commands (mapcar #'string-upcase (%split-tokens text))))
+         (maxn (and hits (reduce #'max (mapcar #'cdr hits))))
+         (best (remove-if-not (lambda (h) (= (cdr h) maxn)) hits)))
+    (and best (every (lambda (h) (eq (car h) (car (car best)))) best) (car best))))
+
+(defun %home-relative-file-completions (prefix)
+  "FILE-COMPLETIONS, also for a PREFIX that starts with ~/."
+  (let ((home (getenv "HOME")))
+    (cond ((not (fboundp 'file-completions)) nil)
+          ((and home (>= (length prefix) 2) (string= (subseq prefix 0 2) "~/"))
+           (let ((h (string-right-trim "/" home)))
+             (mapcar (lambda (c) (if (and (>= (length c) (length h)) (string= (subseq c 0 (length h)) h)) (%string-concat "~" (subseq c (length h))) c))
+                     (funcall 'file-completions (%string-concat h (subseq prefix 1))))))
+          (t (funcall 'file-completions prefix)))))
+
+(defun argument-completions (spec prefix)
+  "Completions of PREFIX for the command argument SPEC: by its :COMPLETION, else by its type."
+  (let ((how (or (nth 4 spec) (cadr spec))))
+    (if (and (symbolp how) (fboundp how) (not (member how '(symbol string word expression integer package pathname))))
+        (funcall how prefix)
+        (case how
+          ((word string expression integer) nil)
+          (pathname (%home-relative-file-completions prefix))
+          (t (accept-completions how prefix))))))
+
+(defun complete-argument (specs text)
+  "For a command argument being typed at the end of TEXT (the arguments for SPECS): (values completions start), START
+being where in TEXT the text they replace begins; NIL when that argument has no completions."
+  (multiple-value-bind (spec arg) (%arg-at-end specs text)
+    (when spec
+      (let* ((quoted (and (> (length arg) 0) (char= (char arg 0) #\")))
+             (prefix (if quoted (subseq arg 1) arg))
+             (cands (argument-completions spec prefix)))
+        (and cands (values cands (- (length text) (length prefix))))))))
+
 ;;; ---- built-in commands -------------------------------------------------------------------------------------
 
 (define-command (help :documentation "Show help about the Listener and its commands") ()
   (format t "~&NeoGenera Listener~%")
   (format t "  Type Lisp forms, or commands starting with a colon (abbreviations work: :sh pack).~%")
-  (format t "  Tab completes commands and symbols.  Up/Down browse history.  C-l clears the screen.~%")
+  (format t "  Tab completes commands, symbols and file names.  Up/Down browse history.  C-l clears the screen.~%")
   (format t "  Results are mouse-sensitive: left click = default action, middle = copy to input, right = menu.~%")
   (format t "  Window keys: F6 next window, F7 re-tile, F8 theme, F9 select (then L E P D I S), F10 quit (asks first).  Drag title bars to move, the corner to resize; the boxes left of a title zoom.~%")
   (format t "~&Documentation:~%")

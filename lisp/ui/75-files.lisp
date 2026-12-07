@@ -235,7 +235,7 @@
 (defmethod window-scroll-by ((w file-browser-window) n)
   (setf (fb-sel w) (max 0 (min (max 0 (- (length (fb-entries w)) 1)) (- (fb-sel w) n)))))
 
-(define-command (files :documentation "Open the file browser") ((dir string :prompt "Directory" :default (namestring (truename "."))))
+(define-command (files :documentation "Open the file browser") ((dir pathname :prompt "Directory" :default (namestring (truename "."))))
   (open-file-browser *wm* dir))
 
 (define-select-activity #\F "Files" (lambda (w) (typep w 'file-browser-window)) (lambda (wm) (open-file-browser wm)))
