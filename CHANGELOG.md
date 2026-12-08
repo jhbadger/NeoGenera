@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* **Genera editor and screen features.** `M-x edit-buffers` lists the buffers and lets you flag them to be saved or killed and carry out the flags in one go. Evaluating Lisp from an editor buffer now keeps the compiler's warnings (calls of undefined functions, references to unbound variables, settled again by later definitions): `M-x edit-compiler-warnings` (`C-c C-w`) visits them, `list-compiler-warnings` lists them; the compiler collects such notes only when `*compiler-notes*` is bound to a list. `:save-layout`, `:restore-layout`, `:layouts` and `:forget-layout` keep the arrangement of the windows between sessions. The who-line shows heap-fill and GC-time gauges (`wholine` setting). The Pascal `edit-compiler-warnings` command now defers to the Lisp one in other buffers. The tests write their temporary files under names unique to each run, so parallel runs and leftover directories no longer collide.
+
 * **3-D graphs.** New `graph-function3d` (a surface z = f(x, y)), `graph-surface` (a surface from a matrix of heights), `graph-scatter3d`, `graph-line3d` and `graph-pca3d` (the scores of three principal components,
   coloured by group with the PERMANOVA p-value, as `graph-pca` does), in `lisp/math/79-graph3d.lisp`. They return graphs like the other `graph-*` plots (a picture where the terminal shows images, a braille projection
   elsewhere, saved with `write-png-file`). Each is one static view, from the front right and a little above by default (`*graph3d-default-view*`); `:rotate-x`, `:rotate-y` and `:rotate-z` turn the data about

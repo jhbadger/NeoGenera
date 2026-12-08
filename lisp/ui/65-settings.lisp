@@ -220,6 +220,11 @@ other entries of an existing file are kept.  Returns PATH."
   :get (lambda () (if (and *wm* (not (eq (wm-layout *wm*) :overlap))) (wm-layout *wm*) *tile-mode*))
   :set (lambda (v) (setq *tile-mode* v) (when *wm* (wm-tile *wm* v))))
 
+(define-setting :wholine :choice "Show heap and garbage-collector gauges in the who-line (the bottom line): on or off."
+  :default :on :choices '(:on :off)
+  :get (lambda () *wholine-gauges*)
+  :set (lambda (v) (setq *wholine-gauges* v) (when *wm* (setf (wm-dirty *wm*) t))))
+
 (define-setting :kitty-keys :choice "Ask the terminal for the kitty keyboard protocol, so Shift-, Ctrl- and Meta-Return are distinct keys (kitty, Ghostty, WezTerm, iTerm2)."
   :default :off :choices '(:off :on)
   :get (lambda () *kitty-keys-preference*)

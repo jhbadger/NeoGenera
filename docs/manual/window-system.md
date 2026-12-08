@@ -259,6 +259,18 @@ unreadable or invalid is skipped. It is only written when you save. Once it exis
 documentation bookmarks are refreshed in it each time you quit; turn `save-history` off to stop keeping the
 history. Command history can contain anything you typed, so check who can read your home directory.
 
+## Window layouts and the who-line
+
+`:save-layout NAME` remembers where every window is, how big it is, which is in front and how the windows are tiled.
+`:restore-layout NAME` puts the windows that are open now back as that layout had them: windows are matched by kind and
+title, a window the layout names that is not open is reported rather than created, and windows the layout does not
+mention are left alone. `:layouts` lists the saved layouts and `:forget-layout NAME` removes one. Layouts are kept in
+`layouts.lisp` beside the settings file (`~/.neogenera/` or `$NEOGENERA_HOME`), so they last from one session to the next.
+
+The bottom line (the who-line) shows the time, user, package and the number of processes, and, when there is room, two
+gauges: `Heap [###.....] 12.3M` is how full the old generation is and its size, and `GC 2%` is the share of recent time
+spent collecting garbage (`:show-gc-status` has the details). The `wholine` setting turns the gauges `off`.
+
 ## Colours and terminals
 
 The output uses truecolor when the terminal supports it, 256 colours otherwise, and plain attributes in the

@@ -107,6 +107,7 @@ can run with `M-x`.
 | `C-x C-s` | save; the first save in a session keeps a numbered backup `file.~1~` (the last three are kept) |
 | `C-x C-w` | save as |
 | `C-x b` `C-x k` `C-x C-b` | switch, kill and list buffers |
+| `M-x edit-buffers` | the buffers as a list you act on, as in Genera: `RET` select, `s` flag to save, `k` flag to kill, `u` unflag, `~` say it is unmodified, `x` do what the flags say (killing a modified buffer asks first), `g` refresh, `q` leave |
 | `C-x d` | Dired, the directory editor: `n p` move, `RET` open, `d` flag, `u` unflag, `x` delete flagged, `R` rename, `+` new directory |
 | `M-x` | run any command by name, with completion |
 
@@ -234,6 +235,23 @@ when it was last saved and when each definition was last compiled.
 
 Give `C-u` to the changed-definition commands for changes since the file was last saved, `C-u C-u` for
 changes since it was read. Each command also has an `-of-buffer` form for the current buffer only.
+
+### Compiler warnings
+
+Evaluating Lisp from a buffer (`C-M-x`, `C-x C-e`, evaluate region or buffer) keeps the compiler's warnings: a call
+of a function that is not defined, and a reference to a variable that is neither bound nor special. A warning for a
+function that a later definition supplies (in the same buffer or anywhere else) is dropped, as it would be at the end of
+a compilation unit, and a recursive call is never one.
+
+| Command | Action |
+|---|---|
+| `M-x edit-compiler-warnings` (`C-c C-w`) | visit each warning in every Lisp buffer, with point on the form that caused it |
+| `M-x list-compiler-warnings` | list them in a buffer |
+| `M-x edit-compiler-warnings-of-buffer` | only this buffer's |
+| `M-x clear-compiler-warnings` | forget them |
+
+Evaluating a definition again replaces that definition's warnings and leaves the others. In Pascal, Oberon, FORTRAN, C,
+PROLOG and ASM buffers the same keys show that language's own warnings.
 
 These commands leave a list of places. `` C-x ` `` (or `M-g n`, or `C-.` where the terminal can send it)
 goes to the next place, `M-g p` to the previous one, and `C-x C-.` shows the whole list: `RET` visits the

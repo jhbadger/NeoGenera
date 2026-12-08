@@ -407,6 +407,27 @@ window's text and nothing else (no borders, no neighbouring windows).  Its own s
     (dolist (sp (wm-button-spans) nil)
       (when (and (>= x (car sp)) (< x (cadr sp))) (return (caddr sp))))))
 
+(defvar *wholine-gauges* :on
+  "Whether the who-line shows the heap and garbage-collector gauges (:on or :off).  See the wholine setting.")
+
+(defun %gauge-bar (fraction width)
+  "An ASCII bar WIDTH cells wide, filled to FRACTION (0 to 1)."
+  (let ((n (max 0 (min width (round (* (max 0.0 (min 1.0 fraction)) width))))))
+    (format nil "[~A~A]" (make-string n :initial-element #\#) (make-string (- width n) :initial-element #\.))))
+
+(defun %mb-string (bytes)
+  (let ((mb (/ bytes 1048576.0)))
+    (if (>= mb 100) (format nil "~DM" (round mb)) (format nil "~,1FM" mb))))
+
+(defun %wholine-gauges ()
+  "The who-line's gauge text, like \"Heap [###.....] 12.3M  GC 2%\": how full the old generation is and the share
+of recent wall time spent collecting.  NIL when the gauges are off or the statistics cannot be read."
+  (when (eq *wholine-gauges* :on)
+    (let ((s (ignore-errors (gc-statistics))))
+      (when s
+        (let* ((heap (getf s :heap-bytes)) (semi (max 1 (getf s :semispace-bytes))) (pct (getf s :recent-gc-percent)))
+          (format nil "Heap ~A ~A  GC ~D%" (%gauge-bar (/ heap semi) 8) (%mb-string heap) (if pct (round pct) 0)))))))
+
 (defun draw-bottom-lines (wm)
   (let* ((s (wm-screen wm)) (rows (wm-rows wm)) (cols (wm-cols wm)) (r1 (- rows 2)) (r2 (- rows 1))
          (reverse-attr (if (= -1 (tc :wholine-bg)) +reverse+ 0)))
@@ -432,7 +453,11 @@ window's text and nothing else (no borders, no neighbouring windows).  Its own s
            (left (format nil " ~A  ~A  Package: ~A~A  ~A" (%clock-string) (or (getenv "USER") "user")
                          (package-name (if fw (window-package fw) *package*))
                          (if (> nproc 1) (format nil "  Processes: ~D" nproc) "") spin))
-           (right (if fw (%string-concat (window-title fw) " ") "")))
+           (right (if fw (%string-concat (window-title fw) " ") ""))
+           (gauges (%wholine-gauges))
+           (left (if (and gauges (< (+ (length left) (length gauges) 4 (length right) 2) cols))
+                     (%string-concat left "  " gauges)
+                     left)))
       (screen-draw-string s r2 0 left (tc :wholine-fg) (tc :wholine-bg) reverse-attr 0 (min (length left) cols))
       (when (< (+ (length left) (length right) 2) cols)
         (screen-draw-string s r2 (- cols (length right)) right (tc :wholine-fg) (tc :wholine-bg) (logior reverse-attr +bold+))))))

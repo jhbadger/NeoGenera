@@ -1067,9 +1067,11 @@ BACKWARD, the last ending there or earlier.  Returns (line start end groups), or
         (let ((sym (%find-symbol-named (subseq line s e))))
           (when sym (let ((str (arglist-string sym))) (when str (ed-message* ed "~A" str)))))))))
 
-(defun eval-string-in-editor (ed text)
-  "Evaluate every form in TEXT; the message shows the last value (output is shown first)."
-  (let ((out (make-string-output-stream)) (last nil) (pos 0) (*package* (or *ed-package* *package*)))
+(defun eval-string-in-editor (ed text &optional buffer (base 0))
+  "Evaluate every form in TEXT; the message shows the last value (output is shown first).  When BUFFER is given, TEXT
+starts at offset BASE in it, and the compiler warnings the forms produce (calls of undefined functions, references to
+unbound variables) are recorded for Edit Compiler Warnings."
+  (let ((out (make-string-output-stream)) (last nil) (pos 0) (notes nil) (*package* (or *ed-package* *package*)))
     (handler-case
         (let ((*standard-output* out))
           (loop (let ((rest (string-left-trim '(#\Space #\Newline #\Tab) (subseq text pos))))
@@ -1077,22 +1079,28 @@ BACKWARD, the last ending there or earlier.  Returns (line start end groups), or
                   (setq pos (- (length text) (length rest)))
                   (multiple-value-bind (form p) (%read-from-string text pos)
                     (when (eq form (%eof-object)) (return))
-                    (setq pos p)
-                    (setq last (multiple-value-list (eval form))))))
+                    (let ((start pos))
+                      (setq pos p)
+                      (if buffer
+                          (let ((*compiler-notes* nil))
+                            (unwind-protect (setq last (multiple-value-list (eval form)))
+                              (dolist (n *compiler-notes*) (setq notes (cons (list (car n) (cadr n) (+ base start)) notes)))))
+                          (setq last (multiple-value-list (eval form))))))))
           (let ((o (get-output-stream-string out)))
             (ed-message* ed "~A~{~S~^, ~}" (if (> (length o) 0) (%string-concat (substitute #\Space #\Newline o) " => ") "=> ") last)))
       (error (e) (ed-message* ed "Error: ~A" e)))
+    (when buffer (%record-compiler-warnings ed buffer base (+ base (length text)) (reverse notes)))
     (when (not (eq *package* (or *ed-package* *package*))) nil)
     last))
 
 (defcmd eval-last-sexp (ed arg)
   (with-b (b ed) (let* ((s (buffer-string b)) (off (point-offset b)) (st (sexp-start-before s off)))
-                   (if st (eval-string-in-editor ed (subseq s st off)) (ed-message* ed "No sexp before point")))))
+                   (if st (eval-string-in-editor ed (subseq s st off) b st) (ed-message* ed "No sexp before point")))))
 (defcmd eval-defun (ed arg)
   (with-b (b ed)
     (let* ((s (buffer-string b)) (st (%defun-start b)) (e (sexp-end s st)))
       (if e
-          (progn (eval-string-in-editor ed (subseq s st e))
+          (progn (eval-string-in-editor ed (subseq s st e) b st)
                  (buffer-note-compiled b (lambda (sec) (= (sec-start sec) st)))
                  (let ((form (ignore-errors (%read-from-string s st))))
                    (multiple-value-bind (name kind) (%definition-info form)
@@ -1104,11 +1112,11 @@ BACKWARD, the last ending there or earlier.  Returns (line start end groups), or
   (with-b (b ed) (multiple-value-bind (l1 c1 l2 c2) (region-bounds b)
                    (if l1
                        (let ((o1 (buf-offset b l1 c1)) (o2 (buf-offset b l2 c2)))
-                         (eval-string-in-editor ed (%raw-text b l1 c1 l2 c2))
+                         (eval-string-in-editor ed (%raw-text b l1 c1 l2 c2) b o1)
                          (buffer-note-compiled b (lambda (sec) (and (<= o1 (sec-start sec)) (<= (sec-end sec) o2)))))
                        (ed-message* ed "No region")))))
 (defcmd eval-buffer (ed arg)
-  (with-b (b ed) (eval-string-in-editor ed (buffer-string b)) (buffer-reset-baselines b '(:compiled))))
+  (with-b (b ed) (eval-string-in-editor ed (buffer-string b) b 0) (buffer-reset-baselines b '(:compiled))))
 
 ;;; ---- commands: search and replace ---------------------------------------------------------------------------
 

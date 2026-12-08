@@ -943,9 +943,12 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
                        (if ws (format nil "~{~A~%~}" (mapcar (lambda (w) (format nil "~A: line ~D, column ~D: ~A" (pwarning-source w) (pwarning-line w) (pwarning-col w) (pwarning-message w))) ws))
                            "No compiler warnings."))))
 
-(defcmd edit-compiler-warnings (ed arg)
-  (let ((ws (%pascal-set-warning-possibilities ed)))
-    (if ws (ed-goto-possibility ed 0) (ed-message* ed "No compiler warnings"))))
+(let ((%previous (get 'edit-compiler-warnings '%ecommand)))     ; the Lisp command (editor/37), for buffers that are not Pascal
+  (defcmd edit-compiler-warnings (ed arg)
+    (if (or (%pascal-buffer-p (ed-buffer ed)) (null %previous))
+        (let ((ws (%pascal-set-warning-possibilities ed)))
+          (if ws (ed-goto-possibility ed 0) (ed-message* ed "No compiler warnings")))
+        (funcall %previous ed arg))))
 
 (defun %pascal-program-at (b)
   "The name of the main program around point, or of the nearest one before it, or of the first in the buffer."

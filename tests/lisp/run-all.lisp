@@ -35,6 +35,7 @@
 (load "tests/lisp/tutorial-tests.lisp")
 (load "tests/lisp/docs-tests.lisp")
 (load "tests/lisp/settings-tests.lisp")
+(load "tests/lisp/genera-gaps-tests.lisp")
 (load "tests/lisp/math-tests.lisp")
 (load "tests/lisp/rewrite-tests.lisp")
 (load "tests/lisp/polynomial-tests.lisp")

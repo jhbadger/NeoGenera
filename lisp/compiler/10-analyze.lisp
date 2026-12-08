@@ -71,12 +71,25 @@
 
 (defun an-lref (var) (note-var-use var) (list :lref var))
 
+;;; Compiler notes: while *COMPILER-NOTES* is a list (not :OFF), the analyser records the problems it can see without
+;;; stopping -- a call of a function that is not defined, a reference to a variable that has no value and is not special
+;;; -- as (kind name), newest first.  A caller (the editor's Edit Compiler Warnings) binds it around a compilation and
+;;; afterwards drops the notes that later definitions have settled, as a compilation unit does.
+(defvar *compiler-notes* :off "NIL or a list while the analyser collects (kind name) notes; :OFF (the default) when it does not.")
+
+(defun %compiler-note (kind name)
+  (unless (eq *compiler-notes* :off)
+    (let ((n (list kind name)))
+      (unless (member n *compiler-notes* :test #'equal) (setq *compiler-notes* (cons n *compiler-notes*))))))
+
 (defun an-symbol (sym env)
   (let ((b (assq sym (aenv-vars env))))
     (cond (b (if (cvar-p (cdr b)) (an-lref (cdr b)) (an (cadr (cdr b)) env)))
           ((or (null sym) (eq sym t) (keywordp sym)) (list :const sym))
           ((and (%constant-p sym) (boundp sym)) (list :const (symbol-value sym)))
-          (t (list :gref sym)))))
+          (t (unless (eq *compiler-notes* :off)
+               (unless (or (boundp sym) (%special-p sym) (memq sym (aenv-specials env))) (%compiler-note :undefined-variable sym)))
+             (list :gref sym)))))
 
 (defun special-var-p (sym env)
   (or (%special-p sym) (memq sym (aenv-specials env))))
@@ -246,7 +259,9 @@ NOTINLINE to the policy."
     (%unsupplied-p (list :call (list :gfun 'eq) (an (cadr form) env) (list :const (%unsupplied))))
     (t (let ((mf (%macro-function head)))
          (cond (mf (an (funcall mf form env) env))
-               (t (list* :call (list :gfun (%fn-symbol head)) (an-args (cdr form) env))))))))
+               (t (unless (eq *compiler-notes* :off)
+                    (unless (fboundp head) (%compiler-note :undefined-function head)))
+                  (list* :call (list :gfun (%fn-symbol head)) (an-args (cdr form) env))))))))
 
 ;;; ---- functions ----------------------------------------------------------------
 

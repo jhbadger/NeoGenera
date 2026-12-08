@@ -76,7 +76,7 @@
      (set-setting :tile-mode :main)
      (set-setting :history nil)
      (set-setting :bookmarks nil)
-     (is-equal '(:theme :tile-mode :kitty-keys :graphics :cursor :save-history :history :bookmarks) (settings-load))
+     (is-equal '(:theme :tile-mode :wholine :kitty-keys :graphics :cursor :save-history :history :bookmarks) (settings-load))
      (is-equal :green (theme-name *theme*))
      (is-equal :grid *tile-mode*)
      (is-equal '("(+ 1 2)" "second line") (setting-value :history))
@@ -151,7 +151,7 @@
        (is-equal '("b" "a") (lw-history lw))))))
 
 (deftest settings-commands
-  (multiple-value-bind (wm lw) (make-test-wm)
+  (multiple-value-bind (wm lw) (make-test-wm 40 80)
     (declare (ignore lw))
     (call-with-test-settings
      (lambda ()
