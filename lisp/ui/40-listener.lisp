@@ -517,15 +517,24 @@ reported in the pane); either way an abandoned THUNK returns.  Returns (values l
     (values result ok)))
 
 
+(defun %multiline-string-p (v)
+  "True for a string with a line break in it (a text plot, a table): it is shown as a block, not as a quoted Lisp string."
+  (and (stringp v) (find #\Newline v) t))
+
+(defun %show-value (v out)
+  "Write the value V to OUT after a \"=> \" marker.  A multi-line string (such as a text plot) is shown as a block starting on its
+own line, so the marker does not push its first row out of line with the others."
+  (if (%multiline-string-p v)
+      (progn (write-string "=>" out) (terpri out) (write-string v out))
+      (progn (write-string "=> " out) (present v :stream out)))
+  (terpri out))
+
 (defun %show-values (w vals)
   (let ((out (lw-stream w)))
     (if (null vals)
         (with-style (out :dim) (format out "; No values~%"))
         (dolist (v vals)
-          (with-style (out :value)
-            (write-string "=> " out)
-            (present v :stream out)
-            (terpri out))))))
+          (with-style (out :value) (%show-value v out))))))
 
 (defun %fresh-line (w) (unless (= 0 (ob-current-column (lw-obuf w))) (terpri (lw-stream w))))
 

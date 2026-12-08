@@ -16,6 +16,8 @@
   (is-equal '(2 3) (funcall (formatter "~A") (make-string-output-stream) 1 2 3))
   (is-equal '(t t t nil nil) (list (constantp 1) (constantp 'pi) (constantp ''x) (constantp 'car) (constantp '(car x))))
   (is (constantp :key))
+  (is (and (constantp '-pi) (= -pi (- pi)) (= (+ pi -pi) 0.0)))
+  (is-equal -3.141592653589793 (eval (read-from-string "-pi")))
   (is (member '&optional lambda-list-keywords)))
 
 (deftest ansi-sequences

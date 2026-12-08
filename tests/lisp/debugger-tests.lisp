@@ -156,3 +156,12 @@
                             (mapcar #'restart-arguments (list (find-restart 'a) (find-restart 'b) (find-restart 'c))))
               (a (x) x) (b () nil) (c (&optional y) y)))
   (is-equal :unknown (restart-bind ((r (lambda () nil))) (restart-arguments (find-restart 'r)))))
+
+(deftest listener-multiline-string-value-starts-on-its-own-line
+  ;; a text plot is a multi-line string: "=> " must not sit in front of its first row
+  (multiple-value-bind (wm lw) (make-test-wm 40 100)
+    (run-script wm (script-lines "(format nil \"abc~%def\")" "\"one line\""))
+    (let ((text (pane-text lw)))
+      (is (%string-search (format nil "=>~%abc") text 0))
+      (is (not (%string-search "=> \"abc" text 0)))
+      (is (pane-has lw "=> \"one line\"")))))

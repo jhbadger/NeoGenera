@@ -5,6 +5,7 @@
 (defconstant most-positive-fixnum 1152921504606846975)
 (defconstant most-negative-fixnum -1152921504606846976)
 (defconstant pi 3.141592653589793)
+(defconstant -pi -3.141592653589793 "The constant -pi (minus pi) as a double-float, handy for ranges such as (plot-function #'sin -pi pi).")
 ;;; The float limits.  There is one float type (an IEEE double), so the SHORT, SINGLE, DOUBLE and LONG constants agree.
 (defconstant most-positive-short-float 1.7976931348623157e308 "The largest finite float.")
 (defconstant most-positive-single-float 1.7976931348623157e308 "The largest finite float.")

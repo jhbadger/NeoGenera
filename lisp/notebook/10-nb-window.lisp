@@ -224,8 +224,9 @@ result pane cleared first.  An error is shown in the pane.  Returns the state, :
                       (dolist (v vals)
                         (with-style (out :value)
                           ;; a picture is its own result: no "=> " beside its first row
-                          (unless (or (graph-p v) (ggplot-p v) (image-p v)) (write-string "=> " out))
-                          (present v :stream out) (terpri out)))))))))))))
+                          (if (or (graph-p v) (ggplot-p v) (image-p v))
+                              (progn (present v :stream out) (terpri out))
+                              (%show-value v out))))))))))))))
 
 (defun %nb-names-string (names)
   (format nil "~{~A~^, ~}" (mapcar (lambda (n) (string-downcase (princ-to-string n))) names)))
