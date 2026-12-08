@@ -122,7 +122,12 @@
 
 (defun %g3-colors ()
   (let* ((bg (%theme-rgb :bg (rgb 255 255 255))) (ink (%theme-rgb :fg (rgb 20 20 20))))
-    (values bg ink (%mix bg ink 0.04) (%mix bg ink 0.14) (%mix bg ink 0.35) (%mix bg ink 0.6))))
+    (values bg ink (%mix bg ink 0.05) (%mix bg ink 0.22) (%mix bg ink 0.5) (%mix bg ink 0.85))))
+
+(defun %g3-line-scale (img)
+  "How much thicker than the 1-pixel baseline the box lines are drawn: about 1 for a 500-pixel-high picture, 2 for a 1000-pixel one, so that the terminal
+shrinking a large picture into fewer cells does not lose them."
+  (max 1.0 (/ (image-height img) 500.0)))
 
 (defun %g3-draw-back (img v)
   "The three faces behind the data: a faint panel, grid lines at the quarters of the other two axes, and the outline."
@@ -140,8 +145,8 @@
                   (dolist (p (list p0 p1)) (setf (nth axis p) (* sign (%g3-half v axis)) (nth (car pair) p) (* frac 2 (%g3-half v (car pair)))))
                   (setf (nth (cdr pair) p0) (- (%g3-half v (cdr pair))) (nth (cdr pair) p1) (%g3-half v (cdr pair)))
                   (multiple-value-bind (x0 y0) (%g3-point v p0)
-                    (multiple-value-bind (x1 y1) (%g3-point v p1) (image-line img x0 y0 x1 y1 grid 1))))))
-            (image-polyline img (append poly (list (car poly))) edge 1)))))))
+                    (multiple-value-bind (x1 y1) (%g3-point v p1) (image-line img x0 y0 x1 y1 grid (%g3-line-scale img)))))))
+            (image-polyline img (append poly (list (car poly))) edge (* 1.3 (%g3-line-scale img)))))))))
 
 (defun %g3-draw-front (img v)
   "The edges of the box that border two faces turned towards the camera, drawn over the data."
@@ -154,7 +159,7 @@
             (unless (or (%g3-face-back-p v b s1) (%g3-face-back-p v c s2))
               (multiple-value-bind (p0 p1) (%g3-edge-points v axis s1 s2)
                 (multiple-value-bind (x0 y0) (%g3-point v p0)
-                  (multiple-value-bind (x1 y1) (%g3-point v p1) (image-line img x0 y0 x1 y1 strong 1.4)))))))))))
+                  (multiple-value-bind (x1 y1) (%g3-point v p1) (image-line img x0 y0 x1 y1 strong (* 1.7 (%g3-line-scale img)))))))))))))
 
 (defun %g3-text-width (string em) (funcall (find-symbol "%GG-EM-WIDTH" "GG") string em nil))
 
