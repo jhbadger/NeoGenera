@@ -308,18 +308,22 @@ bar CBAR (lo hi): returns (values image x y width height cell-width cell-height 
 
 (defun %graph3d (kind who &key title (width 60) (height 24) xr yr zr aspect rotate xlabel ylabel zlabel legend note cbar draw wire pts)
   "Draw a 3-D scene and return it as a GRAPH. XR, YR, ZR are the (lo . hi) ranges of the axes; DRAW is a function of the image and the view that
-draws the data between the back panels and the front edges; WIRE and PTS give the geometry for the text projection."
+draws the data between the back panels and the front edges; WIRE and PTS give the geometry for the text projection.  The graph keeps a function
+that draws the same scene turned differently (its REDRAW), which the graph viewer and ROTATE-GRAPH use."
   (unless (and (integerp width) (integerp height) (>= width 20) (>= height 8)) (error "~A: :WIDTH and :HEIGHT are sizes in terminal cells (at least 20 and 8)" who))
-  (multiple-value-bind (img x0 y0 w h cw ch tcols trows) (%g3-canvas width height title note legend cbar)
-    (let* ((v (%g3-make-view xr yr zr aspect rotate)) (em (* 0.62 ch)) (names (list (or xlabel "x") (or ylabel "y") (or zlabel "z"))))
-      (%g3-fit v (+ x0 (* 6.5 cw)) (+ y0 (* 1.4 ch)) (- w (* 13 cw)) (- h (* 4.6 ch)))
-      (%g3-draw-back img v)
-      (funcall draw img v)
-      (%g3-draw-front img v)
-      (%g3-draw-labels img v em xr yr zr names)
-      (%make-graph :kind kind :title title :image img :cols tcols :rows trows :pcols width :prows height
-                   :xmin (car xr) :xmax (cdr xr) :ymin (car yr) :ymax (cdr yr) :xlabel xlabel :ylabel ylabel
-                   :text (%g3-text-plot title wire pts xr yr zr aspect rotate width height (%g3-caption xr yr zr names rotate))))))
+  (labels ((render (rotate)
+             (multiple-value-bind (img x0 y0 w h cw ch tcols trows) (%g3-canvas width height title note legend cbar)
+               (let* ((v (%g3-make-view xr yr zr aspect rotate)) (em (* 0.62 ch)) (names (list (or xlabel "x") (or ylabel "y") (or zlabel "z"))))
+                 (%g3-fit v (+ x0 (* 6.5 cw)) (+ y0 (* 1.4 ch)) (- w (* 13 cw)) (- h (* 4.6 ch)))
+                 (%g3-draw-back img v)
+                 (funcall draw img v)
+                 (%g3-draw-front img v)
+                 (%g3-draw-labels img v em xr yr zr names)
+                 (%make-graph :kind kind :title title :image img :cols tcols :rows trows :pcols width :prows height
+                              :xmin (car xr) :xmax (cdr xr) :ymin (car yr) :ymax (cdr yr) :xlabel xlabel :ylabel ylabel
+                              :redraw (lambda (rot) (render (%g3-check-rotation (first rot) (second rot) (third rot) aspect who))) :rotate rotate
+                              :text (%g3-text-plot title wire pts xr yr zr aspect rotate width height (%g3-caption xr yr zr names rotate)))))))
+    (render rotate)))
 
 (defun %g3-depth-range (items) (values (reduce #'min items :key #'third) (reduce #'max items :key #'third)))
 

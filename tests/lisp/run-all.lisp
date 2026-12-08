@@ -62,6 +62,8 @@
 (load "tests/lisp/notebook-report-tests.lisp")
 (load "tests/lisp/notebook-export-tests.lisp")
 (load "tests/lisp/notebook-figures-tests.lisp")
+(load "tests/lisp/notebook-front-matter-tests.lisp")
+(load "tests/lisp/graph3d-view-tests.lisp")
 (load "tests/lisp/bio-tests.lisp")
 (load "tests/lisp/fuzz-tests.lisp")
 (load "tests/lisp/hardening-tests.lisp")

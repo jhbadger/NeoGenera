@@ -11,9 +11,11 @@
 (in-package :cl)
 
 (defstruct (graph (:constructor %make-graph) (:copier nil))
-  kind title image cols rows xmin xmax ymin ymax xlabel ylabel text pcols prows test)
+  kind title image cols rows xmin xmax ymin ymax xlabel ylabel text pcols prows test redraw rotate)
 ;;; COLS and ROWS are the cells the whole picture covers, margins included; PCOLS and PROWS those of the plot inside it.
 ;;; TEST is the result (an HTEST) of the test whose p-value the picture shows, if any.
+;;; REDRAW, for a 3-D graph, is a function of a rotation (rx ry rz, in degrees) that draws the same scene again and returns the new
+;;; graph; ROTATE is the rotation this one was drawn with.  Both are NIL for the other graphs.
 
 (defmethod print-object ((g graph) stream)
   (if (and (%stream-terminal-p stream) (%kitty-like-p ""))

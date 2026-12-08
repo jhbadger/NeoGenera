@@ -172,7 +172,7 @@ also draw on; `graph-pcols` and `graph-prows` are the size of the plot inside it
 **3-D graphs.** [graph-function3d](fn:graph-function3d) draws a surface `z = f(x, y)`, [graph-surface](fn:graph-surface) one from a matrix (or list of rows) of heights, [graph-scatter3d](fn:graph-scatter3d)
 points, [graph-line3d](fn:graph-line3d) a curve in space, and [graph-pca3d](fn:graph-pca3d) the scores of three principal components, coloured by group with the PERMANOVA p-value as
 [graph-pca](fn:graph-pca) does. They return graphs like the others (a picture on a terminal that shows images, a braille projection elsewhere, `write-png-file` of `(graph-image g)` to save one), but each is a
-single fixed view, not an interactive one. The default camera looks from the front right and a little above, with z up (`*graph3d-default-view*`, azimuth -40 and elevation 25 degrees). To see the data from
+single fixed view when it is printed; click the picture (or call [view-graph](fn:view-graph)) to open it in a Graph window and turn it with the arrow keys or the mouse. The default camera looks from the front right and a little above, with z up (`*graph3d-default-view*`, azimuth -40 and elevation 25 degrees). To see the data from
 elsewhere, give `:rotate-x`, `:rotate-y` and `:rotate-z`: degrees by which the data are turned about the x, y and z axes of the plot before that camera looks at them (counter-clockwise looking from the positive
 end of the axis towards the origin, applied in the order x, y, z; negative and fractional angles are fine). `:rotate-z 90` shows the plot as if you had walked a quarter of the way round it; `:rotate-x -60`
 tips the near edge up for a view from higher above. The scene is a box with a panel and grid on each of the three faces behind the data, which follow the rotation, round tick values along one edge per axis
@@ -189,6 +189,15 @@ legend (or `:z` to colour by height), and `:stems t` drops a line from every poi
 (graph-scatter3d x y z :color-by species :stems t)
 (graph-pca3d iris :color-by "Species" :rotate-z -60 :rotate-x -15)    ; PC1, PC2, PC3; :x 2 :y 3 :z 4 for others
 ```
+
+**Turning a 3-D graph.** A left click on a graph, in the Listener or in a notebook, opens it in a Graph window (any graph opens there,
+as a larger picture; `(view-graph g)` does the same from code). A 3-D graph remembers how to draw its scene again, so the window turns it
+live: the left and right arrows turn it about the z axis and the up and down arrows about the x axis, `x`, `y` and `z` turn it about
+that axis (the shifted letter the other way), dragging across the picture turns it with the mouse (sideways about z, up and down
+about x), `+` and `-` change the step (10 degrees to begin with, from 5 to 45), `r` goes back to the rotation the graph came with and
+`q` closes the window. The bottom line names the rotation shown as the keywords that draw it again, `:rotate-x 20 :rotate-y 0 :rotate-z -50`.
+[rotate-graph](fn:rotate-graph) does it from code: `(rotate-graph g 20 0 -50)` is the graph `g` drawn with that rotation, and
+[graph-rotation](fn:graph-rotation) and [graph-rotatable-p](fn:graph-rotatable-p) ask what a graph has. F9 then `V` selects the viewer.
 
 ## Grammar of graphics
 

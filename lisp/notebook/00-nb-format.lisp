@@ -188,12 +188,15 @@ string of a backtick fence cannot itself contain a backtick."
     path))
 
 (defun notebook-title (cells)
-  "The title of a notebook: the text of the first level-1 heading in its markdown cells, else \"Untitled\"."
-  (dolist (c cells "Untitled")
-    (when (eq (nbc-kind c) :markdown)
-      (dolist (l (split-lines (nbc-source c)))
-        (when (and (> (length l) 2) (char= (char l 0) #\#) (char= (char l 1) #\Space))
-          (return-from notebook-title (string-trim '(#\Space #\Tab) (subseq l 2))))))))
+  "The title of a notebook: the title in its front matter, else the text of the first level-1 heading in its markdown cells, else
+\"Untitled\"."
+  (multiple-value-bind (meta body) (nb-front-matter cells)
+    (or (nb-meta meta "title")
+        (dolist (c body "Untitled")
+          (when (eq (nbc-kind c) :markdown)
+            (dolist (l (split-lines (nbc-source c)))
+              (when (and (> (length l) 2) (char= (char l 0) #\#) (char= (char l 1) #\Space))
+                (return-from notebook-title (string-trim '(#\Space #\Tab) (subseq l 2))))))))))
 
 ;;; ---- cell options -------------------------------------------------------------------------------------------------------
 ;;; Words of a code fence after the language, written NAME=VALUE, steer how a cell is run and exported (as chunk options do in R

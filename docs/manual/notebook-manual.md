@@ -127,6 +127,10 @@ A value in a result is a **presentation**, as in the Listener: a left click does
 table in the Data Frame Inspector) and a right click offers a menu of everything you can do
 with it. The same holds for links in commentary cells. Pointing at one shows what a click will do in the line at the bottom.
 
+A graph is a result you can click too: it opens in a Graph window, larger, and a 3-D graph (`graph-function3d`, `graph-surface`,
+`graph-scatter3d`, `graph-line3d`, `graph-pca3d`) can be turned there with the arrow keys or by dragging with the mouse, then
+drawn again in the cell with the rotation the window names (see the 3-D graphs part of the data analysis manual).
+
 ## All the keys
 
 | Key | What it does |
@@ -209,9 +213,33 @@ export says `picture not available`, but nothing else is lost; run the cell agai
 of the notebook's folder that no result refers to any more, and `C-x C-w` (save as) writes the pictures beside the new name. The
 files are ordinary PNGs that any viewer opens.
 
-## Reports: cell options, inline values, tables
+## Reports: front matter, cell options, inline values, tables
 
-A notebook can be written as a report, in the manner of R Markdown. Three things make it one.
+A notebook can be written as a report, in the manner of R Markdown. These make it one.
+
+**Front matter.** A block at the very top of the notebook, between two lines of `---`, gives the report its title page and settings:
+
+```
+---
+title: Serum markers and NLR
+author: A. Researcher
+date: "2026-12-08"
+toc: true
+number-sections: true
+---
+```
+
+Only `key: value` lines are understood (a value may be in quotes, and `#` starts a comment line); a block with anything else in it is
+ordinary Markdown, not front matter. It stays the first lines of the first commentary cell, so the notebook reads and writes as it always
+did, and the exports take it out of the text. `title` is the notebook's title (it wins over a first-level heading, which is then not
+repeated); the HTML shows the title, then `author, date` under it, and the PDF the same. An inline expression works in a value, as in
+`date: "` followed by `r (today-string)` in backticks and a closing quote, once the notebook has been run. `toc: true` adds a table of contents of the headings (`toc-depth: 2` keeps only the first two
+levels; the default is 3): links in the HTML, an indented Contents list in the PDF. `number-sections: true` numbers the headings 1, 1.1, 1.2 in both. `(export-notebook cells path "html" :toc t)` overrides `toc`. Tangled
+code leaves the front matter out. A notebook without front matter exports exactly as before.
+
+**Figure options.** On the fence of a cell that makes pictures: `fig.width=500` and `fig.height=300` give the size, in pixels, a picture is
+shown at in the HTML (give one and the other follows the picture's proportions), `fig.align=center` (or `left`, `right`) places it, and
+`fig.cap=Words_of_the_caption` adds a caption under it (an underscore is a space) in both the HTML and the PDF.
 
 **Cell options.** Words after the language on a cell's opening fence, written `name=value`, say how the cell is run and what an
 export shows of it. For example a fence that opens with `lisp echo=false results=hide` marks a cell that computes something and
