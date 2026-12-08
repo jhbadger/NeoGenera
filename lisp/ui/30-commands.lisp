@@ -159,13 +159,23 @@ argument is missing, or signals an error for unknown/ambiguous commands."
           (setq acc (adjoin (nth (- n 1) words) acc :test #'string=)))))
     (sort acc #'string<)))
 
+(defun %completable-symbol-p (s)
+  "True if S names something: a function, macro, special operator, variable, constant, class, structure, type or a
+documented thing.  The system lives in COMMON-LISP and exports every symbol interned there during boot, so the
+parameter and local-variable names of the library code are exported too; they are not offered for completion."
+  (or (fboundp s) (boundp s) (special-operator-p s)
+      (get s '%class) (get s '%struct-desc) (get s '%deftype)
+      (get s '%doc-function) (get s '%doc-variable) (get s '%doc-type)))
+
 (defun complete-symbol-names (prefix)
-  "Lower-case names of symbols accessible in *PACKAGE* that start with PREFIX."
+  "Lower-case names of symbols accessible in *PACKAGE* that start with PREFIX and name something (see
+%COMPLETABLE-SYMBOL-P)."
   (let ((up (string-upcase prefix)) (acc nil))
     (flet ((scan (pkg external-only)
              (dolist (s (%package-symbols pkg external-only))
                (let ((nm (symbol-name s)))
-                 (when (and (>= (length nm) (length up)) (string= (subseq nm 0 (length up)) up) (char/= (char nm 0) #\%))
+                 (when (and (>= (length nm) (length up)) (string= (subseq nm 0 (length up)) up) (char/= (char nm 0) #\%)
+                            (%completable-symbol-p s))
                    (setq acc (adjoin (string-downcase nm) acc :test #'string=)))))))
       (scan *package* nil)
       (dolist (u (package-use-list *package*)) (scan u t)))

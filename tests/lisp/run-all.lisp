@@ -8,6 +8,7 @@
 (load "tests/lisp/ui-tests.lisp")
 (load "tests/lisp/debugger-tests.lisp")
 (load "tests/lisp/accept-tests.lisp")
+(load "tests/lisp/completion-tests.lisp")
 (load "tests/lisp/system-tests.lisp")
 (load "tests/lisp/tools-tests.lisp")
 (load "tests/lisp/examiner-tests.lisp")
