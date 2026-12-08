@@ -215,6 +215,7 @@
     "lisp/math/91-transforms.lisp"
     "lisp/math/92-special.lisp"
     "lisp/math/93-probability.lisp"
+    "lisp/math/94-wolfram.lisp"
     "lisp/bio/00-seq.lisp"
     "lisp/bio/10-formats.lisp"
     "lisp/bio/20-align.lisp"

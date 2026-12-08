@@ -297,6 +297,48 @@ equations. [rsolve](fn:rsolve) does the same for linear recurrences with constan
 (recurrence-table '((= (a (+ n 2)) (+ (a (+ n 1)) (a n))) (= (a 0) 0) (= (a 1) 1)) 'a 'n 0 10)
 ```
 
+### Wolfram syntax
+
+The symbolic layer can be driven in the notation of the Wolfram Language, which is how most people write mathematics for a computer
+algebra system. This is a reader for that syntax and a table of the functions of the layer under their Wolfram names, not an
+implementation of the Wolfram Language: there are no assignments, no pure functions, no pattern definitions, no `Module`, and a name
+the tables do not know is an ordinary symbol.
+
+```
+(wl "Integrate[x^2, x]")                     ; => (* 1/3 (EXPT X 3)): parse, evaluate, return a Lisp expression
+(wl-string "Solve[x^2 == 1, x]")             ; => "{{x -> 1}, {x -> -1}}": the same, written as Wolfram text
+(wl-form "Sin[x]^2 + 1")                     ; => (+ (EXPT (SIN X) 2) 1): parse only, nothing evaluated
+(wl-format '(+ x (expt y 2)))                ; => "x + y^2": a Lisp expression as Wolfram text
+```
+
+and in the Listener `:wl Integrate[x^2, x]` evaluates the rest of the line and prints Wolfram text. [wl](fn:wl) returns Lisp data,
+so its results go straight into the other functions of the layer; [wl-string](fn:wl-string), [wl-form](fn:wl-form) and
+[wl-format](fn:wl-format) are the others.
+
+**Syntax.** Calls `f[x, y]`, lists `{a, b}`, numbers (`1.5` is a double float, `1/2` a rational), strings, `(* comments *)`; the operators
+`+ - * / ^ !` (factorial), implicit multiplication (`2 x`, `x y`, `2(x + 1)`), `== != < > <= >=`, `&& || !`, rules `x -> v`, replacement
+`expr /. rules`, `f @ x`, `x // f`, derivatives `y'[x]` and `y''[x]`, and `x ~ dist` for a random variable with a distribution. They bind as in Wolfram:
+`-x^2` is minus x squared, `a/b/c` is `(a/b)/c`, `2^3^2` is `2^(3^2)`. Wolfram names are written with a capital (`Sin`, `Integrate`, `Pi`, `E`, `I`,
+`Infinity`); `Sqrt`, `Cot`, `Sec`, `Csc`, `ArcSinh` and the like are rewritten in terms of what the layer has. A syntax error names the place.
+
+**Variables.** A name that is not a Wolfram name is a variable, and becomes a Lisp symbol by upper-casing it, so `x` and `X` are the same variable and
+results are written back in lower case. The exceptions are `i`, `pi`, `infinity` and `euler-gamma` written in lower case, which stay different from the
+constants `I`, `Pi`, `Infinity` and `EulerGamma`, so `Sum[i, {i, 1, n}]` sums over a variable called `i`. Variables are interned in the current package.
+A function the tables do not know, such as `Foo[1, 2]` or the `y[x]` of an equation, becomes a list headed by its upper-cased name, `(foo 1 2)`.
+
+**Functions.** Calculus: `Integrate` (indefinite, `{x, a, b}`, several iterators), `D` (`D[f, x]`, `D[f, {x, n}]`, `D[f, x, y]`), `Limit` (with `Direction -> 1` or `-1`),
+`Series`, `Normal`, `Residue`, `Sum`, `Product`, `Grad`, `Div`, `Curl`, `Laplacian`, `Wronskian`. Algebra: `Simplify`, `FullSimplify`, `Expand`, `Factor`,
+`Together`, `Cancel`, `Apart`, `Collect`, `TrigExpand`, `TrigReduce`, `Solve` (a rule list comes back), `FindRoot`, `PolynomialGCD`, `PolynomialLCM`,
+`PolynomialQuotient`, `PolynomialRemainder`, `Resultant`, `Discriminant`, `Coefficient`, `CoefficientList`, `Exponent`, `GroebnerBasis`. Equations of change: `DSolve`,
+`RSolve` (initial conditions as `y[0] == 1` and `y'[0] == 0`). Transforms: `LaplaceTransform`, `InverseLaplaceTransform`, `ZTransform`, `InverseZTransform`,
+`FourierTransform`, `InverseFourierTransform`, `GeneratingFunction`. Probability: `NormalDistribution`, `UniformDistribution[{a, b}]`, `ExponentialDistribution`,
+`GammaDistribution`, `ChiSquareDistribution`, `CauchyDistribution`, `PoissonDistribution`, `BinomialDistribution`, `BernoulliDistribution`, `GeometricDistribution`
+with `PDF`, `CDF`, `Mean`, `Variance`, `Moment`, `MomentGeneratingFunction`, `CharacteristicFunction`, `Expectation[f, x ~ d]` and `Probability[cond, x ~ d]`.
+Also `N` and `/.`. Elementary and special functions (`Sin`, `Exp`, `Log`, `Gamma`, `Erf`, `Zeta`, `BesselJ`, `ProductLog`, ...) are values in expressions; an
+expression that is not itself a command is simplified, so `Sin[Pi/6]` is `1/2` and `Gamma[5]` is `24`. Each function does what its Lisp counterpart does, with
+the same limits: where the layer signals an error, so does `wl`. The conventions of the layer carry over unchanged (the Fourier transform's constants, the
+parameters of the distributions); `Series` returns a `SeriesData[x, x0, {coefficients}, nmin, nmax, den]` as Wolfram does, and `Normal` turns it into a polynomial.
+
 ## XLISP-STAT compatibility
 
 XLISP-STAT (Tierney's *Lisp-Stat*) made arithmetic work on whole data sets: `(+ x y)`, `(sqrt x)` and `(normal-cdf x)` accept lists and

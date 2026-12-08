@@ -2,7 +2,7 @@
 
 Status: design (2026-12-05). Phases S1 (the rewrite engine, `lisp/math/81-rewrite.lisp`), S2 (polynomials,
 `82-polynomial.lisp` and `83-factor.lisp`) and S3 (calculus: `84-series.lisp`, `85-limit.lisp`, `86-sums.lisp`,
-`87-integrate.lisp`, `88-vector-calculus.lisp`) S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) and S5 (transforms: `91-transforms.lisp`, plus the identity rules in `81-identities.lisp`) and S6 (special functions and probability: `92-special.lisp`, `93-probability.lisp`) are implemented; S7 is planned.
+`87-integrate.lisp`, `88-vector-calculus.lisp`) S4 (solving: `89-groebner.lisp`, `89-solve.lisp`, `89-dsolve.lisp`) and S5 (transforms: `91-transforms.lisp`, plus the identity rules in `81-identities.lisp`) and S6 (special functions and probability: `92-special.lisp`, `93-probability.lisp`) and S7 (the Wolfram syntax reader and printer, `94-wolfram.lisp`) are implemented.
 
 ## Motivation
 
@@ -259,7 +259,7 @@ Each phase lists functions in the order to build them, and what must pass before
 | S4 (done) | Solving: `solve` for polynomial systems, `roots`, `eliminate`, `reduce`, `find-root`, `dsolve` (linear constant coefficient, separable), `rsolve`, `recurrence-table`, `groebner-basis` | S2, S3 | every solution substituted back gives zero |
 | S5 (done) | Transforms: Laplace, Fourier, Z and their inverses; `generating-function` | S3 | round trips and a table of known pairs |
 | S6 (done) | Special functions in symbolic form (`gamma`, `beta`, `zeta`, `lambert-w`, Bessel) with derivative rules; symbolic `expectation`, `probability`, `characteristic-function` | S1, S3 | agrees with `lisp/math/30-stats.lisp` numerics |
-| S7 | Optional: a Wolfram Language syntax reader, `(wl "Integrate[x^2, x]")` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax |
+| S7 (done) | A Wolfram Language syntax reader and printer, `(wl "Integrate[x^2, x]")`, `wl-string`, `wl-form`, `wl-format`, and `:wl` | S1 | the S1 to S6 test cases also pass when written in Wolfram syntax (`tests/lisp/wolfram-tests.lisp`) |
 
 Deliberately not planned: Fourier series, holonomic functions, `DifferentialRoot`, the `Function*`
 property-test family, and number-field functions. Woxi does not implement them either.
@@ -283,7 +283,7 @@ property-test family, and number-field functions. Woxi does not implement them e
 
 ## Open questions
 
-* Whether S7 (Wolfram syntax) belongs here or in the notebook, which already has per-language cells.
+* S7 (Wolfram syntax) went in the math layer, as a function and a Listener command. A notebook language (`wolfram` cells) would be a small addition on top of `wl-string`; not done.
 * Whether assumptions (`x > 0`, `n` integer) should be a dynamic variable consulted by `simplify`, or
   rule guards only.
 * Whether a rule file format (a `.rules` text file loaded at boot) is worth it, or `defrules` forms in Lisp
