@@ -54,13 +54,14 @@
           (key (char-code #\z)) (key (char-code #\r))
           (is-equal '(0.0 0.0 0.0) (rot))
           ;; the picture follows the rotation
-          (let ((before (graph-image (gw-graph win))))
+          (let* ((now (graph-image (gw-graph win))) (before (make-image (image-width now) (image-height now))))
+            (replace (image-pixels before) (image-pixels now))                          ; the window draws into one image, so keep a copy
             (key :right)
             (is (> (%g3t-differing before (graph-image (gw-graph win))) 50))))
         ;; a drag across the picture turns it: sideways about z, up and down about x
-        (setf (gw-graph win) g)
+        (setf (gw-graph win) g (gw-target win) (graph-rotation g))
         (window-mouse win :press 5 5 0 0)
-        (window-mouse win :drag 8 3 0 0)
+        (let ((*graph-window-min-interval* 0)) (window-mouse win :drag 8 3 0 0))
         (is-equal (list (mod -8.0 360.0) 0.0 12.0) (graph-rotation (gw-graph win)))
         (window-mouse win :release 8 3 0 0)
         (is-equal nil (gw-drag win))
@@ -87,3 +88,56 @@
         (wm-mouse wm :press (second hit) (first hit) 0 0) (wm-mouse wm :release (second hit) (first hit) 0 0) (wm-draw wm)
         (is (some (lambda (w) (typep w 'graph-window)) (wm-windows wm)))
         (is (graph-rotatable-p (gw-graph (find-if (lambda (w) (typep w 'graph-window)) (wm-windows wm)))))))))
+
+(deftest graph-window-updates-one-image-in-place
+  ;; every view is drawn into the window's own image (so the terminal updates it where it is, without flicker), and the graph the
+  ;; window was opened on keeps its picture
+  (let ((wm (make-wm 40 100)) (g (%g3v-graph)))
+    (let ((*wm* wm))
+      (view-graph g)
+      (let* ((win (wm-focus wm)) (original (graph-image g)) (copy (make-image (image-width original) (image-height original))))
+        (replace (image-pixels copy) (image-pixels original))
+        (is-equal nil (gw-display win))
+        (window-key win (normalize-key :right 0))
+        (let ((disp (gw-display win)))
+          (is disp)
+          (is (not (eq disp original)))
+          (is (eq disp (graph-image (gw-graph win))))
+          (let ((first-pixels (copy-seq (image-pixels disp))))
+            (window-key win (normalize-key :right 0))
+            (is (eq disp (gw-display win)))                                           ; the same image object after another turn
+            (is (eq disp (graph-image (gw-graph win))))
+            (is (not (equal first-pixels (image-pixels disp)))))                      ; with new pixels in it
+          (window-key win (normalize-key (char-code #\r) 0))
+          (is (eq disp (graph-image (gw-graph win))))
+          (is-equal 0 (%g3t-differing disp (graph-image (rotate-graph g 0 0 0)))))   ; reset: the first view's pixels, in the same image
+        (is-equal 0 (%g3t-differing original copy))                                    ; the original graph's picture was never touched
+        (let ((disp (gw-display win)))
+          (window-close win)
+          (is-equal nil (gw-display win))
+          (is disp))))))
+
+(deftest graph-window-coalesces-a-drag
+  (let ((wm (make-wm 40 100)) (g (%g3v-graph)) (*graph-window-min-interval* 100000))
+    (let ((*wm* wm))
+      (view-graph g)
+      (let ((win (wm-focus wm)))
+        (window-mouse win :press 5 5 0 0)
+        (window-mouse win :drag 6 5 0 0)                                               ; the first view of a drag is drawn ...
+        (is-equal 4.0 (third (graph-rotation (gw-graph win))))
+        (let ((image (graph-image (gw-graph win))))
+          (window-mouse win :drag 7 5 0 0) (window-mouse win :drag 9 5 0 0)             ; ... the next ones only move the target
+          (is-equal 16.0 (third (gw-target win)))
+          (is-equal 4.0 (third (graph-rotation (gw-graph win))))
+          (is (eq image (graph-image (gw-graph win))))
+          (wm-draw wm)
+          (is (screen-has wm ":rotate-z 16"))                                           ; the bottom line follows the mouse, not the lag
+          (window-mouse win :release 9 5 0 0)                                           ; the button going up draws the last position
+          (is-equal 16.0 (third (graph-rotation (gw-graph win))))
+          (is-equal nil (gw-drag win)))))
+    ;; keys always draw at once
+    (let ((*wm* wm))
+      (view-graph g)
+      (let ((win (wm-focus wm)))
+        (window-key win (normalize-key :right 0)) (window-key win (normalize-key :right 0))
+        (is-equal 20.0 (third (graph-rotation (gw-graph win))))))))
