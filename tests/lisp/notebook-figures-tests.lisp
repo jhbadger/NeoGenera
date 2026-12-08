@@ -42,7 +42,7 @@
     (is (< (length (png-encode-image im)) 6000))
     (is (string= (image-pixels im) (image-pixels (png-decode-image (png-encode-image im))))))
   ;; files
-  (let ((im (make-image 30 20 (rgb 5 6 7))) (path "/tmp/ng-nbf-test.png"))
+  (let ((im (make-image 30 20 (rgb 5 6 7))) (path (test-tmp "nbf-test.png")))
     (image-line im 0 0 29 19 (rgb 255 255 0) 2)
     (write-png-file path im)
     (is (string= (image-pixels im) (image-pixels (read-png-file path))))
@@ -92,7 +92,7 @@
   (dolist (f '("pic.md" "pic.html" "pic.pdf" "pic2.md")) (ignore-errors (delete-file (%string-concat dir "/" f)))))
 
 (deftest notebook-pictures-in-results
-  (multiple-value-bind (wm nb path) (%nbf-picture-notebook "/tmp/ng-nbf-test-dir")
+  (multiple-value-bind (wm nb path) (%nbf-picture-notebook (test-tmp "nbf-test-dir"))
     (declare (ignore path))
     (let ((text (nbc-output (nbx-cell (nth 1 (nb-cells nb))))))
       ;; the saved text of the result has markers, not the placeholder characters of the picture
@@ -105,7 +105,7 @@
     (is (search "9.0" (%nbw-cell-text nb 1)))))
 
 (deftest notebook-pictures-save-and-reload
-  (let ((dir "/tmp/ng-nbf-test-dir"))
+  (let ((dir (test-tmp "nbf-test-dir")))
     (%nbf-clean dir)
     (multiple-value-bind (wm nb path) (%nbf-picture-notebook dir)
       (declare (ignore wm))
@@ -151,7 +151,7 @@
     (%nbf-clean dir)))
 
 (deftest notebook-pictures-missing-file
-  (let ((dir "/tmp/ng-nbf-test-dir"))
+  (let ((dir (test-tmp "nbf-test-dir")))
     (%nbf-clean dir)
     (multiple-value-bind (wm nb path) (%nbf-picture-notebook dir)
       (declare (ignore wm))
@@ -167,7 +167,7 @@
     (%nbf-clean dir)))
 
 (deftest notebook-pictures-in-html-and-pdf
-  (let ((dir "/tmp/ng-nbf-test-dir"))
+  (let ((dir (test-tmp "nbf-test-dir")))
     (%nbf-clean dir)
     (multiple-value-bind (wm nb path) (%nbf-picture-notebook dir)
       (declare (ignore wm))
@@ -194,7 +194,7 @@
 
 (deftest notebook-plain-pdf-still-works
   ;; the PDF writer without pictures is as before
-  (let ((path "/tmp/ng-nbf-plain.pdf"))
+  (let ((path (test-tmp "nbf-plain.pdf")))
     (write-pdf path (list (cons :title "T") (cons :blank "") (cons :text "hello")))
     (let ((pdf (join-lines (read-file-lines path))))
       (is (search "(hello) Tj" pdf)) (is (not (search "/XObject" pdf))) (is (search "/Size 7" pdf)))
@@ -204,7 +204,7 @@
   ;; a picture whose height scales to a ratio (507 * 500/760) must not make the text after it a fraction such as 7509/19:
   ;; a PDF reader rejects that position and drops the text at the foot of the page
   (let* ((lines (list (cons :text "before") (list :image (make-image 760 507) 10 40 nil) (cons :text "after") (cons :code "more")))
-         (pages (%paginate lines)) (path "/tmp/ng-nbf-ratio.pdf"))
+         (pages (%paginate lines)) (path (test-tmp "nbf-ratio.pdf")))
     (dolist (page pages)
       (dolist (e page)
         (if (eq (first e) :image)
@@ -225,7 +225,7 @@
 
 (deftest notebook-graph-results
   ;; a graph has its title and labels in the picture: its result is nothing but rows of the picture
-  (let ((dir "/tmp/ng-nbf-test-dir") (g (graph-scatter '(1 2 3) '(1 2 3) :width 30 :height 8 :title "T" :xlabel "x" :ylabel "y")))
+  (let ((dir (test-tmp "nbf-test-dir")) (g (graph-scatter '(1 2 3) '(1 2 3) :width 30 :height 8 :title "T" :xlabel "x" :ylabel "y")))
     (is-equal 30 (graph-pcols g)) (is (> (graph-cols g) 30)) (is-equal (+ 8 1 2) (graph-rows g))      ; title row, plot, x range, label row
     (%nbf-clean dir)
     (%make-directory dir)

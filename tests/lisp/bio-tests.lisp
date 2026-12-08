@@ -101,7 +101,7 @@
   (let* ((seqs (list (make-bioseq (random-dna 130 :rng (make-rng 5)) :id "a" :description "d e") (make-bioseq "ACGT" :id "b"))) (text (fasta-string seqs :width 50)))
     (is (%string-search ">a d e" text 0)) (is-equal 2 (count-substring (format nil "~%>") (format nil "~%~A" text)))
     (let ((back (parse-fasta (split-lines text)))) (is-equal (mapcar #'bioseq-residues seqs) (mapcar #'bioseq-residues back)) (is-equal "d e" (bioseq-description (first back)))))
-  (let ((path "/tmp/ng-bio.fa")) (write-fasta (list (make-bioseq "ACGTACGT" :id "w")) path) (is-equal "w" (bioseq-id (first (read-fasta path)))) (delete-file path))
+  (let ((path (test-tmp "bio.fa"))) (write-fasta (list (make-bioseq "ACGTACGT" :id "w")) path) (is-equal "w" (bioseq-id (first (read-fasta path)))) (delete-file path))
   (is-equal nil (parse-fasta nil)) (is-equal 1 (length (parse-fasta '(">only" "ACGT" "" "TTTT"))))
   (let ((reads (read-fastq (fixture "tiny.fq"))))
     (is-equal 2 (length reads)) (is-equal "read1" (bioseq-id (first reads))) (is-equal "sample A" (bioseq-description (first reads)))
@@ -313,7 +313,7 @@
   ;; arguments are not interpreted by a shell
   (is-equal "a;b $HOME `x`" (string-trim (list #\Newline) (tool-result-output (run-tool "echo" '("a;b $HOME `x`")))))
   ;; a stand-in for BLAST, called through an absolute path
-  (let ((path "/tmp/ng-fake-blast.sh"))
+  (let ((path (test-tmp "fake-blast.sh")))
     (write-file-lines path (list "#!/bin/sh" "printf 'q1\\ts1\\t99.5\\t100\\t1\\t0\\t1\\t100\\t11\\t110\\t1e-30\\t200\\n'" "printf 'q1\\ts2\\t80.0\\t90\\t10\\t1\\t5\\t95\\t1\\t90\\t1e-10\\t100\\n'" "printf 'q2\\ts3\\t70.0\\t50\\t15\\t0\\t1\\t50\\t1\\t50\\t0.01\\t30\\n'"))
     (run-tool "chmod" (list "+x" path))
     (let ((hits (parse-blast-tabular (tool-lines (run-tool path nil)))))
@@ -418,7 +418,7 @@
 (deftest exit-criterion-genome
   ;; load a genome, annotate its ORFs, align a protein against a set, and display a tree -- all in one session
   (multiple-value-bind (genome genes) (synthetic-genome 40 777)
-    (let* ((path "/tmp/ng-genome.fa") (gz "/tmp/ng-genome.fa.gz"))
+    (let* ((path (test-tmp "genome.fa")) (gz (test-tmp "genome.fa.gz")))
       (write-fasta (list (make-bioseq genome :id "chrExit" :description "synthetic")) path)
       (run-tool "gzip" (list "-kf" path))
       (let* ((loaded (first (read-fasta gz))) (features (annotate-orfs loaded :min-length 75)) (proteins (cds-proteins features)))

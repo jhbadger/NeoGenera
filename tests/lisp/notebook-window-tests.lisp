@@ -108,7 +108,7 @@
   (is-equal nil (nbx-state (nth 1 (nb-cells nb)))))
 
 (deftest notebook-window-save-and-reopen
-  (let ((path "/tmp/ng-notebook-window-test.md") (wm (make-wm 24 90)))
+  (let ((path (test-tmp "notebook-window-test.md")) (wm (make-wm 24 90)))
     (let ((nb (open-notebook wm nil)))
       (nb-set-cells nb (parse-notebook *nbw-sample*))
       (nb-run-cell nb 1) (nb-run-cell nb 2)
@@ -121,7 +121,7 @@
       (is-equal 3 (length (nb-cells nb2)))
       (is (%nbw-has wm2 "=> 42"))                                       ; saved results come back
       (is (%nbw-has wm2 "(saved)"))
-      (is (%nbw-has wm2 "Notebook: ng-notebook-window-test.md")))
+      (is (%nbw-has wm2 (%string-concat "Notebook: " (path-filename path)))))
     (ignore-errors (delete-file path))))
 
 (deftest notebook-window-other-languages-and-keymap

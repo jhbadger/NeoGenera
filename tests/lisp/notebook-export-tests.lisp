@@ -57,7 +57,7 @@
   (is-equal '("aaaa" "aaaa" "aa") (%nb-pdf-pieces "aaaaaaaaaa" 4)))
 
 (deftest notebook-pdf-export
-  (let* ((cells (parse-notebook *nbe-sample*)) (path "/tmp/ng-notebook-export-test.pdf"))
+  (let* ((cells (parse-notebook *nbe-sample*)) (path (test-tmp "notebook-export-test.pdf")))
     (notebook->pdf cells path)
     (let ((text (join-lines (read-file-lines path))))
       (is (and (>= (length text) 5) (string= (subseq text 0 5) "%PDF-")))
@@ -66,7 +66,7 @@
     (ignore-errors (delete-file path))))
 
 (deftest notebook-export-files
-  (let* ((dir "/tmp/ng-nb-export-test") (path (%string-concat dir "/demo.md")) (cells (parse-notebook *nbe-sample*)))
+  (let* ((dir (test-tmp "nb-export-test")) (path (%string-concat dir "/demo.md")) (cells (parse-notebook *nbe-sample*)))
     (%make-directory dir)
     (write-notebook path cells)
     (is-equal (%string-concat dir "/demo.html") (export-notebook cells path "html"))
@@ -82,7 +82,7 @@
     (dolist (f '("demo.md" "demo.html" "demo.lisp" "demo.c" "demo.pdf")) (ignore-errors (delete-file (%string-concat dir "/" f))))))
 
 (deftest notebook-window-export-key
-  (let* ((dir "/tmp/ng-nb-export-test2") (path (%string-concat dir "/win.md")) (wm (make-wm 24 90)))
+  (let* ((dir (test-tmp "nb-export-test2")) (path (%string-concat dir "/win.md")) (wm (make-wm 24 90)))
     (%make-directory dir)
     (let ((nb (open-notebook wm nil)))
       (nb-set-cells nb (parse-notebook *nbe-sample*))
@@ -143,7 +143,7 @@
     (nb-select nb 0)))
 
 (deftest notebook-window-opening-files
-  (let* ((dir "/tmp/ng-nb-open-test") (a (%string-concat dir "/a.md")) (b (%string-concat dir "/b.md")) (wm (make-wm 24 90)))
+  (let* ((dir (test-tmp "nb-open-test")) (a (%string-concat dir "/a.md")) (b (%string-concat dir "/b.md")) (wm (make-wm 24 90)))
     (%make-directory dir)
     (write-notebook a (parse-notebook (join-lines (list "# A" "" "```lisp" "(+ 1 1)" "```"))))
     (write-notebook b (parse-notebook (join-lines (list "# B" "" "```lisp" "(+ 2 2)" "```" "" "```c" "int f(void) { return 1; }" "```"))))

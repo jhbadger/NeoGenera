@@ -146,7 +146,7 @@
       (is (search "(:I-WAS-SAVED \"test world\")" out)))
     (delete-file img))
   (let ((p (process-run-function "St-sleeper" (lambda () (process-sleep 30)))))
-    (is (handler-case (progn (save-world "/tmp/ng-never.img") nil) (error () t)))   ; not while processes run
+    (is (handler-case (progn (save-world (test-tmp "never.img")) nil) (error () t)))   ; not while processes run
     (process-kill p)
     (process-join p)))
 

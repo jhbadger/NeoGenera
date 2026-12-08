@@ -102,7 +102,7 @@ It continues here.
   (is-equal "Alpha Two" (doc-title (find-document :doc-test-a)))
   (is-equal 1 (count :doc-test-a (document-names)))
   ;; loading Markdown at run time
-  (let ((path "/tmp/ng-doc-test.md"))
+  (let ((path (test-tmp "doc-test.md")))
     (write-file-lines path (list "# From a file" "" "Some *text* here."))
     (let ((d (load-markdown-document :doc-test-md path :category :test)))
       (is-equal "From a file" (doc-title d))
@@ -433,7 +433,7 @@ It continues here.
   (is (functionp (toc-producer (doc-category (find-document :editor-manual))))))
 
 (deftest private-documents
-  (let ((*settings-path* (%string-concat "/tmp/ng-private-test-" (princ-to-string (get-universal-time)) "-"
+  (let ((*settings-path* (%string-concat (test-tmp "private-test-") (princ-to-string (get-universal-time)) "-"
                                          (princ-to-string (get-internal-real-time)) "/settings.lisp"))
         (*doc-bookmarks* nil))
     (signals-error (save-private-document "mine"))                  ; no bookmarks yet
@@ -448,7 +448,7 @@ It continues here.
     (delete-file (private-document-path "mine"))))
 
 (deftest init-file
-  (let* ((dir (%string-concat "/tmp/ng-init-test-" (princ-to-string (get-universal-time)) "-" (princ-to-string (get-internal-real-time))))
+  (let* ((dir (%string-concat (test-tmp "init-test-") (princ-to-string (get-universal-time)) "-" (princ-to-string (get-internal-real-time))))
          (path (%string-concat dir "/init.lisp"))
          (*init-file-path* path) (*init-file-loaded* nil) (*init-file-status* nil) (*init-file-enabled* t)
          (*package* *package*) (before (package-name *package*)))
@@ -519,7 +519,7 @@ It continues here.
 
 (deftest examiner-private-viewer
   (multiple-value-bind (wm lw) (make-test-wm)
-    (let ((*settings-path* (%string-concat "/tmp/ng-private-test-v-" (princ-to-string (get-universal-time)) "-"
+    (let ((*settings-path* (%string-concat (test-tmp "private-test-v-") (princ-to-string (get-universal-time)) "-"
                                            (princ-to-string (get-internal-real-time)) "/settings.lisp"))
           (*doc-bookmarks* nil) (*current-viewer* "Default"))
       (bookmark-topic :editor-manual)

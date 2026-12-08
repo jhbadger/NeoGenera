@@ -625,7 +625,7 @@
     (when home (is-equal (%string-concat home "/x.md") (values (%parse-arg 'pathname "~/x.md" t))))))
 
 (deftest tab-completes-file-name-arguments
-  (let ((dir "/tmp/ng-complete-test/"))
+  (let ((dir (%string-concat (test-tmp "complete-test") "/")))
     (ensure-directories-exist (%string-concat dir "sub dir/"))
     (dolist (f '("alpha.pas" "alphabet.pas" "beta.md")) (with-open-file (o (%string-concat dir f) :direction :output :if-exists :supersede) (write-line "x" o)))
     (multiple-value-bind (wm lw) (make-test-wm 24 100)
@@ -739,7 +739,7 @@
       (is (screen-has wm "No Inspector window is open"))
       ;; F10 names what would be lost
       (let ((b (ed-buffer ed)))
-        (setf (buffer-file b) "/tmp/ng-select-test.lisp")
+        (setf (buffer-file b) (test-tmp "select-test.lisp"))
         (buf-insert b "x")
         (wm-feed wm (esc "[21~"))
         (wm-draw wm)

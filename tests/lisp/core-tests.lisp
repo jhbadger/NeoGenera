@@ -2,6 +2,11 @@
 
 (in-package :cl)
 
+;;; A temporary path that is unique to this test run, so that parallel runs and directories left behind by
+;;; another user (or another run) never collide with the files the tests write.
+(defvar *test-run-id* (format nil "~D~D" (mod (get-universal-time) 1000000) (get-internal-real-time)))
+(defun test-tmp (name) (%string-concat "/tmp/ngt" *test-run-id* "-" name))
+
 (deftest macros
   (is-equal 3 (let ((x 1)) (incf x 2) x))
   (is-equal '(3 2 1) (let ((l nil)) (dolist (x '(1 2 3) l) (push x l))))

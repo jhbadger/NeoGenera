@@ -90,7 +90,7 @@ Some *commentary*." (nbc-source (first cells)))
 (deftest notebook-utf8-and-files
   (let* ((cells (list (make-markdown-cell (%nbt-lines "# Caf" "" "naïve text"))
                       (make-code-cell "(princ \"λ\")" "lisp" "λ")))
-         (path "/tmp/ng-notebook-format-test.md"))
+         (path (test-tmp "notebook-format-test.md")))
     (write-notebook path cells)
     (let ((back (read-notebook path)))
       (is-equal (notebook-string cells) (notebook-string back))

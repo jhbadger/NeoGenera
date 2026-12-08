@@ -315,13 +315,13 @@
   (is-equal '(("a" "b" "c") ("1" "2,x" "say \"hi\"") ("" "5" "6")) (parse-delimited (format nil "a,b,c~%1,\"2,x\",\"say \"\"hi\"\"\"~%,5,6~%") #\,))
   (is-equal '(("a" "b") ("1" "line1
 line2")) (parse-delimited (format nil "a,b~C~%1,\"line1~%line2\"" #\Return) #\,))
-  (let ((path "/tmp/ng-math-test.csv"))
+  (let ((path (test-tmp "math-test.csv")))
     (write-file-lines path (list "id,value,label,when" "1,2.5,alpha,NA" "2,,beta,7" "3,-1e2,\"ga,mma\",9"))
     (let ((d (read-csv path)))
       (is-equal 3 (df-nrow d)) (is-equal '(1 2 3) (coerce (df-col d "id") 'list)) (is-equal '(2.5 nil -100.0) (coerce (df-col d "value") 'list))
       (is-equal '("alpha" "beta" "ga,mma") (coerce (df-col d "label") 'list)) (is-equal '(nil 7 9) (coerce (df-col d "when") 'list))
-      (write-csv d "/tmp/ng-math-test2.csv")
-      (let ((e (read-csv "/tmp/ng-math-test2.csv"))) (is-equal (coerce (df-col d "label") 'list) (coerce (df-col e "label") 'list)) (is-equal (coerce (df-col d "value") 'list) (coerce (df-col e "value") 'list))))
+      (write-csv d (test-tmp "math-test2.csv"))
+      (let ((e (read-csv (test-tmp "math-test2.csv")))) (is-equal (coerce (df-col d "label") 'list) (coerce (df-col e "label") 'list)) (is-equal (coerce (df-col d "value") 'list) (coerce (df-col e "value") 'list))))
     (write-file-lines path (list (format nil "a~Cb" #\Tab) (format nil "1~C2" #\Tab) (format nil "3~C4" #\Tab)))
     (is-equal '(2 4) (coerce (df-col (read-tsv path) "b") 'list))
     (is-equal 2 (df-ncol (read-csv path :separator #\Tab :header nil)))
@@ -335,7 +335,7 @@ line2")) (parse-delimited (format nil "a,b~C~%1,\"line1~%line2\"" #\Return) #\,)
       (is-equal '("1-" "--1") (coerce (df-col d "x") 'list)))
     (write-file-lines path (list "a,b" "1,N_A" "N_A,2.5"))
     (let ((d (read-csv path))) (is-equal '(1 nil) (coerce (df-col d "a") 'list)) (is-equal '(nil 2.5) (coerce (df-col d "b") 'list)))
-    (delete-file path) (delete-file "/tmp/ng-math-test2.csv")))
+    (delete-file path) (delete-file (test-tmp "math-test2.csv"))))
 
 (deftest plots
   (let* ((x (loop for i from 0 below 30 collect (float i))) (y (mapcar (lambda (v) (* v v)) x)))
@@ -354,7 +354,7 @@ line2")) (parse-delimited (format nil "a,b~C~%1,\"line1~%line2\"" #\Return) #\,)
   (is (%string-search "<polyline" (svg-line '(1 2 3) '(1 4 9)) 0))
   (is-equal 4 (count-substring "<rect x" (svg-histogram '(1 2 3 4 5 6) :bins 4)))
   (is-equal 5 (count-substring "<rect" (svg-heatmap (mat '((1 2) (3 4))))))
-  (let ((p "/tmp/ng-plot.svg")) (write-svg (svg-line '(1 2) '(1 2)) p) (is (%string-search "<svg" (join-lines (read-file-lines p)) 0)) (delete-file p))
+  (let ((p (test-tmp "plot.svg"))) (write-svg (svg-line '(1 2) '(1 2)) p) (is (%string-search "<svg" (join-lines (read-file-lines p)) 0)) (delete-file p))
   (is (%string-search "Plot" (with-output-to-string (*standard-output*) (print-plot "Plot")) 0)))
 
 (defun count-substring (needle haystack)
@@ -396,7 +396,7 @@ line2")) (parse-delimited (format nil "a,b~C~%1,\"line1~%line2\"" #\Return) #\,)
 
 (deftest exit-criterion-analysis
   ;; load a CSV, fit a model, test, and plot -- the phase 8 exit criterion, end to end
-  (let ((path "/tmp/ng-analysis.csv") (rng (make-rng 31337)) (lines (list "dose,group,response")))
+  (let ((path (test-tmp "analysis.csv")) (rng (make-rng 31337)) (lines (list "dose,group,response")))
     (dotimes (i 40)
       (let* ((dose (+ 1.0 (* 0.25 i))) (grp (if (evenp i) "A" "B")) (resp (+ 2.0 (* 1.5 dose) (if (string= grp "B") 1.0 0.0) (rand-normal 0.0 0.3 rng))))
         (setq lines (append lines (list (format nil "~,4F,~A,~,4F" dose grp resp))))))
