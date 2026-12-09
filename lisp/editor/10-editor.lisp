@@ -1082,9 +1082,11 @@ unbound variables) are recorded for Edit Compiler Warnings."
                     (let ((start pos))
                       (setq pos p)
                       (if buffer
-                          (let ((*compiler-notes* nil))
-                            (unwind-protect (setq last (multiple-value-list (eval form)))
-                              (dolist (n *compiler-notes*) (setq notes (cons (list (car n) (cadr n) (+ base start)) notes)))))
+                          (progn
+                            (dolist (v (form-unused-variables form)) (setq notes (cons (list :unused-variable v (+ base start) nil) notes)))
+                            (let ((*compiler-notes* nil))
+                              (unwind-protect (setq last (multiple-value-list (eval form)))
+                                (dolist (n *compiler-notes*) (setq notes (cons (list (car n) (cadr n) (+ base start) (caddr n)) notes))))))
                           (setq last (multiple-value-list (eval form))))))))
           (let ((o (get-output-stream-string out)))
             (ed-message* ed "~A~{~S~^, ~}" (if (> (length o) 0) (%string-concat (substitute #\Space #\Newline o) " => ") "=> ") last)))

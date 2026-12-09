@@ -106,8 +106,8 @@ can run with `M-x`.
 | `C-x C-f` | find or create a file (Tab completes) |
 | `C-x C-s` | save; the first save in a session keeps a numbered backup `file.~1~` (the last three are kept) |
 | `C-x C-w` | save as |
-| `C-x b` `C-x k` `C-x C-b` | switch, kill and list buffers |
-| `M-x edit-buffers` | the buffers as a list you act on, as in Genera: `RET` select, `s` flag to save, `k` flag to kill, `u` unflag, `~` say it is unmodified, `x` do what the flags say (killing a modified buffer asks first), `g` refresh, `q` leave |
+| `C-x b` `C-x k` | switch to and kill a buffer |
+| `C-x C-b`, `M-x edit-buffers` | the buffers as a list you act on, as in Genera: `RET` select, `s` flag to save, `k` flag to kill, `u` unflag, `~` say it is unmodified, `x` do what the flags say (killing a modified buffer asks first), `g` refresh, `q` leave |
 | `C-x d` | Dired, the directory editor: `n p` move, `RET` open, `d` flag, `u` unflag, `x` delete flagged, `R` rename, `+` new directory |
 | `M-x` | run any command by name, with completion |
 
@@ -209,6 +209,15 @@ Other language modes can be added the same way: a mode is a symbol whose propert
 `mode-name`, `line-syntax` function (for colouring), `match-offsets` function and `before-self-insert` and
 `after-self-insert` hooks, and `*auto-mode-alist*` maps file name suffixes to modes.
 
+## Hardcopy
+
+`M-x hardcopy-buffer`, `M-x hardcopy-region` and `M-x hardcopy-file` make a listing on paper, as Genera's Hardcopy commands do: a PDF in the
+current directory named after the buffer (`C-u` first puts line numbers in the margin). The listing is monospaced, long lines are
+wrapped (the rest indented), the file name, its length and the date are at the top, and characters outside Latin-1 print as `?`. If
+`*hardcopy-printer*` is a printer's name (or `t` for the default one) the PDF is then sent with the system's `lp`; set it in your init file. The
+Listener has `:hardcopy file FILE [OUTPUT]` and `:hardcopy screen [OUTPUT]`, and from Lisp there are [hardcopy-file](fn:hardcopy-file),
+[hardcopy-text](fn:hardcopy-text) and [hardcopy-screen](fn:hardcopy-screen).
+
 ## Unicode
 
 Text is UTF-8. Point moves over whole characters, and an accent written as a separate combining mark moves
@@ -238,10 +247,19 @@ changes since it was read. Each command also has an `-of-buffer` form for the cu
 
 ### Compiler warnings
 
-Evaluating Lisp from a buffer (`C-M-x`, `C-x C-e`, evaluate region or buffer) keeps the compiler's warnings: a call
-of a function that is not defined, and a reference to a variable that is neither bound nor special. A warning for a
-function that a later definition supplies (in the same buffer or anywhere else) is dropped, as it would be at the end of
-a compilation unit, and a recursive call is never one.
+Evaluating Lisp from a buffer (`C-M-x`, `C-x C-e`, evaluate region or buffer) keeps the warnings about what was evaluated:
+
+* a call of a function that is not defined, and a reference to a variable that is neither bound nor special;
+* a call with a number of arguments the function does not take (too few, too many, keyword arguments that are not in pairs); the message
+  says what the function takes: `EGL-A is called with 3 arguments, but it takes (x y)`;
+* a variable that is bound and never used: a `let`, `let*` or `multiple-value-bind` variable, or a parameter of a `defun`, `defmacro`,
+  `defmethod`, `lambda`, `flet` or `labels`, whose name appears nowhere in the code it scopes over and is not declared `ignore` or
+  `ignorable` (nor special). Variables that macros bind (`dotimes`, `dolist`, `loop`, `destructuring-bind`) are never reported.
+
+Like a compilation unit, the editor does not complain about a function that a later definition supplies (in the same buffer or anywhere
+else): warnings are checked again whenever they are listed, against the definitions as they are by then. A call of a function that was not
+defined when it was compiled becomes a wrong-argument-count warning if the function turns out to take other arguments, and disappears when
+it is right. A recursive call is never undefined, and unused-variable warnings go only when you evaluate the corrected text.
 
 | Command | Action |
 |---|---|

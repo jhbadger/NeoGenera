@@ -254,8 +254,15 @@ levels; the default is 3): links in the HTML, an indented Contents list in the P
 code leaves the front matter out. A notebook without front matter exports exactly as before.
 
 **Figure options.** On the fence of a cell that makes pictures: `fig.width=500` and `fig.height=300` give the size, in pixels, a picture is
-shown at in the HTML (give one and the other follows the picture's proportions), `fig.align=center` (or `left`, `right`) places it, and
-`fig.cap=Words_of_the_caption` adds a caption under it (an underscore is a space) in both the HTML and the PDF.
+shown at in the HTML and the PDF (a pixel is 3/4 of a point; give one and the other follows the picture's proportions; a picture wider than the
+page is scaled to fit), `fig.align=center` (or `left`, `right`) places it in the HTML, and `fig.cap=Words_of_the_caption` adds a caption under it (an
+underscore is a space) in both the HTML and the PDF.
+
+`fig.views=4` makes a cell that returns a 3-D graph show it from several sides: the graph as it is, and then three more turned about the z axis by
+equal steps (for a count `n`, `n - 1` more); or give the views yourself, `fig.views=0:0:90,20:0:45`, each `rx:ry:rz` in degrees, in addition to the
+graph as it is. The extra views are drawn into the cell's result like the first, so they are in the window, in the saved file, and in every
+export (HTML, PDF, Jupyter). A graph that is not 3-D, and a cell with no graph, are unchanged; a cell that returns several 3-D graphs gets the
+views of each. The option works in Lisp and Wolfram cells.
 
 **Cell options.** Words after the language on a cell's opening fence, written `name=value`, say how the cell is run and what an
 export shows of it. For example a fence that opens with `lisp echo=false results=hide` marks a cell that computes something and

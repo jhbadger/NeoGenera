@@ -11,6 +11,7 @@
   (wm-draw wm))
 
 (defun make-editor-wm ()
+  (setq *notifications* nil)
   (let* ((wm (make-wm 30 100)) (ed (make-instance 'editor-window :title "Editor" :x 0 :y 0 :w 100 :h 28)))
     (wm-add-window wm ed)
     (ed-switch-to-buffer ed (make-buffer "work"))

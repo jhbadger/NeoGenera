@@ -70,6 +70,8 @@
     "lisp/ui/67-stepper-ui.lisp"
     "lisp/ui/65-settings.lisp"
     "lisp/ui/68-layouts.lisp"
+    "lisp/ui/69-notifications.lisp"
+    "lisp/ui/69-hardcopy.lisp"
     "lisp/ui/70-peek.lisp"
     "lisp/ui/75-files.lisp"
     "lisp/ui/80-demos.lisp"

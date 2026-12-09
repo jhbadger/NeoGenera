@@ -22,6 +22,35 @@
                  (values nil nil))))
           (t (values nil nil)))))
 
+(defun %lambda-list-bounds (ll)
+  "(values required optional rest-p key-p) of the lambda list LL: how many arguments it takes before the optional ones, how many optional,
+whether there is a &rest or &body, and whether there are &key parameters."
+  (let ((req 0) (opt 0) (rest nil) (key nil) (state :req))
+    (dolist (x ll)
+      (cond ((eq x '&optional) (setq state :opt))
+            ((member x '(&rest &body)) (setq rest t state :rest))
+            ((eq x '&key) (setq key t state :key))
+            ((member x '(&aux)) (setq state :aux))
+            ((eq x '&allow-other-keys) nil)
+            ((member x '(&environment &whole)) (setq state :skip))
+            ((eq state :req) (setq req (+ req 1)))
+            ((eq state :opt) (setq opt (+ opt 1)))
+            ((eq state :skip) (setq state :req))))
+    (values req opt rest key)))
+
+(defun call-arity-ok-p (sym nargs)
+  "Two values: whether the function named SYM accepts NARGS arguments, and whether its lambda list is known (when it is not, the first
+is true).  Keyword arguments must come in pairs; the keywords themselves are not checked."
+  (multiple-value-bind (ll found) (symbol-arglist sym)
+    (if (not found)
+        (values t nil)
+        (multiple-value-bind (req opt rest key) (%lambda-list-bounds ll)
+          (values (and (>= nargs req)
+                       (cond (rest t)
+                             (key (or (<= nargs (+ req opt)) (evenp (- nargs req opt))))
+                             (t (<= nargs (+ req opt)))))
+                  t)))))
+
 (defun arglist-string (sym)
   (multiple-value-bind (ll found) (symbol-arglist sym)
     (and found (let ((*package* (or (symbol-package sym) *package*))) (format nil "(~A~{ ~A~})" (string-downcase (symbol-name sym)) (mapcar (lambda (x) (string-downcase (princ-to-string x))) ll))))))

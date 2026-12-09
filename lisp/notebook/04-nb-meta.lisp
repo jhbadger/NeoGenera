@@ -16,7 +16,9 @@
 ;;;;
 ;;;; FIGURE OPTIONS on a code cell's fence steer how its pictures are exported:  fig.width=500 and fig.height=300 (pixels,
 ;;;; the other follows the picture's proportions), fig.align=center (or left, right) and fig.cap=Words_of_a_caption (an
-;;;; underscore is a space).  The width, height and alignment affect the HTML; the caption appears in HTML and PDF.
+;;;; underscore is a space).  The width and height (HTML and PDF) and the alignment (HTML) change how pictures are exported; the caption
+;;;; appears in HTML and PDF.  fig.views=4 (or fig.views=0:0:90,20:0:45) adds more views of a 3-D graph the cell makes to its result: see
+;;;; NB-VIEW-ROTATIONS.
 
 (in-package :cl)
 
@@ -153,3 +155,38 @@ the shallowest heading), in order.  Anchors and numbers are those NB-NEXT-HEADIN
 
 (defun nb-toc-depth (meta)
   (or (let ((v (nb-meta meta "toc-depth"))) (and v (let ((n (parse-integer v :junk-allowed t))) (and n (> n 0) n)))) 3))
+
+;;; ---- more views of a 3-D result -------------------------------------------------------------------------------------------
+
+(defun nb-view-rotations (spec graph)
+  "The rotations (rx ry rz, in degrees) of the extra views that the fig.views option SPEC asks for of the 3-D GRAPH.  SPEC is a count,
+\"4\": that many views in all, the graph as it is first and then ones turned about the z axis by equal steps (so 3 more for 4); or a
+list of rotations, \"0:0:90,20:0:45\", each rx:ry:rz, absolute, in addition to the graph as it is.  NIL if SPEC means nothing."
+  (let ((base (or (graph-rotation graph) (list 0.0 0.0 0.0))))
+    (cond ((and (> (length spec) 0) (every #'digit-char-p spec))
+           (let ((n (parse-integer spec)))
+             (when (and (> n 1) (<= n 36))
+               (loop for i from 1 below n collect (list (first base) (second base) (+ (third base) (* i (/ 360.0 n))))))))
+          (t (let ((out nil))
+               (dolist (item (%split-string spec #\,))
+                 (let ((nums (mapcar (lambda (p) (let ((v (ignore-errors (let ((*read-default-float-format* 'double-float)) (read-from-string p))))) (and (realp v) (float v))))
+                                     (%split-string item #\:))))
+                   (when (and (= (length nums) 3) (every #'identity nums)) (setq out (cons nums out)))))
+               (nreverse out))))))
+
+(defun nb-add-views (nb x)
+  "If code cell wrapper X has a fig.views option and its values include 3-D graphs, add the extra views of each to the end of its result
+(as pictures, like the first), so that the window, the saved file and every export show them."
+  (let* ((c (nbx-cell x)) (spec (nb-cell-option c "fig.views")))
+    (when spec
+      (let ((graphs (remove-if-not #'graph-rotatable-p (nbx-values x))) (ob (nbx-obuf x)))
+        (when graphs
+          (let ((out (make-instance 'pane-stream :obuf ob)))
+            (dolist (g graphs)
+              (dolist (r (nb-view-rotations spec g))
+                (handler-case
+                    (progn (unless (= 0 (ob-current-column ob)) (terpri out))
+                           (present (rotate-graph g (first r) (second r) (third r)) :stream out)
+                           (terpri out))
+                  (error (e) (%nb-note out "; view ~A:~A:~A: ~A" (first r) (second r) (third r) e)))))))))
+    x))

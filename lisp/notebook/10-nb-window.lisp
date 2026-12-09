@@ -475,6 +475,7 @@ must see it); a terminal resize that arrives meanwhile is handled afterwards."
                                           (setf (nbx-state x) :running)
                                           (unwind-protect (%nb-with-stop (lambda () (%nb-eval nb x)))
                                             (when (eq (nbx-state x) :running) (setf (nbx-state x) prior))))))
+                            (when (eq state :ok) (nb-add-views nb x))            ; fig.views: more views of a 3-D result
                             (setf (nbx-elapsed x) (/ (- (get-internal-real-time) t0) (float internal-time-units-per-second)))
                             (setf (nbx-state x) state (nbx-count x) (setf (nb-counter nb) (+ 1 (nb-counter nb)))
                                   (nbx-ran-source x) (nbc-source c)

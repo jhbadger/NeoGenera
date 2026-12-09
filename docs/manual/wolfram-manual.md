@@ -267,6 +267,7 @@ A code cell can be written in `wolfram` (`C-c C-g` sets the language; the fence 
 * The cell is cut into statements as a Wolfram notebook cuts it (see "Statements"), and run in order. The value of the last statement is shown as `=> value` in Wolfram syntax, unless that statement ends with a
   semicolon. A plot is shown as a picture, and can be clicked.
 * `CellValue[3]` and `CellValue["name"]` give a Lisp cell's value (named with `C-c C-s`) to a Wolfram cell, and `(cell-value 3)` or `(cell-value :name)` in a Lisp cell gives a Wolfram cell's value as a Lisp expression.
+* A cell that makes a 3-D plot can show it from several sides with the cell option `fig.views=4` (see `topic:notebook-manual`).
 * Errors appear in the cell as `Error: ...`; `C-g` stops a cell that runs too long.
 * The file type of tangled Wolfram cells is `.wl`, with `(* comments *)`. An R Markdown or Jupyter file with Wolfram chunks, cells or kernels (`wolfram`, `mathematica`) is read as Wolfram cells.
 

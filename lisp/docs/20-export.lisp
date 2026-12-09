@@ -152,15 +152,19 @@ table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.2em .6em;tex
 
 (defun %paginate (lines)
   "Split LINES into pages of entries: (font size x y text) for text, and (:image x y width height image) for a picture.  A line
-(:IMAGE image rows cols prefixes) is a picture with, beside each of its ROWS rows, the text in the list PREFIXES."
+(:IMAGE image rows cols prefixes) is a picture with, beside each of its ROWS rows, the text in the list PREFIXES; a fifth element
+(width height), in pixels, says what size to show it at (a pixel is 3/4 of a point), instead of its own."
   (let ((pages nil) (cur nil) (y 738))
     (flet ((new-page () (when cur (setq pages (cons (nreverse cur) pages))) (setq cur nil y 738)))
       (dolist (ln lines)
         (if (eq (car ln) :image)
             (let* ((spec (cdr ln)) (img (first spec)) (rows (max 1 (second spec))) (prefixes (fourth spec))
                    (prefw (let ((m (reduce #'max (mapcar #'length prefixes) :initial-value 0))) (if (> m 0) (+ 3 (round (* 4.8 m))) 0)))
-                   (wpts (min (* 0.75 (image-width img)) (- 500 prefw)))
-                   (hpts (* (image-height img) (/ wpts (image-width img)))))
+                   (size (fifth spec))
+                   (wpts (min (* 0.75 (if size (first size) (image-width img))) (- 500 prefw)))
+                   (hpts (if size
+                             (* 0.75 (second size) (/ wpts (* 0.75 (first size))))      ; the size asked for, scaled down if it is too wide
+                             (* (image-height img) (/ wpts (image-width img))))))
               (when (> hpts 660) (setq wpts (* wpts (/ 660 hpts)) hpts 660))
               (when (and (< (- y hpts 4) 54) cur) (new-page))
               ;; Y stays an integer: (* h (/ w0 w)) is often a ratio such as 7509/19, which a PDF reader cannot parse, so the

@@ -11,8 +11,8 @@ stacks and its own special bindings; global values, functions and the heap are s
   (lambda () (dotimes (i 10) (print i) (process-sleep 1))))
 ```
 
-`process-run-function` takes a name (or a list of options: `:name`, and `:output` for the stream the process
-prints to) and a function with its arguments, starts the process and returns it at once. A background process
+`process-run-function` takes a name (or a list of options: `:name`, `:output` for the stream the process
+prints to, and `:notify` for a notification when it finishes, see `topic:window-system`) and a function with its arguments, starts the process and returns it at once. A background process
 prints into a buffer of its own: `process-output-text` returns what it printed, and Peek shows the last line.
 It reads from an empty stream, and starts in the package of the process that created it.
 
@@ -26,7 +26,7 @@ A `process` is a structure: `process-name`, `process-state` (`:active`, `:done`,
 `process-state-summary`, `process-active-p`, `process-run-time` (seconds of processor time), `process-id`,
 `process-result` (the values of the function, as a list), `process-error` and `process-backtrace` (for a process
 that got an error), `process-function`, `process-args`, `process-output`, `process-initial`, `process-arrested`,
-`process-interrupts`, `process-created` and `process-finished` (universal times). `process-p` recognizes one. The
+`process-interrupts`, `process-notify` (true if a notification is due when it finishes), `process-created` and `process-finished` (universal times). `process-p` recognizes one. The
 output buffer is a `process-output-stream`.
 
 ## Scheduling

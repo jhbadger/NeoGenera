@@ -262,14 +262,42 @@ history. Command history can contain anything you typed, so check who can read y
 ## Window layouts and the who-line
 
 `:save-layout NAME` remembers where every window is, how big it is, which is in front and how the windows are tiled.
-`:restore-layout NAME` puts the windows that are open now back as that layout had them: windows are matched by kind and
-title, a window the layout names that is not open is reported rather than created, and windows the layout does not
-mention are left alone. `:layouts` lists the saved layouts and `:forget-layout NAME` removes one. Layouts are kept in
+`:restore-layout NAME` puts the windows back as that layout had them: windows are matched by kind and title (then by kind alone),
+and windows the layout does not mention are left alone. A window the layout names that you have closed is **opened again** when
+the layout knows how: each window is saved with a recipe, the little data it takes to make such a window again. These can be remade: a
+Listener, an editor (with the files its buffers visited), a notebook (with its file), a file browser (its directory), a documentation
+window (its topic and viewer), Peek (its mode), Settings, Metering, and any game or demo. Windows that hold data only in memory (an
+Inspector, a graph, a data frame) cannot be, and are reported: `Layout work: 5 windows placed (2 opened again); not open, and not known
+how to open: inspector-window`. `(restore-window-layout name wm :reopen nil)` only moves what is open. Layouts saved by earlier versions,
+which have no recipes, still work. `:layouts` lists the saved layouts and `:forget-layout NAME` removes one. Layouts are kept in
 `layouts.lisp` beside the settings file (`~/.neogenera/` or `$NEOGENERA_HOME`), so they last from one session to the next.
 
 The bottom line (the who-line) shows the time, user, package and the number of processes, and, when there is room, two
 gauges: `Heap [###.....] 12.3M` is how full the old generation is and its size, and `GC 2%` is the share of recent time
 spent collecting garbage (`:show-gc-status` has the details). The `wholine` setting turns the gauges `off`.
+
+## Notifications
+
+Things that happen while you are busy with something else (a background process gets an error or finishes, a reminder falls due) are
+**notifications**. Each is shown on the bottom line until the next key or click, and counted in the who-line (`Notifications: 2`) until you have read
+it. They are kept, the newest 200, so one that went by can be looked at again:
+
+| Command | |
+|---|---|
+| `:notifications` | show the new ones, oldest first, and mark them read; `:notifications all` shows every one |
+| `:clear-notifications` | forget them |
+| `:remind 90 stir the sauce` | a notification of kind `:reminder` after 90 seconds |
+
+A process started with `(process-run-function '(:name "Long job" :notify t) ...)` notifies when it finishes, and the error of any background
+process is a notification of kind `:error`. For your own programs, [notify](fn:notify) `text :kind :source` records one from any process,
+[show-notifications](fn:show-notifications), [clear-notifications](fn:clear-notifications) and [remind](fn:remind) are the Lisp forms of the commands, and
+`*notifications*` is the list. (Genera also had Converse, messages between users; there is one user here.)
+
+## Hardcopy
+
+`:hardcopy file FILE [OUTPUT]` makes a PDF listing of a file, and `:hardcopy screen [OUTPUT]` one of the screen as text; the editor has
+`hardcopy-buffer` and `hardcopy-region` (see `topic:editor-manual`). With `*hardcopy-printer*` set to a printer's name, or `t`, the
+PDF is also sent to it with `lp`.
 
 ## Colours and terminals
 

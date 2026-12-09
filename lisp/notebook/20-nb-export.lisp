@@ -206,8 +206,9 @@ the page still means what it did; only a run of more than WIDTH / 2 characters w
                                    :nodes (mapcar #'nb-number-heading-node (%nb-drop-title-h1 (markdown->nodes text) title)))
                         width)))
 
-(defun %nb-pdf-output-lines (text)
-  "The PDF lines of the saved result TEXT: its text lines after a marker, its pictures as (:IMAGE image rows cols prefixes) lines."
+(defun %nb-pdf-output-lines (text &optional opts)
+  "The PDF lines of the saved result TEXT: its text lines after a marker, its pictures as (:IMAGE image rows cols prefixes) lines.
+OPTS, the figure options of the cell (see NB-FIGURE-OPTIONS), give the size the pictures are shown at when they say fig.width or fig.height."
   (let ((out nil))
     (dolist (item (nb-output-items text))
       (if (eq (car item) :text)
@@ -217,7 +218,9 @@ the page still means what it did; only a run of more than WIDTH / 2 characters w
             (declare (ignore suffixes))
             (let ((img (nb-resolve-image ref *nb-export-dir*)))
               (setq out (cons (if img
-                                  (cons :image (list img rows cols prefixes))
+                                  (cons :image (list img rows cols prefixes
+                                                     (and (or (getf opts :width) (getf opts :height))
+                                                          (multiple-value-list (nb-figure-size opts (image-width img) (image-height img))))))
                                   (cons :code (format nil "  > [picture not available: ~A]" ref)))
                               out))))))
     (reverse out)))
@@ -257,7 +260,7 @@ adds a contents list and number-sections: true numbers the headings; a fig.cap c
                 (dolist (part (nb-output-parts c))
                   (if (eq (car part) :markdown)
                       (setq lines (append lines (%nb-pdf-markdown-lines title (cadr part) width)))
-                      (setq lines (append lines (%nb-pdf-output-lines (cadr part)) (list (cons :blank ""))
+                      (setq lines (append lines (%nb-pdf-output-lines (cadr part) (nb-figure-options c)) (list (cons :blank ""))
                                           (let ((cap (getf (nb-figure-options c) :cap)))
                                             (and cap (search "![](" (cadr part))
                                                  (list (cons :text (format nil "  Figure: ~A" cap)) (cons :blank "")))))))))))))

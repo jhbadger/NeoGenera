@@ -204,9 +204,11 @@
 ;;; ---- errors in background processes are announced in the mouse documentation line --------------------------------
 
 (defun %announce-process-error (p c)
-  (when *wm*
-    (setf (wm-message *wm*) (format nil "Process ~A got an error: ~A  (:peek to look)" (process-name p) (condition-report-string c))
-          (wm-dirty *wm*) t)))
+  (if (fboundp 'notify)
+      (funcall 'notify (format nil "Process ~A got an error: ~A  (:peek to look)" (process-name p) (condition-report-string c)) :kind :error)
+      (when *wm*
+        (setf (wm-message *wm*) (format nil "Process ~A got an error: ~A  (:peek to look)" (process-name p) (condition-report-string c))
+              (wm-dirty *wm*) t))))
 (setq *process-error-hook* #'%announce-process-error)
 
 (define-select-activity #\P "Peek" (lambda (w) (typep w 'peek-window)) #'open-peek)

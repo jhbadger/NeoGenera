@@ -143,10 +143,14 @@
           (is-equal want-lw (%geom lw)) (is-equal want-w2 (%geom w2))
           (is (eq lw (car (wm-windows wm))))                   ; the saved stacking order: lw in front
           (is-equal :vertical (wm-layout wm))
-          ;; a window that is gone is reported, and the others are still placed
+          ;; a window that is gone is reported (with :reopen nil), and the others are still placed
           (wm-close-window wm w2)
-          (multiple-value-bind (placed missing) (restore-window-layout "ngt-one" wm)
-            (is-equal 1 placed) (is-equal 1 (length missing)))
+          (multiple-value-bind (placed missing reopened) (restore-window-layout "ngt-one" wm :reopen nil)
+            (is-equal 1 placed) (is-equal 1 (length missing)) (is-equal 0 reopened))
+          ;; and by default made again, since a Listener has a recipe
+          (multiple-value-bind (placed missing reopened) (restore-window-layout "ngt-one" wm)
+            (is-equal 2 placed) (is-equal nil missing) (is-equal 1 reopened))
+          (is (find "Second" (wm-windows wm) :key #'window-title :test #'string=))                   ; the new window has the old title
           ;; layouts persist in their file and are read back
           (is (probe-file (window-layouts-path)))
           (setq *window-layouts* nil *window-layouts-loaded* nil)

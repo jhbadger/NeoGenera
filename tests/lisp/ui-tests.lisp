@@ -10,6 +10,7 @@
     (format nil "~C[<~D;~D;~D~A" (code-char 27) b (+ x 1) (+ y 1) (if (eq kind :release) "m" "M"))))
 
 (defun make-test-wm (&optional (rows 24) (cols 80))
+  (setq *notifications* nil)                      ; unread notifications from other tests would show in the who-line
   (let* ((wm (make-wm rows cols)) (lw (make-instance 'listener-window :title "Listener")))
     (wm-add-window wm lw)
     (wm-tile wm :horizontal)

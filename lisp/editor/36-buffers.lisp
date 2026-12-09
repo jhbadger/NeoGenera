@@ -1,6 +1,6 @@
 ;;;; 36-buffers.lisp -- Edit Buffers: the editor's buffers as a list you can act on, after Genera's Zmacs.
 ;;;;
-;;;; M-x Edit Buffers (C-x C-b also lists them) shows one line per buffer -- a flag column, a modified mark, the
+;;;; M-x Edit Buffers (C-x C-b; M-x List Buffers is the old plain listing) shows one line per buffer -- a flag column, a modified mark, the
 ;;;; buffer's name, its size, its mode and its file -- in a read-only *Edit Buffers* buffer with these keys:
 ;;;;
 ;;;;   RET or f   select the buffer on this line        s   flag it to be saved        k   flag it to be killed
@@ -102,6 +102,8 @@ of the flags to keep."
              (ed-read-string ed (format nil "~D flagged buffer~:P modified; kill anyway? (yes or no) " (length dirty))
                              (lambda (ans) (if (string= ans "yes") (%edit-buffers-do ed lb) (ed-message* ed "Cancelled")))))
             (t (%edit-buffers-do ed lb))))))
+
+(bind "C-x C-b" 'edit-buffers)
 
 (dolist (b '(("n" edit-buffers-next-line) ("p" edit-buffers-previous-line) ("<down>" edit-buffers-next-line) ("<up>" edit-buffers-previous-line)
              ("<return>" edit-buffers-select) ("f" edit-buffers-select) ("s" edit-buffers-save-flag) ("k" edit-buffers-kill-flag)

@@ -29,6 +29,7 @@
   (arrested nil)
   (created (get-universal-time))
   (finished nil)
+  (notify nil)                 ; true: tell the user (a notification) when it finishes
   (stack-group nil))           ; the STACK-GROUP of this process (see 62-stack-group.lisp)
 
 (defmethod print-object ((p process) stream)
@@ -39,6 +40,8 @@
 (defvar *initial-process* nil)
 (defvar *recent-processes* nil "Processes that finished recently, newest first (kept for Peek).")
 (defparameter *recent-process-limit* 20)
+(defvar *process-finish-hook* nil
+  "When non-NIL, a function of a process called when a process started with :NOTIFY true finishes.")
 (defvar *process-error-hook* nil
   "When non-NIL, a function of (process condition) called when a process gets an error it does not handle.")
 
@@ -130,11 +133,12 @@ processor if BODY waits, sleeps or reads).  Keep BODY short."
 
 (defun process-run-function (name-or-options function &rest args)
   "Start a process that applies FUNCTION to ARGS, and return it.  NAME-OR-OPTIONS is a name or a list of
-options: :NAME, and :OUTPUT -- the stream the process prints to (default: a buffer of its own, shown by
-Peek and PROCESS-OUTPUT-TEXT).  The process starts in the caller's package."
+options: :NAME, :OUTPUT -- the stream the process prints to (default: a buffer of its own, shown by
+Peek and PROCESS-OUTPUT-TEXT), and :NOTIFY -- true to be told, by a notification, when it finishes.  The process starts in the
+caller's package."
   (let* ((opts (if (and (consp name-or-options) (keywordp (car name-or-options))) name-or-options (list :name name-or-options)))
          (out (getf opts :output :buffer))
-         (p (%make-process :name (princ-to-string (getf opts :name "Anonymous")) :function function :args args))
+         (p (%make-process :name (princ-to-string (getf opts :name "Anonymous")) :function function :args args :notify (getf opts :notify)))
          (pkg *package*))
     (current-process)
     (setf (process-output p) (if (eq out :buffer) (make-instance 'process-output-stream) out))
@@ -168,7 +172,8 @@ Peek and PROCESS-OUTPUT-TEXT).  The process starts in the caller's package."
                    :done)))
       (setf (process-state p) (if (member outcome '(:done :killed :error)) outcome :aborted)
             (process-whostate p) (string-capitalize (symbol-name (process-state p))))
-      (%process-retire p))))
+      (%process-retire p)
+      (when (and (process-notify p) *process-finish-hook*) (ignore-errors (funcall *process-finish-hook* p))))))
 
 ;;; ---- waiting ------------------------------------------------------------------------------------------------
 

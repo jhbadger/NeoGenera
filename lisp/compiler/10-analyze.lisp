@@ -72,14 +72,15 @@
 (defun an-lref (var) (note-var-use var) (list :lref var))
 
 ;;; Compiler notes: while *COMPILER-NOTES* is a list (not :OFF), the analyser records the problems it can see without
-;;; stopping -- a call of a function that is not defined, a reference to a variable that has no value and is not special
-;;; -- as (kind name), newest first.  A caller (the editor's Edit Compiler Warnings) binds it around a compilation and
+;;; stopping -- a call of a function that is not defined, a call with a number of arguments the function does not take, a
+;;; reference to a variable that has no value and is not special -- as (kind name extra), newest first.  A caller (the editor's Edit Compiler Warnings) binds it around a compilation and
 ;;; afterwards drops the notes that later definitions have settled, as a compilation unit does.
 (defvar *compiler-notes* :off "NIL or a list while the analyser collects (kind name) notes; :OFF (the default) when it does not.")
 
-(defun %compiler-note (kind name)
+(defun %compiler-note (kind name &optional extra)
+  "Record the note (KIND NAME EXTRA) while notes are being collected; EXTRA, for a call, is the number of arguments."
   (unless (eq *compiler-notes* :off)
-    (let ((n (list kind name)))
+    (let ((n (list kind name extra)))
       (unless (member n *compiler-notes* :test #'equal) (setq *compiler-notes* (cons n *compiler-notes*))))))
 
 (defun an-symbol (sym env)
@@ -260,7 +261,9 @@ NOTINLINE to the policy."
     (t (let ((mf (%macro-function head)))
          (cond (mf (an (funcall mf form env) env))
                (t (unless (eq *compiler-notes* :off)
-                    (unless (fboundp head) (%compiler-note :undefined-function head)))
+                    (let ((nargs (length (cdr form))))
+                      (cond ((not (fboundp head)) (%compiler-note :undefined-function head nargs))
+                            ((not (call-arity-ok-p head nargs)) (%compiler-note :wrong-argument-count head nargs)))))
                   (list* :call (list :gfun (%fn-symbol head)) (an-args (cdr form) env))))))))
 
 ;;; ---- functions ----------------------------------------------------------------
