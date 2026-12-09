@@ -1,4 +1,4 @@
-;;;; 15-nb-languages.lisp -- notebooks: running Forth, FORTRAN, Oberon and assembler cells.
+;;;; 15-nb-languages.lisp -- notebooks: running Forth, FORTRAN, Oberon, assembler and Wolfram cells.
 ;;;;
 ;;;; Like Lisp, C and Pascal cells these need no whole program.  A Forth cell is interpreted in the Forth world, which keeps
 ;;;; its dictionary and stack from cell to cell.  An assembler cell is Lisp source made of DEFASM forms, so it is run as Lisp.
@@ -156,3 +156,42 @@ of the Oberon cells above it, and a final expression is written out."
                           (when errors (error "~A" errors))
                           (%nb-obn-load *nb-oberon-module*)))))))))
         nil))))
+
+;;; ---- Wolfram ------------------------------------------------------------------------------------------------------------
+
+;;; A Wolfram cell is Wolfram Language text (see 94-wolfram.lisp) evaluated with the symbolic layer.  Each notebook has a Wolfram
+;;; session of its own: the assignments and definitions of one cell (x = 3, f[x_] := x^2) are there for the cells after it, and a run of
+;;; every cell starts again from nothing.  A cell is cut into statements the way a Wolfram notebook cuts it: a line that completes an
+;;; expression ends a statement.  The last statement's value is shown, written in Wolfram syntax, unless it ends with a semicolon.
+;;; (cell-value n) gives that value to a Lisp cell as a Lisp expression, and CellValue[n] gives a Lisp cell's value to a Wolfram one.
+
+(defvar *nb-wl-sessions* (make-hash-table :test 'eq) "Notebook window -> its Wolfram session.")
+
+(defun nb-wl-session (nb)
+  "The Wolfram session of notebook window NB, made when first wanted."
+  (or (gethash nb *nb-wl-sessions*) (setf (gethash nb *nb-wl-sessions*) (make-wl-session))))
+
+(defun nb-wl-reset (nb)
+  "Forget what the Wolfram cells of notebook window NB have defined."
+  (remhash nb *nb-wl-sessions*))
+
+(defun %nb-eval-wolfram (nb x)
+  "Evaluate cell X's Wolfram statements in order, in the notebook's Wolfram session; show the last value."
+  (let ((text (nbc-source (nbx-cell x))))
+    (%nb-capture nb x
+      (lambda (out)
+        (let ((*wl-session* (nb-wl-session nb)) (value nil) (printer nil) (ran nil))
+          (dolist (stmt (wl-statements text))
+            (multiple-value-setq (value printer) (%wl-run stmt))
+            (setq ran t))
+          (when ran
+            (setf (nbx-values x) (list (%wl-delist value)))
+            (unless (eq value 'wl-null)
+              (%nb-value-line out (if printer (funcall printer value) (wl-format value))))))
+        nil))))
+
+(defwl-raw "CellValue" (args)
+  (%wl-need "CellValue" args 1)
+  (unless *current-notebook* (error "Wolfram syntax: CellValue is for cells of a notebook"))
+  (let ((a (first args)))
+    (cell-value (if (stringp a) (intern (string-upcase a) :keyword) a))))

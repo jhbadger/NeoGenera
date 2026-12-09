@@ -39,16 +39,24 @@ them; running a cell again gives it a new number.
 | `C-RET`, `C-c C-c`, `C-M-x`, `C-x C-e` | Run the cell and stay in it |
 | `M-RET` | Run the cell and add a code cell below |
 | `C-c C-r` | Run every code cell from the top, in a fresh package; stops at the first error |
+| `C-c C-v`, `C-c C-u` | Run this cell and every cell below it; run every cell above this one (neither starts a fresh package) |
+| `C-c C-x` | Run the cells whose results are out of date: never run (or only read from the file), failed, stale, or edited since they ran |
+| `C-g` | While a cell runs: stop it. The cell ends with the error `Interrupted` |
 
 Output printed by a cell appears first in its result, then each value of the last form, as `=> value`. An error is shown in the
 cell (`Error: ...`) and the cell is marked `(error)`; it does not open the debugger. A commentary cell is not run.
+
+A code cell's header shows how long its last run took (`[3] lisp   42 ms`, `1.2 s`); the time is not saved with the notebook. A cell that
+runs for too long, or never ends, is stopped with `C-g`: while it runs a watcher reads the keyboard, so `C-g` works even though the
+window is busy, and other keys typed meanwhile are dropped. A cell that catches all errors itself (a loop around `ignore-errors`) can
+swallow the interrupt. Stopping during `C-c C-r` ends that run like any other error.
 
 If you change a cell and run it again, the results of the cells below it may no longer follow from it. They stay on screen but
 are marked `(stale)` until you run them again. Results loaded from a file are marked `(saved)`.
 
 ## Languages
 
-`C-c C-g` sets the language of a code cell. All eight notebook languages run, and in each of them a cell works like a Lisp cell:
+`C-c C-g` sets the language of a code cell. All nine notebook languages run, and in each of them a cell works like a Lisp cell:
 you can define things in one cell and use them in the next, and you do not need to write a whole program.
 
 * **Lisp.** The forms in the cell are read and evaluated in order. All Lisp cells of a notebook share one package, so what an
@@ -93,6 +101,15 @@ shows `=> 7`. Variables persist from cell to cell (`int n = 5;` in one, `n = n +
   `topic:oberon-manual`.
 * **Assembler.** An `asm` cell is Lisp source made of `defasm` forms, so it runs like a Lisp cell: define a routine in one form
   and call it in the next, in the same cell or a later one, and the editor uses ASM mode. See `topic:bytecode-manual`.
+* **Wolfram.** A `wolfram` cell is Wolfram Language text, evaluated with the symbolic layer (see "Wolfram syntax" in `topic:math-manual`):
+  `Integrate[x^2, x]`, `Solve[x^2 == 1, x]`, `DSolve[y'[x] == y[x], y[x], x]`, but also a small programming language of its own, with
+  assignments (`x = 3`), definitions with patterns (`f[x_] := x^2`, `fib[n_Integer] := ...`), pure functions (`#^2 &`), `Table`, `Map`
+  (`/@`), `Select`, `Fold` and the list functions. Each notebook has a Wolfram session of its own, so what one cell defines is there for
+  the cells after it; running every cell (`C-c C-r`) starts again from nothing. As in a Wolfram notebook a line that completes an
+  expression ends a statement (a line that does not, such as one ending in `+` or inside an open bracket, goes on to the next), and `;`
+  ends one too. The value of the last statement is shown as `=> value` in Wolfram syntax, unless that statement ends with `;`.
+  `CellValue[3]` and `CellValue["name"]` give a Lisp cell's value to a Wolfram cell, and `(cell-value 3)` in a Lisp cell gives
+  the value of a Wolfram cell as a Lisp expression. The cell's file type when tangled is `.wl`.
 
 Cells have no keyboard input: a program that reads its standard input sees an empty stream.
 
@@ -138,10 +155,12 @@ drawn again in the cell with the rotation the window names (see the 3-D graphs p
 | `C-c C-b`, `C-c C-a` | New code cell below, above |
 | `C-c C-e` | New commentary cell below |
 | `C-c C-t` | Turn the cell into commentary, or back into code |
-| `C-c C-g` | Set the language of the cell |
+| `C-c C-g` | Set the language of the cell (lisp, c, pascal, prolog, forth, fortran, oberon, asm or wolfram) |
 | `C-c C-s` | Name the cell, so later cells can use `(cell-value :name)` |
 | `C-c C-n`, `C-c C-p` | Next, previous cell |
 | `C-c <up>`, `C-c <down>` | Move the cell up, down |
+| `C-c -`, `C-c =` | Split the cell at the cursor into two (the name stays with the first); join the cell and the next one (same kind and language) |
+| `C-c +` | Put a copy of the cell below it (no name, no result) |
 | `C-c C-d`, `C-c C-y` | Delete the cell; bring the last deleted one back |
 | `C-c C-l`, `C-c C-o` | Clear this cell's result; clear all results |
 | `C-x C-s`, `C-x C-w` | Save the notebook; save it under another name |
@@ -174,7 +193,8 @@ off again when NeoGenera exits. Without it, `C-c C-c` runs a cell without moving
 
 ## Opening notebooks
 
-`:notebook FILE` opens a notebook, and so does `C-x C-f` inside a notebook window: it asks for a file and opens it in a new
+A Jupyter notebook (`.ipynb`) or an R Markdown file (`.Rmd`) opens the same way, and saving writes that kind of file again; see "Jupyter and
+R Markdown" below. `:notebook FILE` opens a notebook, and so does `C-x C-f` inside a notebook window: it asks for a file and opens it in a new
 notebook window, or raises the window that already shows it. The editor's other buffer commands (`C-x b`, `C-x k`) do not apply to
 cells, which are not buffers; they are refused. In the plain editor, `C-x C-f` on a notebook file opens it as Markdown text, which is
 useful for editing it by hand; `M-x open-as-notebook` then opens that file (saved first) as a notebook.
@@ -296,13 +316,36 @@ cell failed, so the exit status above is nonzero. From the Listener, `:run-noteb
 * **`html`** writes a standalone page with the commentary rendered, the code in boxes labelled with their language, and the
   results below them, pictures included.
 * **`pdf`** writes the whole notebook as a PDF.
-* **A language** (`lisp`, `c`, `pascal`, `prolog`, `forth`, `fortran`, `oberon` or `asm`) **tangles**: the code cells of that
+* **`ipynb`** and **`rmd`** write a Jupyter notebook (`demo.ipynb`) or an R Markdown file (`demo.Rmd`); see below.
+* **A language** (`lisp`, `c`, `pascal`, `prolog`, `forth`, `fortran`, `oberon`, `asm` or `wolfram`) **tangles**: the code cells of that
   language are written in order to a source file (`demo.lisp`, `demo.c`, ...), separated by blank lines, with the commentary
   cells as comments in that language, so the file reads as the notebook did. The file is ordinary source that you can load,
   compile or hand to someone without NeoGenera. Cells with the `no-tangle` attribute are left out. Results are never included.
 
 The cell options (above) decide what the HTML and PDF show of each cell. From Lisp: `(export-notebook cells path format)` writes the file and returns its name, and `tangle-notebook`, `notebook->html`
 and `notebook->pdf` give the pieces. All take the list of cells that `read-notebook` returns.
+
+## Jupyter and R Markdown
+
+Notebooks can be exchanged with the tools most people use. `(read-notebook file)` and `(write-notebook file cells)` look at the file's
+type, so opening `analysis.ipynb` or `report.Rmd` in a notebook window works, and `C-x C-s` saves the same kind of file. `C-c C-w`
+with `ipynb` or `rmd` writes a copy next to the notebook, and `:import-notebook FILE` turns a `.ipynb` or `.Rmd` file into a Markdown
+notebook (`FILE` with the type `.md`, never over a file that is there) and opens it. The functions underneath are
+[ipynb->cells](fn:ipynb->cells), [cells->ipynb](fn:cells->ipynb), [rmd->notebook-text](fn:rmd->notebook-text), [cells->rmd](fn:cells->rmd)
+and a small [json-parse](fn:json-parse) and [json-write](fn:json-write).
+
+**Jupyter (nbformat 4).** Markdown and raw cells are commentary. A code cell in a language the notebook has is a code cell (the language
+comes from the notebook's own metadata when it was written here, else from the kernel); code in any other language, such as Python or R,
+is kept as commentary in a fenced block: nothing is lost, but it is not run. Text results (streams, `text/plain`, errors) become the cell's
+result. A picture is imported when it is an 8-bit RGB PNG, which is what this system writes; other pictures, and HTML and SVG results, are
+noted as not imported. Writing puts each cell's result in as a stream, its pictures as PNG outputs, and its language and attributes in
+the cell's metadata, so a notebook read back is the same one. Notebook files of format 3 or earlier are refused.
+
+**R Markdown.** The YAML header is the front matter. A chunk in one of the notebook's languages, `{lisp setup, echo=FALSE, fig.width=5}`,
+becomes a code cell named `setup` with the options that mean something here: `echo`, `eval` and `include` (`TRUE` or `FALSE`), `results`
+(`'hide'` or `'asis'`), `fig.width` and `fig.height` (inches, taken as 96 pixels to the inch), `fig.align` and `fig.cap`; other options are
+dropped. A chunk in another engine (`{r}`, `{python}`, `{bash}`) stays as it is in the commentary, and inline `` `r expr` `` spans are the
+inline expressions of this system. R Markdown keeps no results, so writing it gives the chunks without them.
 
 ## Limits
 

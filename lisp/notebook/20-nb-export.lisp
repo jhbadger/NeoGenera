@@ -12,7 +12,7 @@
 
 (defparameter *notebook-language-info*
   '(("lisp" ".lisp" ";; " "") ("c" ".c" "// " "") ("pascal" ".pas" "{ " " }") ("prolog" ".pl" "% " "")
-    ("forth" ".fs" "\\ " "") ("fortran" ".f" "C     " "") ("oberon" ".Mod" "(* " " *)") ("asm" ".asm" "; " ""))
+    ("forth" ".fs" "\\ " "") ("fortran" ".f" "C     " "") ("oberon" ".Mod" "(* " " *)") ("asm" ".asm" "; " "") ("wolfram" ".wl" "(* " " *)"))
   "For each notebook language: its file type, and the text that starts and ends a comment line.")
 
 (defun notebook-file-type (lang)
@@ -282,10 +282,12 @@ adds a contents list and number-sections: true numbers the headings; a fig.cap c
   (let ((format (string-downcase format)) (title (notebook-title cells)))
     (cond ((string= format "html") (write-text-file (%nb-sibling-path path ".html") (notebook->html cells (path-directory path) :toc toc)))
           ((string= format "pdf") (notebook->pdf cells (%nb-sibling-path path ".pdf") (path-directory path) :toc toc))
+          ((string= format "ipynb") (write-text-file (%nb-sibling-path path ".ipynb") (cells->ipynb cells (path-directory path))))
+          ((string= format "rmd") (write-text-file (%nb-sibling-path path ".Rmd") (cells->rmd cells)))
           ((notebook-file-type format)
            (write-text-file (%nb-sibling-path path (notebook-file-type format))
                             (tangle-notebook cells :language format :comments comments :title title)))
-          (t (error "~A is not a format: use html, pdf or one of ~{~A~^, ~}" format (mapcar #'car *notebook-language-info*))))))
+          (t (error "~A is not a format: use html, pdf, ipynb, rmd or one of ~{~A~^, ~}" format (mapcar #'car *notebook-language-info*))))))
 
 (define-command (export-notebook :documentation "Export a notebook: :export-notebook FILE html, pdf, or a language (lisp, c, ...) to tangle")
     ((file pathname :prompt "Notebook file") (format word :default "html"))
@@ -304,7 +306,7 @@ adds a contents list and number-sections: true numbers the headings; a fig.cap c
              (error (e) (%nb-message nb "~A" e))))))
 
 (defnbcmd nb-export-command (nb)
-  (ed-read-string (nb-ned nb) (format nil "Export as (html pdf ~{~A~^ ~}): " (mapcar #'car *notebook-language-info*))
+  (ed-read-string (nb-ned nb) (format nil "Export as (html pdf ipynb rmd ~{~A~^ ~}): " (mapcar #'car *notebook-language-info*))
                   (lambda (s) (when (> (length (string-trim " " s)) 0) (nb-export nb (string-trim " " s))))))
 
 (define-key *notebook-map* "C-c C-w" 'nb-export-command)

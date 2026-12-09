@@ -4,7 +4,7 @@
 ;;;; document.  It is a sequence of CELLS:
 ;;;;
 ;;;;   * a CODE cell is a fenced block whose info string starts with a notebook language (lisp, c, pascal, prolog,
-;;;;     forth, fortran, oberon, asm):      ```lisp
+;;;;     forth, fortran, oberon, asm, wolfram):      ```lisp
 ;;;;                                        (+ 1 2)
 ;;;;                                        ```
 ;;;;     Words after the language are kept as the cell's attributes.  The attribute STATIC makes the block an
@@ -23,7 +23,7 @@
 
 (in-package :cl)
 
-(defvar *notebook-languages* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm")
+(defvar *notebook-languages* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm" "wolfram")
   "The languages a notebook code cell can be written in: the first word of a code fence's info string.")
 
 (defstruct (nb-cell (:conc-name nbc-) (:constructor %make-nb-cell) (:copier nil))
@@ -178,14 +178,23 @@ string of a backtick fence cannot itself contain a backtick."
 ;;; ---- files ----------------------------------------------------------------------------------------------
 
 (defun read-notebook (path)
-  "Read the notebook file PATH: a list of cells."
-  (parse-notebook (join-lines (read-file-lines path))))
+  "Read the notebook file PATH: a list of cells.  A file of type .ipynb is read as a Jupyter notebook and one of type .Rmd as R
+Markdown (see 18-nb-interop.lisp); any other is a Markdown notebook."
+  (let ((text (join-lines (read-file-lines path))))
+    (case (%nb-file-kind path)
+      (:ipynb (ipynb->cells text))
+      (:rmd (parse-notebook (rmd->notebook-text text)))
+      (t (parse-notebook text)))))
 
 (defun write-notebook (path cells)
-  "Write the list of cells CELLS to the notebook file PATH."
-  (let ((text (notebook-string (nb-externalize-cells path cells))))   ; pictures in results become PNG files beside the notebook
-    (write-file-lines path (if (string= text "") nil (split-lines text)))
-    path))
+  "Write the list of cells CELLS to the notebook file PATH, in the form its type says: Jupyter (.ipynb, pictures inside), R Markdown
+(.Rmd, no results) or a Markdown notebook (pictures in PNG files beside it)."
+  (case (%nb-file-kind path)
+    (:ipynb (write-text-file path (cells->ipynb cells (path-directory path))))
+    (:rmd (write-text-file path (cells->rmd cells)))
+    (t (let ((text (notebook-string (nb-externalize-cells path cells))))   ; pictures in results become PNG files beside the notebook
+         (write-file-lines path (if (string= text "") nil (split-lines text))))))
+  path)
 
 (defun notebook-title (cells)
   "The title of a notebook: the title in its front matter, else the text of the first level-1 heading in its markdown cells, else

@@ -35,6 +35,8 @@
   ;; numbers, constants and names
   (is-equal 1/2 (wl-form "1/2"))
   (is-equal 1.5d0 (wl-form "1.5"))
+  (is-equal 2.0d0 (wl-form "2."))
+  (is-equal '(+ 2.0d0 x) (wl-form "2. + x"))
   (is-equal 0.5d0 (wl-form ".5"))
   (is-equal '(/ x 0.5d0) (wl-form "x/.5"))                         ; /. before a digit is a division
   (is-equal '(* 2 pi) (wl-form "2 Pi"))
@@ -62,7 +64,9 @@
   (is (search "Wolfram syntax" (%wlt-error "x ? y")))
   (is (search "Wolfram syntax" (%wlt-error "f[x][y]")))
   (is (search "Wolfram syntax" (%wlt-error "x'")))
-  (is (search "Wolfram syntax" (%wlt-error "# + 1")))
+  (is (search "Wolfram syntax" (%wlt-error "x_ _")))
+  (is (search "Wolfram syntax" (%wlt-error "x__")))
+  (is (search "Wolfram syntax" (%wlt-error "f[[1]")))
   (is (search "Wolfram syntax" (%wlt-error "\"open")))
   (is (search "Wolfram syntax" (%wlt-error "(* never closed")))
   (is (search "at character" (%wlt-error "1 + * 2")))

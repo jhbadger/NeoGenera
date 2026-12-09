@@ -230,5 +230,7 @@
     "lisp/notebook/05-nb-source.lisp"
     "lisp/notebook/10-nb-window.lisp"
     "lisp/notebook/15-nb-languages.lisp"
+    "lisp/notebook/16-nb-workflow.lisp"
+    "lisp/notebook/18-nb-interop.lisp"
     "lisp/notebook/20-nb-export.lisp"
     "lisp/notebook/30-nb-batch.lisp"))

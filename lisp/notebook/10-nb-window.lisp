@@ -26,7 +26,8 @@
 (defvar *nb-defer-inline* nil "True while several cells are being run in a row: inline expressions are worked out once, at the end.")
 
 (defstruct (nbw-cell (:conc-name nbx-) (:constructor %make-nbx) (:copier nil))
-  cell buffer (obuf (make-obuf)) (count nil) (state nil) (ran-source nil) (values nil) (md-key nil) (md-rows nil))
+  cell buffer (obuf (make-obuf)) (count nil) (state nil) (ran-source nil) (values nil) (md-key nil) (md-rows nil) (elapsed nil))
+;;; ELAPSED is the seconds the last run of the cell took, shown in its header; it is not saved.
 
 (defclass notebook-window (window)
   ((cells :initform nil :accessor nb-cells)               ; list of NBW-CELLs
@@ -173,7 +174,7 @@ notebook cell."
 A named cell is run first if it has not run in this session."
   (car (cell-values n)))
 
-(defparameter *notebook-runnable* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm")
+(defparameter *notebook-runnable* '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm" "wolfram")
   "The notebook languages whose cells can be run (the others can be written and saved).")
 
 (defun %nb-runnable-p (lang) (member lang *notebook-runnable* :test #'string=))
@@ -399,7 +400,63 @@ stop) is a query to run, everything else is consulted."
           ((string= lang "forth") (%nb-eval-forth nb x))
           ((string= lang "fortran") (%nb-eval-fortran nb x))
           ((string= lang "oberon") (%nb-eval-oberon nb x))
-          ((string= lang "asm") (%nb-eval-asm nb x)))))
+          ((string= lang "asm") (%nb-eval-asm nb x))
+          ((string= lang "wolfram") (%nb-eval-wolfram nb x)))))
+
+;;; ---- stopping a cell -----------------------------------------------------------------------------------------------
+;;; A cell is run on the window system's own process, so the window cannot read keys while it runs.  On a terminal, a second process
+;;; therefore watches the keyboard for the whole of the run, and C-g makes the cell's process signal NB-INTERRUPTED, which ends the
+;;; cell as an error ("Interrupted") like any other.  Other keys typed while a cell runs are dropped (a resize is kept).
+
+(define-condition nb-interrupted (error) () (:report (lambda (c s) (declare (ignore c)) (write-string "Interrupted" s))))
+
+(defvar *nb-run-process* nil "The process that is running a notebook cell, while one is (what NB-STOP interrupts).")
+(defvar *nb-pending-resize* nil "A terminal resize event that arrived while a cell was running, handled when it finishes.")
+
+(defun nb-stop ()
+  "Stop the notebook cell that is running, if any: it ends with the error Interrupted.  Returns true if there was one."
+  (let ((p *nb-run-process*))
+    (when (and p (process-active-p p))
+      (process-interrupt p (lambda () (error 'nb-interrupted)))
+      t)))
+
+(defun %nb-stop-key-p (ev)
+  (and (consp ev) (eq (car ev) :key)
+       (let ((k (normalize-key (cadr ev) (caddr ev)))) (and (eql (key-code k) 103) (/= 0 (logand (key-mods k) +ctrl+))))))
+
+(defun %nb-watch-keyboard (flag)
+  "The watcher's body: until FLAG (a cons whose car is set when the cell is done), read terminal events; C-g stops the cell (NB-STOP)."
+  (loop
+    (when (car flag) (return))
+    (let ((ev (%term-read-event 25)))
+      (cond ((null ev))
+            ((%nb-stop-key-p ev) (setf (car flag) t) (ignore-errors (nb-stop)) (return))
+            ((eq (car ev) :resize) (setq *nb-pending-resize* ev))))))
+
+(defun %nb-with-stop (thunk)
+  "Call THUNK, the evaluation of a cell, with C-g able to stop it: on a terminal a watcher process is running meanwhile.  The cell's
+process is remembered in *NB-RUN-PROCESS* (set, not bound: special bindings are private to a process, and the watcher and NB-STOP
+must see it); a terminal resize that arrives meanwhile is handled afterwards."
+  (let* ((me (current-process)) (flag (list nil)) (watcher nil) (before *nb-run-process*))
+    (setq *nb-run-process* me)
+    (when *wm-live*
+      (setq watcher (process-run-function "Notebook stop key" #'%nb-watch-keyboard flag)))
+    (multiple-value-prog1
+        (unwind-protect (funcall thunk)
+          (setf (car flag) t)
+          (when watcher (ignore-errors (process-join watcher 1)))
+          (setq *nb-run-process* before))
+      (when *nb-pending-resize*
+        (let ((ev *nb-pending-resize*))
+          (setq *nb-pending-resize* nil)
+          (when *wm* (wm-handle-event *wm* ev)))))))
+
+(defun %nb-seconds-text (seconds)
+  (cond ((null seconds) "")
+        ((< seconds 0.0095) "<10 ms")
+        ((< seconds 1) (format nil "~D ms" (round (* 1000 seconds))))
+        ((< seconds 100) (format nil "~,1F s" seconds))
+        (t (format nil "~D s" (round seconds)))))
 
 (defun nb-run-cell (nb &optional (n (nb-active nb)))
   "Run cell N (a code cell) and keep its result with it.  Returns the cell's state (:ok, :error) or NIL if it was not run."
@@ -413,10 +470,12 @@ stop) is a query to run, everything else is consulted."
                      ((not (nb-cell-eval-p c))
                       (%nb-message nb "This cell has eval=false: it is not run") nil)
                      (t (let ((changed (and (nbx-ran-source x) (string/= (nbx-ran-source x) (nbc-source c)))))
-                          (let ((state (let ((prior (nbx-state x)))
-                                         (setf (nbx-state x) :running)
-                                         (unwind-protect (%nb-eval nb x)
-                                           (when (eq (nbx-state x) :running) (setf (nbx-state x) prior))))))
+                          (let* ((t0 (get-internal-real-time))
+                                 (state (let ((prior (nbx-state x)))
+                                          (setf (nbx-state x) :running)
+                                          (unwind-protect (%nb-with-stop (lambda () (%nb-eval nb x)))
+                                            (when (eq (nbx-state x) :running) (setf (nbx-state x) prior))))))
+                            (setf (nbx-elapsed x) (/ (- (get-internal-real-time) t0) (float internal-time-units-per-second)))
                             (setf (nbx-state x) state (nbx-count x) (setf (nb-counter nb) (+ 1 (nb-counter nb)))
                                   (nbx-ran-source x) (nbc-source c)
                                   (nbc-output c) (let ((s (%nb-obuf-text (nbx-obuf x)))) (if (string= s "") nil s))
@@ -434,6 +493,7 @@ stop) is a query to run, everything else is consulted."
          (cl-user (find-package "COMMON-LISP-USER")))
     (setf (nb-package nb) (or (ignore-errors (make-package name :use (package-use-list cl-user))) cl-user))
     (dolist (x (nb-cells nb)) (setf (nbx-ran-source x) nil))
+    (nb-wl-reset nb)                                  ; Wolfram cells start again from nothing, as the fresh package does for Lisp
     (let ((i 0) (ran 0))
       (dolist (x (nb-cells nb))
         (when (eq (nbc-kind (nbx-cell x)) :markdown) (%nb-inline-cell nb x))
@@ -570,9 +630,10 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
   (let ((c (nbx-cell x)))
     (if (eq (nbc-kind c) :markdown)
         (format nil "text")
-        (format nil "[~A] ~A~A~A" (if (nbx-count x) (nbx-count x) " ") (nbc-lang c)
+        (format nil "[~A] ~A~A~A~A" (if (nbx-count x) (nbx-count x) " ") (nbc-lang c)
                 (let ((nm (nb-cell-name c))) (if nm (format nil "  name: ~A" nm) ""))
-                (case (nbx-state x) (:stale "   (stale)") (:error "   (error)") (:saved "   (saved)") (t ""))))))
+                (case (nbx-state x) (:stale "   (stale)") (:error "   (error)") (:saved "   (saved)") (t ""))
+                (if (nbx-elapsed x) (format nil "   ~A" (%nb-seconds-text (nbx-elapsed x))) "")))))
 
 (defun %nb-result-rows (x width)
   (let ((ob (nbx-obuf x)))
@@ -745,16 +806,21 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
     "  C-RET, C-c C-c        run the cell, stay        (C-M-x and C-x C-e do the same)"
     "  M-RET                 run the cell and add a code cell below"
     "  C-c C-r               run every cell, top to bottom, in a fresh package"
+    "  C-c C-v / C-c C-u     run this cell and all below / all the cells above this one"
+    "  C-c C-x               run the cells whose results are out of date (never run, failed, stale, edited)"
+    "  C-g                   while a cell runs: stop it (the cell ends with the error Interrupted)"
     "  Without :set kitty-keys on, a terminal may send S-RET, C-RET and M-RET all alike;"
     "  the notebook reads that as S-RET, so use C-c C-c to stay in the cell."
     "" "Cells"
     "  C-c C-b / C-c C-a     new code cell below / above"
     "  C-c C-e               new commentary (Markdown) cell below"
     "  C-c C-t               turn this cell into commentary, or back into code"
-    "  C-c C-g               set the language: lisp, c, pascal, prolog, forth, fortran, oberon or asm"
+    "  C-c C-g               set the language: lisp, c, pascal, prolog, forth, fortran, oberon, asm or wolfram"
     "  C-c C-s               name the cell, so a later cell can use its result as (cell-value :name)"
     "  C-c C-n / C-c C-p     next / previous cell (C-n on the last line and C-p on the first do too)"
     "  C-c <up> / C-c <down> move the cell"
+    "  C-c -  /  C-c =       split the cell at the cursor / join it with the next cell"
+    "  C-c +                 put a copy of the cell below it"
     "  C-c C-d, C-c C-y      delete the cell, bring it back"
     "  C-c C-l, C-c C-o      clear this cell's result, clear all results"
     "  C-x C-s, C-x C-w      save the notebook, save it under another name"
@@ -853,7 +919,7 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
         (rotatef (nth n cells) (nth (+ n 1) cells))
         (setf (nb-cells nb) cells (nb-dirty nb) t)
         (nb-select nb (+ n 1))))))
-(defun %nb-clear (x) (ob-clear (nbx-obuf x)) (setf (nbc-output (nbx-cell x)) nil (nbx-state x) nil (nbx-count x) nil))
+(defun %nb-clear (x) (ob-clear (nbx-obuf x)) (setf (nbc-output (nbx-cell x)) nil (nbx-state x) nil (nbx-count x) nil (nbx-elapsed x) nil))
 (defnbcmd nb-clear-output (nb) (%nb-clear (nb-active-cell nb)) (setf (nb-dirty nb) t))
 (defnbcmd nb-clear-all-output (nb) (mapc #'%nb-clear (nb-cells nb)) (setf (nb-dirty nb) t))
 

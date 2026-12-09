@@ -130,7 +130,7 @@
     (forth-reset)
     (is-equal :ok (nb-run-cell nb 0))                                   ; every notebook language runs
     (forth-reset))
-  (is-equal '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm") *notebook-runnable*)
+  (is-equal '("lisp" "c" "pascal" "prolog" "forth" "fortran" "oberon" "asm" "wolfram") *notebook-runnable*)
   (is-equal *notebook-languages* *notebook-runnable*)
   (is-equal 'nb-eval-advance (lookup-key (list *notebook-map*) (list (make-key :return 1))))
   (is-equal 'nb-eval-stay (lookup-key (list *notebook-map*) (list (make-key :return 4))))
