@@ -39,6 +39,8 @@
                             definition-file initializer instructions legal-notice genera symbolics))
 (import-markdown :math-manual "docs/manual/math-manual.md" :category :manual
                  :keywords (math statistics matrix linear-algebra random distribution regression optimization hypothesis-test symbolic xlisp-stat))
+(import-markdown :wolfram-manual "docs/manual/wolfram-manual.md" :category :manual
+                 :keywords (wolfram mathematica wl wl-string wolfram-language plot listplot plot3d integrate solve dsolve pattern pure-function table map session symbolic notebook))
 (import-markdown :data-analysis-manual "docs/manual/data-analysis-manual.md" :category :manual
                  :keywords (data-frame dataframe data-analysis csv xlsx sqldf sql reshape pivot plot plotting graph "ggplot" grammar-of-graphics
                             ggplot2 volcano facet theme clustering hclust pcoa ordination distance walkthrough datasets iris mtcars))

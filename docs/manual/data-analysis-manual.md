@@ -199,6 +199,11 @@ about x), `+` and `-` change the step (10 degrees to begin with, from 5 to 45), 
 [rotate-graph](fn:rotate-graph) does it from code: `(rotate-graph g 20 0 -50)` is the graph `g` drawn with that rotation, and
 [graph-rotation](fn:graph-rotation) and [graph-rotatable-p](fn:graph-rotatable-p) ask what a graph has. F9 then `V` selects the viewer.
 
+**Several curves.** [graph-curves](fn:graph-curves) draws any number of curves on shared axes: `(graph-curves (list (cons xs ys1) (cons xs ys2)) :names '("a" "b") :yrange '(-1 1) :title "Waves")`.
+Each curve is a pair of sequences, drawn in the colours of `*graph-colors*` in turn; `:joined nil` draws points; `:xrange` and `:yrange` fix what the axes cover; `:names` adds a legend.
+A value that is not a finite real number (`nil`, infinity, a complex number), or that lies outside the range, is a gap: the line is broken there, as `Plot` of the Wolfram reader does
+(`topic:wolfram-manual` has `Plot`, `ListPlot`, `Plot3D` and the rest).
+
 ## Grammar of graphics
 
 [ggplot](fn:ggplot) builds a plot the way R's ggplot2 does: from data, **mappings** that say which column drives which aesthetic ([aes](fn:aes)),

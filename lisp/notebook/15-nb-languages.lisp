@@ -186,8 +186,9 @@ of the Oberon cells above it, and a final expression is written out."
             (setq ran t))
           (when ran
             (setf (nbx-values x) (list (%wl-delist value)))
-            (unless (eq value 'wl-null)
-              (%nb-value-line out (if printer (funcall printer value) (wl-format value))))))
+            (cond ((graph-p value) (present value :stream out) (terpri out))     ; a plot is a picture, clickable like the graphs of Lisp cells
+                  ((eq value 'wl-null) nil)
+                  (t (%nb-value-line out (if printer (funcall printer value) (wl-format value)))))))
         nil))))
 
 (defwl-raw "CellValue" (args)

@@ -68,6 +68,7 @@
 (load "tests/lisp/notebook-workflow-tests.lisp")
 (load "tests/lisp/notebook-wolfram-tests.lisp")
 (load "tests/lisp/notebook-interop-tests.lisp")
+(load "tests/lisp/wolfram-plot-tests.lisp")
 (load "tests/lisp/graph3d-view-tests.lisp")
 (load "tests/lisp/bio-tests.lisp")
 (load "tests/lisp/fuzz-tests.lisp")

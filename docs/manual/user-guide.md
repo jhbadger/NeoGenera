@@ -95,6 +95,7 @@ the selected function. See [Developer Tools](topic:tools-manual).
 * [The Language](topic:language-reference) for what NeoGenera implements of Common Lisp.
 * [The Documentation System](topic:documentation-system) for writing and exporting documentation.
 * [Mathematics and Statistics](topic:math-manual) for numbers, linear algebra, distributions, tests, models and optimization.
+* [The Wolfram Language Reader](topic:wolfram-manual) for writing the symbolic mathematics (and plots) in Wolfram syntax, in the Listener and in notebook cells.
 * [Data Frames, Plotting, and Data Analysis](topic:data-analysis-manual) for data frames, SQL, reshaping, plots, the grammar of graphics and a worked analysis.
 * [Bioinformatics](topic:bio-manual) for sequences, file formats, alignment, search, phylogenetics and the clickable viewers.
 * [The Pascal Tool Kit](topic:pascal-manual) for compiling and running Pascal programs in the Lisp world, and Pascal mode

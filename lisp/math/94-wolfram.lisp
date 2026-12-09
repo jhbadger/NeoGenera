@@ -935,6 +935,262 @@ list made by %WL-MKLIST: for the functions that work on lists."
          (result (eliminate (mapcar #'%wl-equation-expression eqs) elim)))
     (%wl-conjunction (mapcar (lambda (poly) (list '= poly 0)) result))))
 
+;;; ---- plots ----------------------------------------------------------------------------------------------------------------------------
+;;; Plot, ParametricPlot, Plot3D and DensityPlot hold their expression: it is worked out with the plot variables standing for
+;;; themselves (so an x assigned earlier does not get in), then evaluated at each sample with EVALUATE-EXPR.  The pictures are those of
+;;; the graph functions (GRAPH-CURVES, GRAPH-FUNCTION3D, ...), so a plot can be clicked and a 3-D plot turned (view-graph).
+
+(defparameter *wl-plot-option-names*
+  '("PLOTRANGE" "PLOTLABEL" "AXESLABEL" "PLOTLEGENDS" "IMAGESIZE" "PLOTPOINTS" "JOINED" "PLOTSTYLE" "AXES" "FRAME" "GRIDLINES" "ASPECTRATIO"
+    "MESH" "FILLING" "BACKGROUND" "PLOTMARKERS" "EXCLUSIONS" "MAXRECURSION" "IMAGEPADDING" "LABELSTYLE" "TICKS" "BOXED" "VIEWPOINT"
+    "COLORFUNCTION" "BOXRATIOS" "PLOTTHEME" "FRAMELABEL")
+  "The names (upper case) of the options of the plot functions.  The ones with an effect here are PlotRange, PlotLabel, AxesLabel, PlotLegends,
+ImageSize, PlotPoints and Joined; the others are accepted and ignored.")
+
+(defun %wl-plot-option-p (name) (and (stringp name) (member (string-upcase name) *wl-plot-option-names* :test #'string=)))
+
+(defun %wl-ast-options (args)
+  "The unevaluated ARGS (trees) of a plot function split into the others and the options (Name -> value): (values plain alist), the
+alist of (NAME . value) with the values evaluated."
+  (let ((plain nil) (opts nil))
+    (dolist (a args)
+      (if (and (eq (car a) :call) (string= (cadr a) "Rule") (eq (car (caddr a)) :sym) (%wl-plot-option-p (cadr (caddr a))))
+          (setq opts (cons (cons (string-upcase (cadr (caddr a))) (%wl-node (cadddr a) t)) opts))
+          (setq plain (cons a plain))))
+    (values (nreverse plain) opts)))
+
+(defun %wl-value-options (args)
+  "The evaluated ARGS of a plot function split into the others and the options: (values plain alist) as for %WL-AST-OPTIONS."
+  (let ((plain nil) (opts nil))
+    (dolist (a args)
+      (if (and (consp a) (eq (car a) '->) (cadr a) (symbolp (cadr a)) (%wl-plot-option-p (symbol-name (cadr a))))
+          (setq opts (cons (cons (symbol-name (cadr a)) (caddr a)) opts))
+          (setq plain (cons a plain))))
+    (values (nreverse plain) opts)))
+
+(defun %wl-num (v who)
+  "V as a real number (an expression such as 2 Pi is evaluated), or an error."
+  (let ((r (cond ((realp v) v) (t (handler-case (evaluate-expr v) (error () nil))))))
+    (unless (realp r) (error "Wolfram syntax: ~A needs numbers, not ~A" who (wl-format (%wl-delist v))))
+    r))
+
+(defun %wl-opt (opts name) (cdr (assoc name opts :test #'string=)))
+
+(defun %wl-label (v) (cond ((null v) nil) ((stringp v) v) (t (wl-format (%wl-delist v)))))
+
+(defun %wl-plot-size (opts default-w default-h)
+  "(values columns rows) of the picture: the ImageSize option (a number of pixels, or Tiny, Small, Medium, Large) or the defaults."
+  (let ((s (%wl-opt opts "IMAGESIZE")))
+    (let ((w (cond ((realp s) (max 20 (min 100 (round s 8))))
+                   ((and s (symbolp s) (string-equal (symbol-name s) "Tiny")) 30)
+                   ((and s (symbolp s) (string-equal (symbol-name s) "Small")) 40)
+                   ((and s (symbolp s) (string-equal (symbol-name s) "Medium")) 60)
+                   ((and s (symbolp s) (string-equal (symbol-name s) "Large")) 80)
+                   (t default-w))))
+      (values w (max 8 (round (* w default-h) default-w))))))
+
+(defun %wl-range-option (opts)
+  "(values xrange yrange) from PlotRange -> {ymin, ymax} or {{xmin, xmax}, {ymin, ymax}}; All and Automatic give NIL."
+  (let ((v (%wl-opt opts "PLOTRANGE")))
+    (cond ((not (%wl-list-p v)) nil)
+          (t (let ((items (%wl-items v)))
+               (cond ((and (= (length items) 2) (every (lambda (i) (or (realp i) (and (consp i) (not (%wl-list-p i))))) items))
+                      (values nil (list (%wl-num (first items) "PlotRange") (%wl-num (second items) "PlotRange"))))
+                     ((and (= (length items) 2) (every #'%wl-list-p items))
+                      (flet ((pair (l) (let ((p (%wl-items l))) (and (= (length p) 2) (list (%wl-num (first p) "PlotRange") (%wl-num (second p) "PlotRange"))))))
+                        (values (pair (first items)) (pair (second items)))))
+                     (t (error "Wolfram syntax: PlotRange is {ymin, ymax} or {{xmin, xmax}, {ymin, ymax}}"))))))))
+
+(defun %wl-axes-labels (opts n)
+  "A list of N axis labels (strings or NIL) from AxesLabel -> {\"x\", \"y\"}."
+  (let ((v (%wl-opt opts "AXESLABEL")) (out nil))
+    (dotimes (i n) (setq out (cons (and (%wl-list-p v) (%wl-label (nth i (%wl-items v)))) out)))
+    (nreverse out)))
+
+(defun %wl-legend-names (opts exprs)
+  "The names for a legend from PlotLegends: a list of strings, or \"Expressions\" for the expressions themselves."
+  (let ((v (%wl-opt opts "PLOTLEGENDS")))
+    (cond ((%wl-list-p v) (mapcar #'%wl-label (%wl-items v)))
+          ((and (stringp v) (string-equal v "Expressions")) (mapcar (lambda (e) (wl-format e)) exprs))
+          (t nil))))
+
+(defun %wl-plot-spec (spec who)
+  "(values variable-symbol lower upper) of the iterator tree {x, a, b} in a plot function."
+  (unless (and (eq (car spec) :list) (= (length (cdr spec)) 3) (eq (car (cadr spec)) :sym))
+    (error "Wolfram syntax: ~A needs a range like {x, a, b} for its variable" who))
+  (values (%wl-symbol (cadr (cadr spec))) (%wl-num (%wl-node (caddr spec) t) who) (%wl-num (%wl-node (cadddr spec) t) who)))
+
+(defun %wl-plot-expressions (tree vars)
+  "The expression or expressions (a list: {f, g} is two) that the tree TREE gives with the plot variables VARS standing for themselves."
+  (let* ((*wl-env* (append (mapcar (lambda (v) (cons v v)) vars) *wl-env*)) (v (%wl-node tree t)))
+    (if (%wl-list-p v) (%wl-items v) (list v))))
+
+(defun %wl-eval-real (expr bindings)
+  "The real number EXPR comes to when its variables have the values BINDINGS, or NIL (an error, a complex number, infinity)."
+  (handler-case (let ((r (if (realp expr) expr (evaluate-expr expr bindings)))) (and (realp r) r)) (error () nil)))
+
+(defun %wl-plot-count (opts default who)
+  (let ((n (or (%wl-opt opts "PLOTPOINTS") default)))
+    (unless (and (integerp n) (>= n 2) (<= n 5000)) (error "Wolfram syntax: ~A: PlotPoints is a whole number from 2 to 5000" who))
+    n))
+
+(defun %wl-auto-yrange (ys)
+  "The y range to use when none is given: the data's, unless a few huge values (the sides of tan x) would flatten the rest, in which case
+the middle 96% of the values with room around them."
+  (let* ((v (sort (remove-if-not #'%curve-finite-p (copy-list ys)) #'<)) (n (length v)))
+    (when (> n 10)
+      (let* ((lo (nth (floor (* 0.02 n)) v)) (hi (nth (min (- n 1) (ceiling (* 0.98 n))) v)) (span (- hi lo)) (full (- (car (last v)) (first v))))
+        (when (and (> span 0) (> full (* 8 span))) (list (- lo (* 0.5 span)) (+ hi (* 0.5 span))))))))
+
+(defwl-hold "Plot" (args)
+  (multiple-value-bind (plain opts) (%wl-ast-options args)
+    (%wl-need "Plot" plain 2)
+    (multiple-value-bind (var lo hi) (%wl-plot-spec (second plain) "Plot")
+      (let* ((exprs (%wl-plot-expressions (first plain) (list var))) (n (%wl-plot-count opts 200 "Plot"))
+             (xs (loop for i below n collect (+ lo (* (- hi lo) (/ i (- n 1.0d0))))))
+             (curves (mapcar (lambda (e) (cons xs (mapcar (lambda (x) (%wl-eval-real e (list (cons var x)))) xs))) exprs)))
+        (multiple-value-bind (xr yr) (%wl-range-option opts)
+          (multiple-value-bind (w h) (%wl-plot-size opts 60 16)
+            (let ((labels (%wl-axes-labels opts 2)))
+              (graph-curves curves :names (%wl-legend-names opts exprs) :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL"))
+                                   :xlabel (first labels) :ylabel (second labels) :xrange (or xr (list lo hi))
+                                   :yrange (or yr (%wl-auto-yrange (loop for c in curves append (cdr c))))))))))))
+
+(defwl-hold "ParametricPlot" (args)
+  (multiple-value-bind (plain opts) (%wl-ast-options args)
+    (%wl-need "ParametricPlot" plain 2)
+    (multiple-value-bind (var lo hi) (%wl-plot-spec (second plain) "ParametricPlot")
+      (let* ((items (%wl-plot-expressions (first plain) (list var)))
+             (pairs (cond ((and (= (length items) 2) (notany #'%wl-list-p items)) (list items))
+                          ((every (lambda (i) (and (%wl-list-p i) (= (length (%wl-items i)) 2))) items) (mapcar #'%wl-items items))
+                          (t (error "Wolfram syntax: ParametricPlot needs {x[t], y[t]} (or a list of those)"))))
+             (n (%wl-plot-count opts 300 "ParametricPlot"))
+             (ts (loop for i below n collect (+ lo (* (- hi lo) (/ i (- n 1.0d0))))))
+             (curves (mapcar (lambda (p) (cons (mapcar (lambda (tt) (%wl-eval-real (first p) (list (cons var tt)))) ts)
+                                               (mapcar (lambda (tt) (%wl-eval-real (second p) (list (cons var tt)))) ts)))
+                             pairs)))
+        (multiple-value-bind (xr yr) (%wl-range-option opts)
+          (multiple-value-bind (w h) (%wl-plot-size opts 60 16)
+            (let ((labels (%wl-axes-labels opts 2)))
+              (graph-curves curves :names (%wl-legend-names opts (mapcar (lambda (p) (cons 'list p)) pairs)) :width w :height h
+                                   :title (%wl-label (%wl-opt opts "PLOTLABEL")) :xlabel (first labels) :ylabel (second labels)
+                                   :xrange xr :yrange yr))))))))
+
+(defun %wl-two-ranges (plain who)
+  "(values f xvar xlo xhi yvar ylo yhi) from the trees of Plot3D[f, {x, a, b}, {y, c, d}]."
+  (%wl-need who plain 3)
+  (multiple-value-bind (xv xlo xhi) (%wl-plot-spec (second plain) who)
+    (multiple-value-bind (yv ylo yhi) (%wl-plot-spec (third plain) who)
+      (values (first plain) xv xlo xhi yv ylo yhi))))
+
+(defwl-hold "Plot3D" (args)
+  (multiple-value-bind (plain opts) (%wl-ast-options args)
+    (multiple-value-bind (f xv xlo xhi yv ylo yhi) (%wl-two-ranges plain "Plot3D")
+      (let ((expr (car (%wl-plot-expressions f (list xv yv)))) (labels (%wl-axes-labels opts 3)))
+        (multiple-value-bind (w h) (%wl-plot-size opts 60 24)
+          (graph-function3d (lambda (a b) (%wl-eval-real expr (list (cons xv a) (cons yv b)))) xlo xhi ylo yhi
+                            :grid (%wl-plot-count opts 30 "Plot3D") :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL"))
+                            :xlabel (first labels) :ylabel (second labels) :zlabel (third labels)))))))
+
+(defwl-hold "DensityPlot" (args)
+  (multiple-value-bind (plain opts) (%wl-ast-options args)
+    (multiple-value-bind (f xv xlo xhi yv ylo yhi) (%wl-two-ranges plain "DensityPlot")
+      (let* ((expr (car (%wl-plot-expressions f (list xv yv)))) (n (%wl-plot-count opts 40 "DensityPlot")) (m (make-matrix n n)) (vals nil))
+        (dotimes (i n)                                  ; row 0 is the top of the picture: the largest y
+          (dotimes (j n)
+            (let ((v (%wl-eval-real expr (list (cons xv (+ xlo (* (- xhi xlo) (/ j (- n 1.0d0)))))
+                                               (cons yv (- yhi (* (- yhi ylo) (/ i (- n 1.0d0)))))))))
+              (setf (mref m i j) (or v 0.0d0)) (when v (setq vals (cons v vals))))))
+        (unless vals (error "Wolfram syntax: DensityPlot: the expression has no real values over that range"))
+        (let ((lo (reduce #'min vals))) (dotimes (i n) (dotimes (j n) (unless (%curve-finite-p (mref m i j)) (setf (mref m i j) lo)))))
+        (multiple-value-bind (w h) (%wl-plot-size opts 60 24)
+          (graph-heatmap m :width w :height (min h n) :title (%wl-label (%wl-opt opts "PLOTLABEL"))))))))
+
+;;; the plots of data
+
+(defun %wl-numbers (items who) (mapcar (lambda (v) (%wl-num v who)) items))
+
+(defun %wl-one-dataset (items who)
+  "ITEMS (numbers, or pairs of numbers) as the curve (xs . ys): numbers are the y values of x = 1, 2, 3, ..."
+  (cond ((every (lambda (i) (or (realp i) (and (consp i) (not (%wl-list-p i))))) items)
+         (let ((ys (%wl-numbers items who))) (cons (loop for i from 1 to (length ys) collect i) ys)))
+        ((every (lambda (i) (and (%wl-list-p i) (= (length (%wl-items i)) 2))) items)
+         (cons (%wl-numbers (mapcar (lambda (i) (first (%wl-items i))) items) who) (%wl-numbers (mapcar (lambda (i) (second (%wl-items i))) items) who)))
+        (t (error "Wolfram syntax: ~A needs a list of numbers, a list of {x, y} pairs, or a list of those" who))))
+
+(defun %wl-datasets (data who)
+  "DATA, a list value, as a list of curves (xs . ys): {y1, y2, ...}, {{x1, y1}, ...}, or several of those in a list."
+  (unless (%wl-list-p data) (error "Wolfram syntax: ~A needs a list of data" who))
+  (let ((items (%wl-items data)))
+    (when (null items) (error "Wolfram syntax: ~A: there is no data" who))
+    (cond ((every (lambda (i) (or (realp i) (and (consp i) (not (%wl-list-p i))))) items) (list (%wl-one-dataset items who)))
+          ((every (lambda (i) (and (%wl-list-p i) (= (length (%wl-items i)) 2) (notany #'%wl-list-p (%wl-items i)))) items) (list (%wl-one-dataset items who)))
+          ((every #'%wl-list-p items) (mapcar (lambda (i) (%wl-one-dataset (%wl-items i) who)) items))
+          (t (error "Wolfram syntax: ~A needs a list of numbers, a list of {x, y} pairs, or a list of those" who)))))
+
+(defun %wl-list-plot (args who joined-default)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need who plain 1)
+    (let* ((curves (%wl-datasets (first plain) who)) (labels (%wl-axes-labels opts 2)) (j (%wl-opt opts "JOINED"))
+           (joined (if j (eq j 'wl-true) joined-default)))
+      (multiple-value-bind (xr yr) (%wl-range-option opts)
+        (multiple-value-bind (w h) (%wl-plot-size opts 60 16)
+          (graph-curves curves :names (%wl-legend-names opts nil) :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL"))
+                               :xlabel (first labels) :ylabel (second labels) :xrange xr :yrange yr :joined joined))))))
+
+(defwl-raw "ListPlot" (args) (%wl-list-plot args "ListPlot" nil))
+(defwl-raw "ListLinePlot" (args) (%wl-list-plot args "ListLinePlot" t))
+
+(defun %wl-matrix-rows (m who)
+  (unless (and (%wl-list-p m) (every #'%wl-list-p (%wl-items m))) (error "Wolfram syntax: ~A needs a matrix, a list of lists of numbers" who))
+  (let ((rows (mapcar (lambda (r) (%wl-numbers (%wl-items r) who)) (%wl-items m))))
+    (unless (and rows (every (lambda (r) (= (length r) (length (car rows)))) rows)) (error "Wolfram syntax: ~A needs rows of the same length" who))
+    rows))
+
+(defwl-raw "ListPlot3D" (args)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need "ListPlot3D" plain 1)
+    (let ((labels (%wl-axes-labels opts 3)))
+      (multiple-value-bind (w h) (%wl-plot-size opts 60 24)
+        (graph-surface (%wl-matrix-rows (first plain) "ListPlot3D") :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL"))
+                                                                    :xlabel (first labels) :ylabel (second labels) :zlabel (third labels))))))
+
+(defwl-raw "ListPointPlot3D" (args)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need "ListPointPlot3D" plain 1)
+    (let ((rows (%wl-matrix-rows (first plain) "ListPointPlot3D")) (labels (%wl-axes-labels opts 3)))
+      (unless (every (lambda (r) (= (length r) 3)) rows) (error "Wolfram syntax: ListPointPlot3D needs {x, y, z} triples"))
+      (multiple-value-bind (w h) (%wl-plot-size opts 60 24)
+        (graph-scatter3d (mapcar #'first rows) (mapcar #'second rows) (mapcar #'third rows) :width w :height h
+                         :title (%wl-label (%wl-opt opts "PLOTLABEL")) :xlabel (first labels) :ylabel (second labels) :zlabel (third labels))))))
+
+(defwl-raw "MatrixPlot" (args)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need "MatrixPlot" plain 1)
+    (let* ((rows (%wl-matrix-rows (first plain) "MatrixPlot")) (m (make-matrix (length rows) (length (car rows)))))
+      (loop for r in rows for i from 0 do (loop for v in r for j from 0 do (setf (mref m i j) v)))
+      (graph-heatmap m :title (%wl-label (%wl-opt opts "PLOTLABEL"))))))
+
+(defwl-raw "Histogram" (args)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need "Histogram" plain 1 2)
+    (let* ((data (%wl-numbers (%wl-need-list "Histogram" (first plain)) "Histogram")) (n (length data))
+           (bins (cond ((second plain) (second plain)) (t (max 5 (min 30 (+ 1 (ceiling (log (max n 2) 2)))))))))
+      (unless (>= n 2) (error "Wolfram syntax: Histogram needs at least two numbers"))
+      (unless (and (integerp bins) (>= bins 1) (<= bins 200)) (error "Wolfram syntax: Histogram: the number of bins is a whole number from 1 to 200"))
+      (multiple-value-bind (w h) (%wl-plot-size opts 60 16)
+        (graph-histogram data :bins bins :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL")))))))
+
+(defwl-raw "BoxWhiskerChart" (args)
+  (multiple-value-bind (plain opts) (%wl-value-options args)
+    (%wl-need "BoxWhiskerChart" plain 1)
+    (let* ((items (%wl-need-list "BoxWhiskerChart" (first plain)))
+           (groups (if (every #'%wl-list-p items)
+                       (mapcar (lambda (g) (%wl-numbers (%wl-items g) "BoxWhiskerChart")) items)
+                       (list (%wl-numbers items "BoxWhiskerChart")))))
+      (multiple-value-bind (w h) (%wl-plot-size opts 60 16)
+        (graph-boxplot groups :width w :height h :title (%wl-label (%wl-opt opts "PLOTLABEL")) :p-value nil)))))
+
 ;;; ---- evaluating a tree ----------------------------------------------------------------------------------------------------------------
 
 (defun %wl-eval-symbol (name ev)
@@ -1124,6 +1380,7 @@ a user's function and is written as the variables are, in lower case."
     ((floatp e) (%wl-paren (%wl-float-string e) (and (< e 0) (> prec 480))))
     ((stringp e) (format nil "\"~A\"" e))
     ((wl-fun-p e) "Function[<>]")
+    ((graph-p e) (if (graph-rotatable-p e) "-Graphics3D-" "-Graphics-"))
     ((symbolp e) (%wl-symbol-name e))
     ((not (consp e)) (princ-to-string e))
     ((eq (car e) 'wl-list) (format nil "{~{~A~^, ~}}" (mapcar (lambda (x) (%wlf x 0)) (cdr e))))
@@ -1169,4 +1426,8 @@ a user's function and is written as the variables are, in lower case."
     ((expr string :prompt "Wolfram expression" :default ""))
   (if (string= (string-trim " " expr) "")
       (format t "~&Give an expression, for example  :wl Integrate[x^2, x]   or   :wl Solve[x^2 == 1, x]~%")
-      (format t "~&~A~%" (wl-string expr))))
+      (multiple-value-bind (value printer) (%wl-run expr)
+        (cond ((graph-p value) (present value) (terpri))                      ; a plot is shown as a picture, and can be clicked
+              (printer (format t "~&~A~%" (funcall printer value)))
+              ((eq value 'wl-null) nil)
+              (t (format t "~&~A~%" (wl-format value)))))))

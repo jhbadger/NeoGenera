@@ -299,67 +299,11 @@ equations. [rsolve](fn:rsolve) does the same for linear recurrences with constan
 
 ### Wolfram syntax
 
-The symbolic layer can be driven in the notation of the Wolfram Language, which is how most people write mathematics for a computer
-algebra system. This is a reader for that syntax and a table of the functions of the layer under their Wolfram names, not an
-implementation of the Wolfram Language: there is no `Module`, `Block` or `With`, no rule-based pattern matching beyond the arguments of a
-definition, no `Plot`, and a name the tables do not know is an ordinary symbol.
-
-```
-(wl "Integrate[x^2, x]")                     ; => (* 1/3 (EXPT X 3)): parse, evaluate, return a Lisp expression
-(wl-string "Solve[x^2 == 1, x]")             ; => "{{x -> 1}, {x -> -1}}": the same, written as Wolfram text
-(wl-form "Sin[x]^2 + 1")                     ; => (+ (EXPT (SIN X) 2) 1): parse only, nothing evaluated
-(wl-format '(+ x (expt y 2)))                ; => "x + y^2": a Lisp expression as Wolfram text
-```
-
-and in the Listener `:wl Integrate[x^2, x]` evaluates the rest of the line and prints Wolfram text. [wl](fn:wl) returns Lisp data,
-so its results go straight into the other functions of the layer; [wl-string](fn:wl-string), [wl-form](fn:wl-form) and
-[wl-format](fn:wl-format) are the others.
-
-**Syntax.** Calls `f[x, y]`, lists `{a, b}`, numbers (`1.5` is a double float, `1/2` a rational), strings, `(* comments *)`; the operators
-`+ - * / ^ !` (factorial), implicit multiplication (`2 x`, `x y`, `2(x + 1)`), `== != < > <= >=`, `&& || !`, rules `x -> v`, replacement
-`expr /. rules`, `f @ x`, `x // f`, `f /@ list` (Map), `f @@ list` (Apply), `;` between statements, `=` and `:=`, pure functions `body &` with
-the slots `#`, `#1`, `#2`, parts `list[[i]]`, derivatives `y'[x]` and `y''[x]`, and `x ~ dist` for a random variable with a distribution. They bind as in Wolfram:
-`-x^2` is minus x squared, `a/b/c` is `(a/b)/c`, `2^3^2` is `2^(3^2)`. Wolfram names are written with a capital (`Sin`, `Integrate`, `Pi`, `E`, `I`,
-`Infinity`); `Sqrt`, `Cot`, `Sec`, `Csc`, `ArcSinh` and the like are rewritten in terms of what the layer has. A syntax error names the place.
-
-**Programming.** The reader keeps a *session*: `x = 3` gives `x` a value, `x := expr` one that is worked out each time it is used, and
-`f[x_] := x^2 + 1` defines a function (`f[x_, y_]` has two arguments; `x_Integer`, `x_Real`, `x_Rational`, `x_Number`, `x_Symbol`, `x_String`
-and `x_List` only match what they name; `_` matches anything without naming it). Definitions with literal arguments (`fib[0] = 0`) are tried
-before the general ones, whatever the order they were made in, so `fib[n_] := fib[n - 1] + fib[n - 2]` works; a definition with the same
-pattern replaces the old one; nested calls are limited to 250 so that runaway recursion is an error, not a hang. `Clear[x, f]` forgets
-names, and `(wl-reset)` forgets everything; the built-in names (`Pi`, `Sin`, `Integrate`, ...) cannot be assigned to. The session is the value
-of `*wl-session*`: a program can bind its own, and a notebook has one for itself. A pattern variable that holds a function can be called
-(`twice[f_, x_] := f[f[x]]`), and so can a variable that holds a pure function (`sq = #^2 &; sq[7]`).
-
-Lists are values: `{1, 2, 3} + 10`, `2 {a, b}`, `{1, 2} {3, 4}`, `Sin[{0, Pi/2}]` and the like work on each element, and lists of unequal length are
-an error. `Table[expr, {i, n}]` (also `{i, a, b}`, `{i, a, b, step}`, `{i, {v1, v2}}`, a count `n`, and several iterators for a nested
-table), `Range`, `Map`, `Apply`, `Select`, `Fold`, `Nest`, `NestList`, `Length`, `First`, `Last`, `Rest`, `Most`, `Reverse`, `Join`, `Append`,
-`Prepend`, `Total`, `Max`, `Min`, `Sort`, `Flatten`, `Part`, `Take`, `Drop`, `MemberQ` and `Mean` of a list work on them. Numbers are
-worked out at once (`2 + 5` is 7, `2^3` is 8, `3!` is 6) and comparisons of numbers are `True` or `False`, which `If[cond, a, b]` and
-`Select` use, with `And`, `Or`, `Not`; `Mod`, `Quotient`, `Floor`, `Ceiling`, `Round`, `GCD`, `LCM`, `EvenQ`, `OddQ`, `PrimeQ`, `Factorial`
-and `Abs` work on numbers and leave a call with symbols in it as it is. A comparison with symbols in it stays an equation, for `Solve`.
-`Roots[eq, x]` and `Reduce[eqs, vars]` give the solutions as a condition (`x == 1 || x == -1`, `x == 2 && y == 1`; `Reduce` does equations, not
-inequalities), `NSolve` gives them as numbers, and `Eliminate[eqs, vars]` removes variables from equations. [wl-statements](fn:wl-statements) cuts a
-text into the statements a notebook cell has: a line that completes an expression ends one. Lists that the Lisp functions return are plain
-lists; inside the evaluator they carry a tag, which `wl` takes off.
-
-**Variables.** A name that is not a Wolfram name is a variable, and becomes a Lisp symbol by upper-casing it, so `x` and `X` are the same variable and
-results are written back in lower case. The exceptions are `i`, `pi`, `infinity` and `euler-gamma` written in lower case, which stay different from the
-constants `I`, `Pi`, `Infinity` and `EulerGamma`, so `Sum[i, {i, 1, n}]` sums over a variable called `i`. Variables are interned in the current package.
-A function the tables do not know, such as `Foo[1, 2]` or the `y[x]` of an equation, becomes a list headed by its upper-cased name, `(foo 1 2)`.
-
-**Functions.** Calculus: `Integrate` (indefinite, `{x, a, b}`, several iterators), `D` (`D[f, x]`, `D[f, {x, n}]`, `D[f, x, y]`), `Limit` (with `Direction -> 1` or `-1`),
-`Series`, `Normal`, `Residue`, `Sum`, `Product`, `Grad`, `Div`, `Curl`, `Laplacian`, `Wronskian`. Algebra: `Simplify`, `FullSimplify`, `Expand`, `Factor`,
-`Together`, `Cancel`, `Apart`, `Collect`, `TrigExpand`, `TrigReduce`, `Solve` (a rule list comes back), `FindRoot`, `PolynomialGCD`, `PolynomialLCM`,
-`PolynomialQuotient`, `PolynomialRemainder`, `Resultant`, `Discriminant`, `Coefficient`, `CoefficientList`, `Exponent`, `GroebnerBasis`. Equations of change: `DSolve`,
-`RSolve` (initial conditions as `y[0] == 1` and `y'[0] == 0`). Transforms: `LaplaceTransform`, `InverseLaplaceTransform`, `ZTransform`, `InverseZTransform`,
-`FourierTransform`, `InverseFourierTransform`, `GeneratingFunction`. Probability: `NormalDistribution`, `UniformDistribution[{a, b}]`, `ExponentialDistribution`,
-`GammaDistribution`, `ChiSquareDistribution`, `CauchyDistribution`, `PoissonDistribution`, `BinomialDistribution`, `BernoulliDistribution`, `GeometricDistribution`
-with `PDF`, `CDF`, `Mean`, `Variance`, `Moment`, `MomentGeneratingFunction`, `CharacteristicFunction`, `Expectation[f, x ~ d]` and `Probability[cond, x ~ d]`.
-Also `N` and `/.`. Elementary and special functions (`Sin`, `Exp`, `Log`, `Gamma`, `Erf`, `Zeta`, `BesselJ`, `ProductLog`, ...) are values in expressions; an
-expression that is not itself a command is simplified, so `Sin[Pi/6]` is `1/2` and `Gamma[5]` is `24`. Each function does what its Lisp counterpart does, with
-the same limits: where the layer signals an error, so does `wl`. The conventions of the layer carry over unchanged (the Fourier transform's constants, the
-parameters of the distributions); `Series` returns a `SeriesData[x, x0, {coefficients}, nmin, nmax, den]` as Wolfram does, and `Normal` turns it into a polynomial.
+The symbolic functions can be driven in the notation of the Wolfram Language: `(wl "Integrate[x^2, x]")` reads it, evaluates it with the functions above and
+returns a Lisp expression, `(wl-string ...)` returns Wolfram text, and `:wl Solve[x^2 == 1, x]` does it in the Listener. More than a hundred functions are known by their
+Wolfram names (`Integrate`, `D`, `Limit`, `Series`, `Sum`, `Solve`, `DSolve`, the transforms, the polynomial and Groebner functions, the distributions), there are
+assignments, definitions with patterns, pure functions, `Table` and the list functions, and `Plot`, `ListPlot` and `Plot3D` draw. Notebook cells can be written in it. It is
+a reader for the notation, not an implementation of the language. See [The Wolfram Language Reader](topic:wolfram-manual).
 
 ## XLISP-STAT compatibility
 

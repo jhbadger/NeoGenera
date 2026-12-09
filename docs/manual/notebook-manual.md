@@ -101,15 +101,11 @@ shows `=> 7`. Variables persist from cell to cell (`int n = 5;` in one, `n = n +
   `topic:oberon-manual`.
 * **Assembler.** An `asm` cell is Lisp source made of `defasm` forms, so it runs like a Lisp cell: define a routine in one form
   and call it in the next, in the same cell or a later one, and the editor uses ASM mode. See `topic:bytecode-manual`.
-* **Wolfram.** A `wolfram` cell is Wolfram Language text, evaluated with the symbolic layer (see "Wolfram syntax" in `topic:math-manual`):
-  `Integrate[x^2, x]`, `Solve[x^2 == 1, x]`, `DSolve[y'[x] == y[x], y[x], x]`, but also a small programming language of its own, with
-  assignments (`x = 3`), definitions with patterns (`f[x_] := x^2`, `fib[n_Integer] := ...`), pure functions (`#^2 &`), `Table`, `Map`
-  (`/@`), `Select`, `Fold` and the list functions. Each notebook has a Wolfram session of its own, so what one cell defines is there for
-  the cells after it; running every cell (`C-c C-r`) starts again from nothing. As in a Wolfram notebook a line that completes an
-  expression ends a statement (a line that does not, such as one ending in `+` or inside an open bracket, goes on to the next), and `;`
-  ends one too. The value of the last statement is shown as `=> value` in Wolfram syntax, unless that statement ends with `;`.
-  `CellValue[3]` and `CellValue["name"]` give a Lisp cell's value to a Wolfram cell, and `(cell-value 3)` in a Lisp cell gives
-  the value of a Wolfram cell as a Lisp expression. The cell's file type when tangled is `.wl`.
+* **Wolfram.** A `wolfram` cell is Wolfram Language text, evaluated with the symbolic layer: `Integrate[x^2, x]`, `Solve[x^2 == 1, x]`, `Plot[Sin[x], {x, 0, 2 Pi}]`, and
+  assignments, definitions with patterns, pure functions and lists around them. Each notebook has a Wolfram session of its own, so what one cell defines is there for the cells after it; running every
+  cell (`C-c C-r`) starts again from nothing. As in a Wolfram notebook a line that completes an expression ends a statement, and the value of the last statement is shown as `=> value` in Wolfram
+  syntax (a plot as a picture), unless it ends with a semicolon. `CellValue[3]` and `CellValue["name"]` give a Lisp cell's value to a Wolfram cell, and `(cell-value 3)` in a Lisp cell gives
+  the value of a Wolfram cell as a Lisp expression. See [The Wolfram Language Reader](topic:wolfram-manual), "In notebooks".
 
 Cells have no keyboard input: a program that reads its standard input sees an empty stream.
 
