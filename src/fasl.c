@@ -322,6 +322,10 @@ static Obj dec_code(Dec *d) {
       if (!CONSP(r) || !FIXP(CAR(r)) || !FIXP(CDR(r))) bad("CHKRANGE constant is not a pair of fixnums");
     }
     if (op == OP_CHKUNDEF && !CONSP(SLOT(consts, ip[i + 1]))) bad("CHKUNDEF constant is not a pair");
+    if (op == OP_BINDFL) {
+      Obj r = SLOT(consts, ip[i + 1]);
+      if (!CONSP(r) || !SYMBOLP(CAR(r)) || !CONSP(CDR(r)) || !SYMBOLP(CDR(CDR(r)))) bad("BINDFL constant is malformed");
+    }
     if (op == OP_IXCHK) {
       Obj r = SLOT(consts, ip[i + 1]);
       if (!CONSP(r) || !FIXP(CAR(r)) || !CONSP(CDR(r)) || !(FIXP(CAR(CDR(r))) || CAR(CDR(r)) == NIL) || !CONSP(CDR(CDR(r))) ||

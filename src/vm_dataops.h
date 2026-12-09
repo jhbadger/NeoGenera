@@ -52,6 +52,15 @@
       SYM_VALUE(sym) = v; WB(sym, v);
       break;
     }
+    case OP_BINDFL: {
+      Obj c = consts[ip[pc++]], s1 = CAR(c), v1 = CAR(CDR(c)), s2 = CDR(CDR(c));
+      if (spsp + 2 > spec_size) { OUT(); lisp_error("special binding stack exhausted"); }
+      specpdl[spsp].sym = s1; specpdl[spsp].old = SYM_VALUE(s1); spsp++;
+      SYM_VALUE(s1) = v1; WB(s1, v1);
+      Obj v2 = SYM_VALUE(s2);                    /* (s1 and s2 may be the same symbol: read after the first binding) */
+      specpdl[spsp].sym = s2; specpdl[spsp].old = v2; spsp++;
+      break;
+    }
     case OP_UNBIND: {
       int n = ip[pc++];
       while (n-- > 0) { spsp--; Obj sym = specpdl[spsp].sym, old = specpdl[spsp].old; SYM_VALUE(sym) = old; WB(sym, old); }

@@ -48,7 +48,7 @@
               (:fixtofl 0) (:carx 0) (:cdrx 0) (:svref 0) (:svrefx 0) (:svset 0) (:svsetx 0) (:schar 0)
               (:chkfix 0) (:chktype 1) (:chkrange 1)
               ;; for the C/Pascal/Fortran toolkits: wrap an integer to a C type; check for the uninitialised marker
-              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1) (:aref2 0) (:aset2 0) (:div 0) (:sqrt 0) (:zerop 0) (:float1 0) (:float2 0) (:dvref 0) (:dvset 0) (:aref2f 0) (:dvrefx 0) (:dvsetx 0) (:aref2fx 0) (:round32 0)))))
+              (:wrap 1) (:chkundef 1) (:caref 0) (:carefagg 0) (:caset 0) (:cdiv 0) (:crem 0) (:ixchk 1) (:aref2 0) (:aset2 0) (:div 0) (:sqrt 0) (:zerop 0) (:float1 0) (:float2 0) (:dvref 0) (:dvset 0) (:aref2f 0) (:dvrefx 0) (:dvsetx 0) (:aref2fx 0) (:round32 0) (:bindfl 1)))))
 
 (defun op-code (op) (cadr (assq op *opcodes*)))
 (defun op-nargs (op) (caddr (assq op *opcodes*)))

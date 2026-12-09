@@ -32,6 +32,7 @@
     (boxset "" "( box x -- x )" :closure "Store X in BOX and leave X.  BOX must be known to be a cons.")
     (bind "symbol" "( x -- )" :global "Pop X and bind SYMBOL dynamically to it until a matching UNBIND.")
     (unbind "n" "( -- )" :global "Undo the N most recent dynamic bindings of this function.")
+    (bindfl "sym1 value sym2" "( -- )" :global "Bind SYM1 dynamically to the constant VALUE and SYM2 to its own current value (two bindings, undone by (unbind 2)): the function entry of the C, Pascal and Fortran toolkits in one instruction.")
     (car "" "( x -- y )" :list "CAR of a list (an error for an atom other than NIL).")
     (cdr "" "( x -- y )" :list "CDR of a list.")
     (cons "" "( a d -- c )" :list "Make a cons.")

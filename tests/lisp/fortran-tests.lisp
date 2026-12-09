@@ -1028,3 +1028,68 @@
                "not an INTEGER"))
   (is (ftn-has (ftn-error (ftn-lines "      PROGRAM R2" "      LISPFUNCTION NOFN 'CL-USER::FTN-LF-NO-SUCH' ()" "      CALL NOFN" "      END"))
                "not defined")))
+
+;;; call-site caches for the routine's static storage and COMMON blocks (%F7-FRAME-C, %F7-COMMON-C)
+
+(deftest fortran-storage-caches
+  ;; two COMMON blocks and the routine's own storage in one routine, called repeatedly: each cache must find its own cell, and
+  ;; a second run (a fresh environment) must not see the cells of the first
+  (let ((src "      PROGRAM P
+      INTEGER K, W(20)
+      COMMON /A/ K, W
+      COMMON /B/ KB
+      K = 1
+      KB = 100
+      DO 10 I = 1, 3
+         CALL SMALL(I)
+   10 CONTINUE
+      CALL BIG
+      CALL SMALL(10)
+      WRITE (*,*) K, KB
+      END
+      SUBROUTINE SMALL(N)
+      INTEGER N, T, W(20)
+      COMMON /A/ K, W
+      COMMON /B/ KB
+      T = N + 1
+      K = K + T
+      KB = KB + 1
+      END
+      SUBROUTINE BIG
+      INTEGER W(20)
+      COMMON /A/ K, W
+      W(20) = 5
+      K = K + W(20)
+      END
+"))
+    ;; K: 1 +2 +3 +4 = 10, BIG +5 = 15, SMALL(10) +11 = 26;  KB: 100 + 4
+    (is-equal "26 104" (string-trim " 
+" (ftn-run src)))
+    (is-equal "26 104" (string-trim " 
+" (ftn-run src)))))
+
+(deftest fortran-common-declared-with-different-lengths
+  ;; the main program names only K, a later routine names K and an array: they must still share one block (the block used to be
+  ;; replaced by a bigger one, and the main program kept the old)
+  (let ((src "      PROGRAM P
+      COMMON /A/ K
+      K = 1
+      CALL SMALL(2)
+      CALL BIG
+      CALL SMALL(10)
+      WRITE (*,*) K
+      END
+      SUBROUTINE SMALL(N)
+      COMMON /A/ K
+      K = K + N + 1
+      END
+      SUBROUTINE BIG
+      INTEGER W(20)
+      COMMON /A/ K, W
+      W(20) = 5
+      K = K + W(20)
+      END
+"))
+    ;; 1 + 3 = 4, + 5 = 9, + 11 = 20
+    (is-equal "20" (string-trim " 
+" (ftn-run src)))))

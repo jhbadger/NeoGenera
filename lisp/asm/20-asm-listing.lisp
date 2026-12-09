@@ -86,6 +86,7 @@ captured variables of a nested routine."
                         (:wrap (list head (car (find (car args) *asm-wrap-kinds* :key #'cdr))))
                         (:ixchk (let ((c (const-at (car args)))) (list head (car c) (cadr c) (caddr c) (cdddr c))))
                         (:chkundef (let ((c (const-at (car args)))) (list head (car c) (cadr c) (cddr c))))
+                        (:bindfl (let ((c (const-at (car args)))) (list head (car c) (cadr c) (cddr c))))
                         (t (cons head args))))
                 (setq entries (cons (list :ins addr form) entries))))))
         (let ((end (assoc n label-syms))) (when end (setq entries (cons (list :label n (cdr end)) entries))))

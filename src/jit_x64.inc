@@ -799,6 +799,27 @@ static void emit_bind(const int32_t *ip, int pc, int next) {        /* ( v -- ):
   mov_rr(RDI, RAX); mov_rr(RSI, RCX); wb_check();
   bind(cont);
 }
+/* BINDFL c  ( -- ), c = (SYM1 VALUE . SYM2): bind SYM1 to VALUE and SYM2 to its own current value (two specpdl entries).  Touches nothing on
+   the stack.  The tagged cons cells hold their car at -1 and cdr at +7; a symbol's value is at +14 (as in emit_bind). */
+static void emit_bindfl(const int32_t *ip, int pc, int next) {
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  ld(RAX, KON, ip[pc + 1] * 8);
+  ld(RDI, RAX, -1); ld(RAX, RAX, 7);                              /* rdi = SYM1, rax = (VALUE . SYM2) */
+  ld(RCX, RAX, -1); ld(R8, RAX, 7);                               /* rcx = VALUE, r8 = SYM2 */
+  mov_ri(R11, (uint64_t)(uintptr_t)&spsp); ldsx32(RDX, R11, 0);
+  mov_ri(R10, (uint64_t)(uintptr_t)&spec_size); ldsx32(RSI, R10, 0);
+  mov_rr(RAX, RDX); alu_ri(A_ADD, RAX, 2); alu_rr(A_CMP, RAX, RSI); jcc(CC_G, slow);
+  mov_ri(R10, (uint64_t)(uintptr_t)&specpdl); ld(RSI, R10, 0);
+  mov_rr(RAX, RDX); shl_i(RAX, 4); alu_rr(A_ADD, RSI, RAX);       /* &specpdl[spsp] */
+  ld(RAX, RDI, 14);                                               /* SYM1's old value */
+  st(RSI, 0, RDI); st(RSI, 8, RAX);
+  st(RDI, 14, RCX);                                               /* bind SYM1 (before SYM2 is read, as the interpreter does) */
+  ld(RAX, R8, 14);                                                /* SYM2's value, which stays what it is */
+  st(RSI, 16, R8); st(RSI, 24, RAX);
+  alu_ri(A_ADD, RDX, 2); st32(R11, 0, RDX);
+  mov_rr(RSI, RCX); wb_check();                                   /* the value stored into SYM1 (rdi) */
+  bind(cont);
+}
 static void emit_unbind(int n) {
   for (int i = 0; i < n; i++) {
     mov_ri(R11, (uint64_t)(uintptr_t)&spsp); ldsx32(RDX, R11, 0); alu_ri(A_SUB, RDX, 1); st32(R11, 0, RDX);
@@ -844,6 +865,7 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   if (!lazy_op(op) || depth < 0) flush();
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
+  case OP_BINDFL: emit_bindfl(ip, pc, next); break;
   case OP_UNBIND: emit_unbind(ip[pc + 1]); break;
   case OP_GSET: emit_gset(ip, pc, next); break;
   case OP_CONST:

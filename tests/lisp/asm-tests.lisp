@@ -829,3 +829,20 @@
         (dolist (word '("defasm" "asm-assemble" "asm-listing" "asm-decompile" ":unsafe" ":var" ":free" "verifier" "asm-error"
                         "ASM mode" "C-c C-c" "bytecode-manual" "tail call" "dynamic binding" "multiple values"))
           (is (%string-search word text 0)))))))
+
+;;; ---- BINDFL ------------------------------------------------------------------------------------------------------
+
+(defvar *asm-test-bf-a* :a0)
+(defvar *asm-test-bf-b* :b0)
+
+(defasm-test asm-bindfl
+  ;; binds SYM1 to a constant and SYM2 to its own value; (unbind 2) restores both; the listing reads back what was written
+  (is-equal :b9 (asm-run '() '((bindfl *asm-test-bf-a* :a1 *asm-test-bf-b*) (const :b9) (gset *asm-test-bf-b*)
+                               (gref *asm-test-bf-b*) (unbind 2) (ret))))
+  (is-equal '(:a0 :b0) (list *asm-test-bf-a* *asm-test-bf-b*))
+  (is-equal :a1 (asm-run '() '((bindfl *asm-test-bf-a* :a1 *asm-test-bf-b*) (gref *asm-test-bf-a*) (unbind 2) (ret))))
+  ;; the verifier counts two bindings
+  (is (asm-fails-with "dynamic binding" '() '((bindfl *asm-test-bf-a* 1 *asm-test-bf-b*) (const 1) (ret))))
+  (is (asm-fails-with "only 2" '() '((bindfl *asm-test-bf-a* 1 *asm-test-bf-b*) (unbind 3) (const 1) (ret))))
+  (is (asm-fails-with "bindfl takes" '() '((bindfl *asm-test-bf-a* 1 *asm-test-bf-a*) (unbind 2) (const 1) (ret))))
+  (is (asm-fails-with "bindfl takes" '() '((bindfl 1 2) (const 1) (ret)))))

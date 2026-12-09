@@ -180,11 +180,23 @@
 (defun gen-let (node tail)
   (let ((bindings (cadr node)) (inits (caddr node)) (body (cadddr node))
         (base *cg-depth*))
-    (dolist (i inits) (gen i nil))
-    (let ((nspec (gen-bind-slots bindings base)) (nvars (length bindings)))
-      (if tail
-          (progn (gen body t) (setq *cg-nspec* (- *cg-nspec* nspec)))
-          (progn (gen body nil) (gen-scope-exit nvars nspec nil))))))
+    (if (and (= (length bindings) 2) (not (cvar-p (car bindings))) (not (cvar-p (cadr bindings)))
+             (eq (car (car inits)) :const)
+             (equal (cadr inits) (list :gref (cadr bindings))) (not (eq (car bindings) (cadr bindings))))
+        ;; (let ((*a* 'k) (*b* *b*)) ...) with *a* and *b* special: the toolkits' function entry (a name, and a line number that is
+        ;; restored on return).  One BINDFL does both bindings; nothing is pushed, so there are no variable slots.
+        (progn
+          (emit :bindfl (const-index (cons (car bindings) (cons (cadr (car inits)) (cadr bindings)))))
+          (setq *cg-nspec* (+ *cg-nspec* 2))
+          (if tail
+              (progn (gen body t) (setq *cg-nspec* (- *cg-nspec* 2)))
+              (progn (gen body nil) (gen-scope-exit 0 2 nil))))
+        (progn
+          (dolist (i inits) (gen i nil))
+          (let ((nspec (gen-bind-slots bindings base)) (nvars (length bindings)))
+            (if tail
+                (progn (gen body t) (setq *cg-nspec* (- *cg-nspec* nspec)))
+                (progn (gen body nil) (gen-scope-exit nvars nspec nil))))))))
 
 (defun gen-flet (node tail)
   (let ((vars (cadr node)) (lams (caddr node)) (body (cadddr node)) (base *cg-depth*))

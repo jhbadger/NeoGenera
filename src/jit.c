@@ -883,6 +883,25 @@ static void emit_bind(const int32_t *ip, int pc, int next) {        /* ( v -- ):
   wb_check();
   bind(cont);
 }
+/* BINDFL c  ( -- ), c = (SYM1 VALUE . SYM2): bind SYM1 to VALUE and SYM2 to its own current value (two specpdl entries).  Touches nothing on
+   the stack.  The tagged cons cells hold their car at -1 and cdr at +7; a symbol's value is at +14 (as in emit_bind). */
+static void emit_bindfl(const int32_t *ip, int pc, int next) {
+  int cont = new_label(), slow = slow_stub(pc, next, cont);
+  ldr_x(X6, X21, ip[pc + 1] * 8);
+  ldur(X0, X6, -1); ldur(X6, X6, 7);                              /* x0 = SYM1, x6 = (VALUE . SYM2) */
+  ldur(X1, X6, -1); ldur(X7, X6, 7);                              /* x1 = VALUE, x7 = SYM2 */
+  ldr_lit(X16, (uint64_t)(uintptr_t)&spsp); ldrsw(X2, X16, 0);
+  ldr_lit(X17, (uint64_t)(uintptr_t)&spec_size); ldrsw(X3, X17, 0); add_imm(X5, X2, 2); cmp_reg(X5, X3); bcond(C_GT, slow);
+  ldr_lit(X17, (uint64_t)(uintptr_t)&specpdl); ldr_x(X4, X17, 0); add_lsl(X4, X4, X2, 4);
+  ldur(X5, X0, 14);                                               /* SYM1's old value */
+  str_x(X0, X4, 0); str_x(X5, X4, 8);
+  stur(X1, X0, 14);                                               /* bind SYM1 (before SYM2 is read, as the interpreter does) */
+  ldur(X5, X7, 14);                                               /* SYM2's value, which stays what it is */
+  str_x(X7, X4, 16); str_x(X5, X4, 24);
+  add_imm(X2, X2, 2); str_w(X2, X16, 0);
+  wb_check();                                                     /* the value VALUE stored into SYM1 (x0, x1) */
+  bind(cont);
+}
 static void emit_unbind(int n) {
   for (int i = 0; i < n; i++) {
     ldr_lit(X16, (uint64_t)(uintptr_t)&spsp); ldrsw(X2, X16, 0); sub_imm(X2, X2, 1); str_w(X2, X16, 0);
@@ -950,6 +969,7 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   else if (!flo_aware(op)) materialize_flo();                       /* an instruction that needs its operands boxed */
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
+  case OP_BINDFL: emit_bindfl(ip, pc, next); break;
   case OP_UNBIND: emit_unbind(ip[pc + 1]); break;
   case OP_GSET: emit_gset(ip, pc, next); break;
   case OP_CONST:

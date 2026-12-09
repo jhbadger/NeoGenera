@@ -851,3 +851,32 @@ begin a := 1.5; b := -2.25; s := 0.0;
            (is-equal (vf-fn '%round32 x) (funcall r x))))
        ;; not a flonum: the compiled code signals a type error (the native code would not test it)
        (dolist (x '(1 1/2 nil "s")) (is-equal :error (vf-try (lambda () (funcall r x)))))))))
+
+;;; ---- BINDFL -------------------------------------------------------------------------------------------------
+;;; (let ((*a* 'k) (*b* *b*)) ...) -- the toolkits' function entry -- is one instruction; the bindings are undone on every exit.
+
+(defvar *vf-bfa* :outer-a)
+(defvar *vf-bfb* :outer-b)
+
+(deftest vm-bindfl-function-entry
+  (let ((f (vf-comp '(lambda (x) (let ((*vf-bfa* "name") (*vf-bfb* *vf-bfb*)) (setq *vf-bfb* x) (list *vf-bfa* *vf-bfb* x)))))
+        (g (vf-comp '(lambda (n) (let ((*vf-bfa* :g) (*vf-bfb* *vf-bfb*))
+                                   (setq *vf-bfb* n)
+                                   (if (< n 1) (list *vf-bfa* *vf-bfb*) (list (funcall 'vf-bindfl-rec (- n 1)) *vf-bfa* *vf-bfb*))))))
+        (h (vf-comp '(lambda (x) (let ((*vf-bfa* 1) (*vf-bfb* *vf-bfb*)) (setq *vf-bfb* x) (error "boom"))))))
+    (setf (symbol-function 'vf-bindfl-rec) g)
+    (is (member :bindfl (vf-ops f)))
+    (is (member :bindfl (vf-ops g)))
+    (dolist (mode '(:interpreter :native))
+      (flet ((run (thunk) (if (eq mode :native) (with-jit (0) (funcall thunk)) (funcall thunk))))
+        (run (lambda ()
+               (dotimes (i 3)
+                 (is-equal '("name" 7 7) (funcall f 7))
+                 (is-equal :outer-a *vf-bfa*)
+                 (is-equal :outer-b *vf-bfb*)           ; SYM2 is restored to the value it had
+                 (is-equal '((((:g 0) :g 1) :g 2) :g 3) (funcall g 3))
+                 (is-equal :outer-a *vf-bfa*)
+                 (is-equal :outer-b *vf-bfb*)
+                 (is-equal :error (vf-try (lambda () (funcall h 5))))     ; a non-local exit unwinds both
+                 (is-equal :outer-a *vf-bfa*)
+                 (is-equal :outer-b *vf-bfb*))))))))

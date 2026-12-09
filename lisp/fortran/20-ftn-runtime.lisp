@@ -66,7 +66,8 @@
 
 (defstruct (fenv (:constructor %make-fenv) (:copier nil))
   (frames (make-hash-table :test 'eq)) (commons (make-hash-table :test 'equal)) (units (make-hash-table))
-  init-zero input output streams pathname-defaults program extra-number extra-character externals)
+  init-zero input output streams pathname-defaults program extra-number extra-character externals
+  (common-generation 0))   ; bumped whenever a COMMON block is made or grown: the call-site caches of %F7-COMMON-C check it
 
 (defun %f7-env ()
   (or *f77-env* *f77-global-env* (setq *f77-global-env* (%make-fenv))))
@@ -96,9 +97,20 @@
           (setf (gethash key (fenv-frames env)) new)
           (values new t)))))
 
+;;; The largest size (numbers . characters) any compiled routine declares for each COMMON block.  A block is made that big at once: growing
+;;; it later would replace its vectors, and a routine already running (the main program, say) would keep the old ones and stop
+;;; sharing storage with the routines called after.  Only a routine compiled after the block exists can still make it grow.
+(defvar *f7-common-sizes* (make-hash-table :test 'equal))
+
+(defun %f7-note-common-size (name nn nc)
+  (let ((e (gethash name *f7-common-sizes*)))
+    (setf (gethash name *f7-common-sizes*) (cons (max nn (if e (car e) 0)) (max nc (if e (cdr e) 0))))))
+
 (defun %f7-common (name nn nc zspecs)
   "The storage of the COMMON block NAME: (values (numbers . characters) new-p).  The block grows if a later routine needs more."
-  (let* ((env (%f7-env)) (cell (gethash name (fenv-commons env))))
+  (let* ((env (%f7-env)) (cell (gethash name (fenv-commons env)))
+         (big (gethash name *f7-common-sizes*)))
+    (when big (setq nn (max nn (car big)) nc (max nc (cdr big))))
     (cond ((and cell (>= (length (car cell)) nn) (>= (length (cdr cell)) nc)) (values cell nil))
           (t
            (let* ((z (fenv-init-zero env))
@@ -109,7 +121,26 @@
              (when (and z (not cell)) (%f7-apply-zspecs nv cv zspecs))
              (let ((new (cons nv cv)))
                (setf (gethash name (fenv-commons env)) new)
+               (setf (fenv-common-generation env) (+ 1 (fenv-common-generation env)))
                (values new (not cell))))))))
+
+;;; The routines call these with a literal cache (a list of three NIL, one per call site): the environment, the generation and the cell it
+;;; found.  A hit skips the hash lookups, the length tests and the fresh multiple values.  Nothing else changes the tables.
+(defun %f7-frame-c (cache key nn nc zspecs)
+  (let ((env (%f7-env)))
+    (if (eq (car cache) env)
+        (values (caddr cache) nil)
+        (multiple-value-bind (cell new) (%f7-frame key nn nc zspecs)
+          (setf (car cache) env (caddr cache) cell)
+          (values cell new)))))
+
+(defun %f7-common-c (cache name nn nc zspecs)
+  (let ((env (%f7-env)))
+    (if (and (eq (car cache) env) (eql (cadr cache) (fenv-common-generation env)))
+        (values (caddr cache) nil)
+        (multiple-value-bind (cell new) (%f7-common name nn nc zspecs)
+          (setf (car cache) env (cadr cache) (fenv-common-generation env) (caddr cache) cell)
+          (values cell new)))))
 
 (defun %f7-arg (x)
   "An actual argument as a reference (vector . offset); a plain Lisp value (from a Lisp caller) is boxed."

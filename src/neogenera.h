@@ -563,6 +563,10 @@ enum {
      REAL arithmetic uses it after every operation.  A flonum is rounded inline; anything else calls %ROUND32.  In native code the typed form
      takes and leaves an unboxed double like the other typed float instructions. */
   OP_ROUND32,
+  /* BINDFL c: c is (SYM1 VALUE . SYM2); bind SYM1 dynamically to VALUE and SYM2 dynamically to its own current value (two
+     bindings, undone by UNBIND 2).  The toolkits' function entry -- *C-FUNCTION* := the name, *C-LINE* kept so that it is
+     restored on return -- in one dispatch instead of eight. */
+  OP_BINDFL,
   OP_COUNT
 };
 /* operand of CHKTYPE */

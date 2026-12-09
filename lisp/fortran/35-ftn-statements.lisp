@@ -728,11 +728,19 @@
           (push (list (car d) (%fc-int-form (cadr d) (caddr d))) out)))
     (nreverse out)))
 
+(defvar *fc-cache-counter* 0)
+(defun %fc-new-cache ()
+  "A fresh call-site cache for %F7-FRAME-C / %F7-COMMON-C: (env generation cell id).  The id keeps the compiler from merging two caches
+that are EQUAL into one constant."
+  (setq *fc-cache-counter* (+ *fc-cache-counter* 1))
+  (list nil nil nil *fc-cache-counter*))
+
 (defun %fc-common-bindings (u)
   (let ((out nil))
     (dolist (cb (cu-commons u))
+      (%f7-note-common-size (cm-name cb) (cm-nn cb) (cm-nc cb))
       (let ((pair (%fc-sym "%CMP-~A" (cm-sym-n cb))))
-        (push (list pair `(%f7-common ,(cm-name cb) ,(cm-nn cb) ,(cm-nc cb) (quote ,(reverse (cm-zspecs cb))))) out)
+        (push (list pair `(%f7-common-c (quote ,(%fc-new-cache)) ,(cm-name cb) ,(cm-nn cb) ,(cm-nc cb) (quote ,(reverse (cm-zspecs cb))))) out)
         (push (list (cm-sym-n cb) `(car ,pair)) out)
         (push (list (cm-sym-c cb) `(cdr ,pair)) out)))
     (nreverse out)))
@@ -794,7 +802,7 @@
              (core `(let* (,@(%fc-common-bindings u))
                       ,@(if (eq kind :blockdata)
                             (when init `((progn ,@init)))
-                            `((multiple-value-bind (%fr %new) (%f7-frame (quote ,routine-sym) ,(cu-nn u) ,(cu-nc u) (quote ,(reverse (cu-zspecs u))))
+                            `((multiple-value-bind (%fr %new) (%f7-frame-c (quote ,(%fc-new-cache)) (quote ,routine-sym) ,(cu-nn u) ,(cu-nc u) (quote ,(reverse (cu-zspecs u))))
                                 (let* ((,(%fc-sym "%NV") (car %fr)) (,(%fc-sym "%CV") (cdr %fr)) ,@dummy-binds ,@dim-binds)
                                   (when %new ,@init)
                                   (block %f77

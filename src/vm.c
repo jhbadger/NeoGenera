@@ -418,7 +418,7 @@ static const int op_nargs[OP_COUNT] = {
   [OP_CONST] = 1, [OP_LREF] = 1, [OP_LSET] = 1, [OP_FREF] = 1, [OP_GREF] = 1, [OP_GSET] = 1, [OP_GFUN] = 1,
   [OP_JMP] = 1, [OP_JNIL] = 1, [OP_JNNIL] = 1, [OP_CALL] = 1, [OP_TAILCALL] = 1, [OP_CLOSURE] = 2,
   [OP_BIND] = 1, [OP_UNBIND] = 1, [OP_SLIDE] = 1, [OP_ASHFX] = 1, [OP_CHKTYPE] = 1, [OP_CHKRANGE] = 1,
-  [OP_WRAP] = 1, [OP_CHKUNDEF] = 1, [OP_IXCHK] = 1
+  [OP_WRAP] = 1, [OP_CHKUNDEF] = 1, [OP_IXCHK] = 1, [OP_BINDFL] = 1
 };
 
 int vm_op_nargs(int op) { return op < 0 || op >= OP_COUNT ? -1 : op_nargs[op]; }
@@ -513,7 +513,7 @@ const char *vm_validate_code(const int32_t *ip, size_t n, size_t nconsts) {
     if (pc + 1 + (size_t)na > n) { err = "truncated instruction"; break; }
     start[pc] = 1;
     switch (ip[pc]) {
-    case OP_CONST: case OP_GREF: case OP_GSET: case OP_GFUN: case OP_BIND: case OP_CHKRANGE: case OP_CHKUNDEF: case OP_IXCHK:
+    case OP_CONST: case OP_GREF: case OP_GSET: case OP_GFUN: case OP_BIND: case OP_CHKRANGE: case OP_CHKUNDEF: case OP_IXCHK: case OP_BINDFL:
       if (ip[pc + 1] < 0 || (size_t)ip[pc + 1] >= nconsts) err = "constant index out of range";
       break;
     case OP_WRAP:

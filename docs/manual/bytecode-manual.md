@@ -341,6 +341,7 @@ Stack effects are written `( before -- after )` with the top of the stack on the
 | `(gfun symbol)` | `( -- f )` | Push the global function named SYMBOL; an error if it is undefined or a macro. |
 | `(bind symbol)` | `( x -- )` | Pop X and bind SYMBOL dynamically to it until a matching UNBIND. |
 | `(unbind n)` | `( -- )` | Undo the N most recent dynamic bindings of this function. |
+| `(bindfl sym1 value sym2)` | `( -- )` | Bind SYM1 dynamically to the constant VALUE and SYM2 to its own current value (two bindings, undone by `(unbind 2)`): the function entry of the C, Pascal and Fortran toolkits in one instruction. |
 
 ### Control transfer
 
