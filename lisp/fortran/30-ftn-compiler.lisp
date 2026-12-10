@@ -38,6 +38,19 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
   (dim-binds nil) (exec-seen nil) (result nil) key (init-forms nil) star-params (stmtfuns nil) (intrinsics nil) (common-decls nil)
   (method nil))                         ; for a METHOD unit: (generic-descriptor qualifier specializers)
 
+(defvar *fc-promote* nil
+  "While a unit is compiled: a hash table name -> (symbol . kind) of the scalar locals that live in Lisp variables instead of the static frame
+(see %FC-PROMOTION-ANALYSIS), or NIL.")
+(defvar *fc-promote-used* nil "The entries of *FC-PROMOTE* the code compiled so far refers to (they get a LET around the body).")
+(defvar *fc-promote-exclude* nil "Names that must not be promoted: a previous attempt found something that needs their storage.")
+(defvar *fc-escaped* nil "Promoted names that something asked storage for: the unit is compiled again without them.")
+
+(defun %fc-promoted (v)
+  "The Lisp variable that holds the scalar V, or NIL when it lives in the static frame."
+  (and *fc-promote* (eq (fv-class v) :local) (null (fv-vec v)) (null (fv-dims v))
+       (let ((e (gethash (fv-name v) *fc-promote*)))
+         (when e (pushnew e *fc-promote-used*) (car e)))))
+
 (defstruct (fvar (:conc-name fv-) (:copier nil))
   name kind len dims class value space vec off params body declared used (strides nil) common star-index)
 
@@ -283,7 +296,9 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
      (unless (fv-vec v)
        (setf (fv-vec v) (%fc-sym "~A%V" (fv-name v)) (fv-off v) (%fc-sym "~A%I" (fv-name v)) (fv-space v) (%fc-space (fv-kind v)))))
     ((:param) nil)
-    (t (unless (fv-vec v) (%fc-alloc-local v))))
+    (t (unless (fv-vec v)
+         (when (and *fc-promote* (gethash (fv-name v) *fc-promote*)) (pushnew (fv-name v) *fc-escaped* :test #'string=))   ; its storage is wanted: not promotable
+         (%fc-alloc-local v))))
   (values (fv-vec v) (fv-off v)))
 
 ;;; ---- COMMON and EQUIVALENCE -----------------------------------------------------------------------------------------
@@ -398,7 +413,8 @@ parameter (name kind class arrayp), CLASS the type of an object parameter.")
   (setf (fv-used v) t)
   (case (fv-class v)
     (:param (%fc-literal (fv-value v)))
-    (t (multiple-value-bind (vec off) (%fc-storage v)
+    (t (let ((p (%fc-promoted v))) (when p (return-from %fc-read-form p)))
+       (multiple-value-bind (vec off) (%fc-storage v)
          (if *f77-check-undefined*
              `(%f7-rd ,vec ,off ,(string-downcase (fv-name v)))
              `(svref ,vec ,off))))))

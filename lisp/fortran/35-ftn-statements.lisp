@@ -271,6 +271,13 @@
 
 (defun %fc-assign (lhs rhs)
   (when (eq (car lhs) :comp) (return-from %fc-assign (%fc-component-assign lhs rhs)))
+  (when (eq (car lhs) :name)                                        ; a scalar kept in a Lisp variable
+    (let* ((v (%fc-find (cadr lhs))) (p (and v (%fc-promoted v))))
+      (when p
+        (setf (fv-used v) t)
+        (multiple-value-bind (value vkind) (%fc-expr rhs)
+          (when (member vkind '(:character :object)) (%fc-error "~A value cannot be assigned to ~A variable" (%capitalize-first (%fc-a-kind vkind)) (%fc-a-kind (fv-kind v))))
+          (return-from %fc-assign `(setq ,p ,(%fc-coerce value vkind (fv-kind v))))))))
   (multiple-value-bind (vec off kind len v substring) (%fc-place lhs)
     (multiple-value-bind (value vkind vlen) (%fc-expr rhs)
       (if (or (eq kind :object) (eq vkind :object))
@@ -454,22 +461,23 @@
 
 (defun %fc-counted-loop (var from to step body-forms)
   "A form running BODY-FORMS for VAR = FROM, TO, STEP (AST nodes) with FORTRAN's iteration count."
-  (let* ((v (%fc-loop-var var)) (k (fv-kind v)))
-    (multiple-value-bind (vec off) (%fc-storage v)
-      (flet ((conv (node what)
+  (let* ((v (%fc-loop-var var)) (k (fv-kind v)) (pv (%fc-promoted v)))
+    (multiple-value-bind (vec off) (if pv (values nil nil) (%fc-storage v))
+      (flet ((store (x) (if pv `(setq ,pv ,x) `(setf (svref ,vec ,off) ,x)))
+             (conv (node what)
                (multiple-value-bind (f fk) (%fc-expr node)
                  (unless (or (%fc-numeric-p fk) (eq fk :logical)) (%fc-error "The ~A of a DO loop must be a number" what))
                  (when (%fc-complex-p fk) (%fc-error "The ~A of a DO loop cannot be COMPLEX" what))
                  (%fc-coerce f fk k))))
         (let ((cv (%fc-temp "V")) (cl (%fc-temp "L")) (cs (%fc-temp "S")) (cn (%fc-temp "N")))
           `(let* ((,cv ,(conv from "start")) (,cl ,(conv to "limit")) (,cs ,(if step (conv step "step") 1)) (,cn (%f7-trips ,cv ,cl ,cs)))
-             (setf (svref ,vec ,off) ,cv)
+             ,(store cv)
              (loop
                (when (<= ,cn 0) (return))
-               (setf (svref ,vec ,off) ,cv)
+               ,(store cv)
                ,@body-forms
                (setq ,cv ,(if (eq k :real) `(%f7-single (+ ,cv ,cs)) `(+ ,cv ,cs)) ,cn (- ,cn 1)))
-             (setf (svref ,vec ,off) ,cv)))))))
+             ,(store cv)))))))
 
 (defun %fc-do-form (item)
   (let* ((node (cadr item)) (args (fn-args node)) (body (%fc-seq (caddr item))))
@@ -749,10 +757,19 @@ that are EQUAL into one constant."
   (cond ((eq (fv-class v) :procdummy) :procedure) (t (fv-kind v))))
 
 (defun %fc-compile-unit (ast)
-  "The Lisp forms for the program unit AST (an FAST)."
+  "The Lisp forms for the program unit AST (an FAST).  Scalar locals that can be kept in Lisp variables are (%FC-PROMOTION-ANALYSIS); when
+code compiled for one of them needs its storage after all (it is passed to a routine, read by READ, ...) the unit is compiled again without it."
+  (let ((saved-errors *fc-errors*) (exclude nil))
+    (loop
+      (let* ((*fc-promote* nil) (*fc-promote-used* nil) (*fc-promote-exclude* exclude) (*fc-escaped* nil)
+             (result (%fc-compile-unit-1 ast)))
+        (when (null *fc-escaped*) (return result))
+        (setq exclude (append *fc-escaped* exclude) *fc-errors* saved-errors)))))
+
+(defun %fc-compile-unit-1 (ast)
   (case (fu-kind ast)
-    (:type (return-from %fc-compile-unit (let ((*fc-temp* 0)) (%fc-compile-type ast))))
-    (:generic (return-from %fc-compile-unit (let ((*fc-temp* 0) (*fc-scope* nil)) (%fc-compile-generic ast)))))
+    (:type (return-from %fc-compile-unit-1 (let ((*fc-temp* 0)) (%fc-compile-type ast))))
+    (:generic (return-from %fc-compile-unit-1 (let ((*fc-temp* 0) (*fc-scope* nil)) (%fc-compile-generic ast)))))
   (let* ((methodp (eq (fu-kind ast) :method))
          (kind (if methodp (car (fu-type ast)) (fu-kind ast))) (name (fu-name ast))
          (u (make-cunit :kind kind :name (or name (if (eq kind :program) ".MAIN." nil)) :params (fu-params ast)
@@ -788,7 +805,8 @@ that are EQUAL into one constant."
       (%fc-collecting (%fc-layout-equivalences))
       (dolist (g (cu-datas u)) (%fc-collecting (%fc-data-statement g)))
       (let* ((tree (%fc-build-tree exec))
-             (body (let ((*fc-node* nil)) (%fc-seq tree))))
+             (body (progn (setq *fc-promote* (%fc-promotion-analysis tree))
+                          (let ((*fc-node* nil)) (%fc-seq tree)))))
         (when (eq kind :function) (%fc-storage (cu-result u)))
         (%fc-assemble-unit u ast body)))))
 
@@ -805,9 +823,10 @@ that are EQUAL into one constant."
                             `((let* ((%fr (%f7-frame-c (quote ,(%fc-new-cache)) (quote ,routine-sym) ,(cu-nn u) ,(cu-nc u) (quote ,(reverse (cu-zspecs u))))) (%new *f7-frame-new*))
                                 (let* ((,(%fc-sym "%NV") (car %fr)) (,(%fc-sym "%CV") (cdr %fr)) ,@dummy-binds ,@dim-binds)
                                   (when %new ,@init)
-                                  (block %f77
-                                    ,@(if body `((tagbody ,@body)) nil)
-                                    ,ret))))))))
+                                  ,(%fc-wrap-promoted
+                                    `(block %f77
+                                       ,@(if body `((tagbody ,@body)) nil)
+                                       ,ret)))))))))
         ;; the signature, for call checks by units compiled later (a method's is its generic function's)
         (when (and (member kind '(:subroutine :function)) (not (cu-method u)))
           (setf (gethash (%string-concat (package-name *fc-package*) ":" name) *f77-signatures*)
@@ -854,3 +873,160 @@ units.  With ONLY-AT (an offset), only the program unit containing that offset i
           (f77-syntax-error (c) (push c *fc-errors*))))
       (let ((errs (sort (copy-list (append errors *fc-errors*)) #'< :key (lambda (c) (or (f77-error-start c) 0)))))
         (values (if errs nil forms) errs selected)))))
+
+;;; ---- scalar locals in Lisp variables ----------------------------------------------------------------------------------------------
+;;;
+;;; Every FORTRAN variable lives in a static vector, so each read and write of a scalar is a vector access, and a floating-point store
+;;; boxes the number.  A scalar local that cannot be told apart from a Lisp variable is kept in one: it is a plain INTEGER, REAL, DOUBLE
+;;; PRECISION or LOGICAL local (not in COMMON or EQUIVALENCE, not an argument, not a function result), nothing needs its address (it is not
+;;; a bare actual argument, not read by READ, ...: such code asks for its storage, and the unit is then compiled again without the variable)
+;;; and, the point of the analysis, every read of it is preceded, on every path, by an assignment in the same call.  Then the value kept in
+;;; the static frame from an earlier call (or the zero of Init to Zero) is never observable, so keeping it in a variable changes nothing.
+;;; The analysis is over the structured tree (block IF, DO, DO WHILE, logical IF) and gives up on the whole unit when there is a GO TO of
+;;; any kind, a statement function (its body reads variables where it is called) or a method.
+
+(defun %fc-names-in (x)
+  "The names of the variables (:NAME nodes) anywhere in the expression or statement arguments X."
+  (let ((out nil))
+    (labels ((walk (y)
+               (cond ((atom y) nil)
+                     ((eq (car y) :name) (when (stringp (cadr y)) (pushnew (cadr y) out :test #'string=)))
+                     (t (loop for z on y while (consp z) do (walk (car z)))))))
+      (walk x))
+    out))
+
+(defun %fc-promotion-analysis (tree)
+  "A hash table name -> (symbol . kind) of the scalar locals of the unit that can live in Lisp variables, or NIL.  A variable qualifies when
+the flow graph of the unit (jumps included) shows it assigned on every path before every read; see the comment above."
+  (let ((u *fc-unit*))
+    (when (or (cu-method u) (cu-stmtfuns u) (not (member (cu-kind u) '(:program :subroutine :function))))
+      (return-from %fc-promotion-analysis nil))
+    (let ((bad (make-hash-table :test 'equal)) (seen (make-hash-table :test 'equal))
+          (nodes (make-array 64 :adjustable t :fill-pointer 0))     ; each: (reads defs . succs) with names as strings
+          (label-node (make-hash-table :test 'eql)) (pending nil) (giveup nil))
+      (labels ((bad (n) (setf (gethash n bad) t))
+               (see (names) (dolist (n names) (setf (gethash n seen) t)))
+               (mention (x) (let ((ns (%fc-names-in x))) (see ns) (mapc #'bad ns)))
+               (node (reads defs entries)
+                 (see reads) (see defs)
+                 (let ((id (vector-push-extend (list reads defs) nodes)))
+                   (dolist (e entries) (setf (cddr (aref nodes e)) (cons id (cddr (aref nodes e)))))
+                   id))
+               (jump (from label) (push (cons from label) pending))
+               (join (label entries)
+                 (let ((id (node nil nil entries)))
+                   (when label (setf (gethash label label-node) id))
+                   id))
+               (assign-node (lhs rhs entries)
+                 ;; the node for LHS = RHS (reads before the definition)
+                 (cond ((and (eq (car lhs) :name) (stringp (cadr lhs)))
+                        (node (%fc-names-in rhs) (list (cadr lhs)) entries))
+                       ((eq (car lhs) :ref) (node (union (%fc-names-in rhs) (%fc-names-in (caddr lhs)) :test #'string=) nil entries))
+                       (t (mention lhs) (node (%fc-names-in rhs) nil entries))))
+               (stmt (n entries)
+                 ;; the exits (ids that fall through) of the statement N
+                 (let ((args (fn-args n)))
+                   (when (fn-label n) (setq entries (list (join (fn-label n) entries))))
+                   (case (fn-kind n)
+                     ((:continue :format) entries)
+                     (:assign (list (assign-node (car args) (cadr args) entries)))
+                     (:goto (let ((g (node nil nil entries))) (jump g (car args)) nil))
+                     (:cgoto (let ((g (node (%fc-names-in (cadr args)) nil entries)))
+                               (dolist (l (car args)) (jump g l)) (list g)))
+                     (:aif (let ((g (node (%fc-names-in (car args)) nil entries)))
+                             (dolist (l (cdr args)) (jump g l)) nil))
+                     (:agoto (mention args) (setq giveup t) nil)
+                     (:assign-label (mention args) (list (node nil nil entries)))
+                     ((:return :stop :pause) (mention args) (if (eq (fn-kind n) :pause) (list (node nil nil entries)) (progn (node nil nil entries) nil)))
+                     (:lif (let* ((c (node (%fc-names-in (car args)) nil entries)) (inner (cadr args)))
+                             (case (car inner)
+                               (:assign (list c (assign-node (cadr inner) (caddr inner) (list c))))
+                               (:goto (jump c (cadr inner)) (list c))
+                               ((:continue) (list c))
+                               ((:return :stop) (mention (cdr inner)) (list c))
+                               ((:write :print) (list c (node (%fc-names-in (cdr inner)) nil (list c))))
+                               (t (mention (cdr inner)) (list c)))))
+                     (:call (let ((rd nil))
+                              (dolist (a (cadr args)) (if (eq (car a) :name) (mention a) (setq rd (union rd (%fc-names-in a) :test #'string=))))
+                              (list (node rd nil entries))))
+                     ((:write :print) (list (node (%fc-names-in args) nil entries)))
+                     (t (mention args) (list (node nil nil entries))))))
+               (seq (items entries)
+                 (dolist (item items entries)
+                   (ecase (car item)
+                     (:stmt (setq entries (stmt (cadr item) entries)))
+                     (:label (setq entries (list (join (cadr item) entries))))
+                     (:if (destructuring-bind (n clauses else-items else-p end-label) (cdr item)
+                            (when (fn-label n) (setq entries (list (join (fn-label n) entries))))
+                            (let ((exits nil) (prev entries))
+                              (dolist (c clauses)
+                                (let ((cn (node (%fc-names-in (car c)) nil prev)))
+                                  (setq exits (append (seq (cdr c) (list cn)) exits) prev (list cn))))
+                              (if else-p (setq exits (append (seq else-items prev) exits)) (setq exits (append prev exits)))
+                              (setq entries exits)
+                              (when end-label (setq entries (list (join end-label entries)))))))
+                     (:do (let ((n (cadr item)))
+                            (when (fn-label n) (setq entries (list (join (fn-label n) entries))))
+                            (destructuring-bind (label var from to step) (fn-args n)
+                              (declare (ignore label))
+                              (let* ((init (node (%fc-names-in (list from to step)) (list var) entries))
+                                     (test (node nil nil (list init)))
+                                     (body-exits (seq (caddr item) (list test))))
+                                (dolist (e body-exits) (setf (cddr (aref nodes e)) (cons test (cddr (aref nodes e)))))
+                                (setq entries (list test))))))
+                     (:dowhile (let ((n (cadr item)))
+                                 (when (fn-label n) (setq entries (list (join (fn-label n) entries))))
+                                 (let* ((test (node (%fc-names-in (cadr (fn-args n))) nil entries))
+                                        (body-exits (seq (caddr item) (list test))))
+                                   (dolist (e body-exits) (setf (cddr (aref nodes e)) (cons test (cddr (aref nodes e)))))
+                                   (setq entries (list test)))))))))
+        (let ((entry (node nil nil nil)))
+          (seq tree (list entry))
+          (dolist (p pending)
+            (let ((target (gethash (cdr p) label-node)))
+              (if target
+                  (setf (cddr (aref nodes (car p))) (cons target (cddr (aref nodes (car p)))))
+                  (setq giveup t))))
+          (when giveup (return-from %fc-promotion-analysis nil))
+          ;; definite assignment: IN(n) = the intersection over the predecessors of OUT(p); bit sets as integers, "everything" as -1
+          (let* ((count (length nodes)) (index (make-hash-table :test 'equal)) (nnames 0)
+                 (in (make-array count :initial-element -1)) (changed t))
+            (flet ((bit (name) (ash 1 (or (gethash name index) (setf (gethash name index) (prog1 nnames (incf nnames)))))))
+              (let ((defs (make-array count)) (preds (make-array count :initial-element nil)))
+                (dotimes (i count)
+                  (setf (aref defs i) (reduce #'logior (mapcar #'bit (cadr (aref nodes i))) :initial-value 0))
+                  (dolist (sx (cddr (aref nodes i))) (push i (aref preds sx))))
+                (setf (aref in entry) 0)
+                (loop while changed
+                      do (setq changed nil)
+                         (loop for i from 0 below count
+                               do (let ((new (if (eql i entry)
+                                                 0
+                                                 (let ((acc -1))
+                                                   (dolist (p (aref preds i) acc) (setq acc (logand acc (logior (aref in p) (aref defs p)))))))))
+                                    (unless (eql new (aref in i)) (setf (aref in i) new changed t)))))
+                (dotimes (i count)
+                  (dolist (r (car (aref nodes i)))
+                    (unless (logtest (aref in i) (bit r)) (bad r)))))))))
+      (let ((table (make-hash-table :test 'equal)) (any nil))
+        (maphash
+         (lambda (name flag)
+           (declare (ignore flag))
+           (unless (or (gethash name bad) (member name *fc-promote-exclude* :test #'string=))
+             (let* ((v (gethash name (cu-vars u)))
+                    (kind (if v (fv-kind v) (and (not (cu-implicit-none u)) (car (%fc-implicit name))))))
+               (when (and (member kind '(:integer :real :double :logical))
+                          (or (null v) (and (eq (fv-class v) :local) (null (fv-vec v)) (null (fv-dims v)))))
+                 (setf (gethash name table) (cons (%fc-sym "~A%L" name) kind) any t)))))
+         seen)
+        (and any table)))))
+
+(defun %fc-wrap-promoted (form)
+  "FORM inside the LET that binds the promoted variables it uses."
+  (if (null *fc-promote-used*)
+      form
+      `(let ,(mapcar (lambda (e) (list (car e) (case (cdr e) ((:real :double) 0d0) (:logical nil) (t 0)))) *fc-promote-used*)
+         (declare ,@(let ((fl (loop for e in *fc-promote-used* when (member (cdr e) '(:real :double)) collect (car e))))
+                      (and fl (list (cons 'double-float fl))))
+                  (ignorable ,@(mapcar #'car *fc-promote-used*)))
+         ,form)))

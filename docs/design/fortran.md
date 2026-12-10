@@ -47,6 +47,21 @@ character space, its string value living in the first. Values are Lisp integers 
 * Array subscripts compile to `%f7-ix`, which checks the bounds and gives the zero-based offset; offsets are multiplied by
   the element's width in entries. Adjustable and assumed-size dummies bind their bounds in the prologue.
 
+### Scalar locals in Lisp variables
+
+A scalar local that is always assigned before it is read lives in a Lisp variable instead of the static frame (`%fc-promotion-analysis`,
+`35-ftn-statements.lisp`). It must be a plain `INTEGER`, `REAL`, `DOUBLE PRECISION` or `LOGICAL` local: not in COMMON or EQUIVALENCE, not an
+argument or the function result, not an array. The analysis is a definite-assignment dataflow over the flow graph of the unit, GO TOs, computed,
+assigned-label and arithmetic IFs and DO loops included (a `DO` assigns its variable before the first test, so a zero-trip loop leaves it
+assigned; the assignments inside a loop body do not count after it). The one thing that makes it observable is a read that some path reaches
+before any assignment in the same call: it would see the value an earlier call left (or the zero of Init to Zero), so that variable keeps its
+frame slot, as does every variable named by a statement the analysis does not model (READ, OPEN, ..., a bare argument of a CALL; `WRITE` and
+`PRINT` lists are plain reads). The whole unit is left alone when it has an assigned GO TO (no label list), a statement function or is a method.
+The compiler is the second line of defence: any code that asks for the storage of a promoted variable (a bare argument of a user function inside
+an expression, a `READ` item, `IOSTAT=`) records it, and the unit is compiled again without that variable. `DOUBLE PRECISION` and `REAL` variables
+are declared `double-float` (a `REAL` is still rounded to 24 bits by `%f7-single` when stored); the others are untyped. Visible differences: none for a
+program the analysis accepts, except that these locals are no longer in the frame that tools look at.
+
 ## Code generation
 
 * Arithmetic and comparisons whose two operands are `REAL` or `DOUBLE PRECISION` are emitted with each operand marked `(the double-float ...)`, so the

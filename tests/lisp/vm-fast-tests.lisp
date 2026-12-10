@@ -701,6 +701,151 @@ nothing where native code is not available."
     (let ((out (with-output-to-string (o) (f77-run-string src :output o))))
       (is-equal 1 (with-input-from-string (in out) (read in))))))
 
+(defun vf-f77 (src &rest options)
+  "The numbers the FORTRAN program SRC writes to standard output, read back as a list."
+  (let ((out (with-output-to-string (o) (apply #'f77-run-string src :output o options))))
+    (with-input-from-string (in out) (loop for x = (read in nil :eof) until (eq x :eof) collect x))))
+
+(deftest fortran-scalar-locals-in-lisp-variables
+  ;; a scalar local that is always assigned before it is read lives in a Lisp variable (no static storage); everything else behaves as before
+  ;; 1. loops, accumulation, a DO variable after the loop, a zero-trip loop
+  (is-equal (list 55 11 1 7.5d0)
+            (vf-f77 "      PROGRAM P
+      INTEGER I, S, J
+      DOUBLE PRECISION X
+      S = 0
+      DO 10 I = 1, 10
+         S = S + I
+   10 CONTINUE
+      DO 20 J = 1, 0
+         S = S + 100
+   20 CONTINUE
+      X = 0.5D0
+      X = X * 15
+      WRITE (*,*) S, I, J, X
+      END
+"))
+  ;; 2. a value left by an earlier call is still seen by a read that comes before the assignment (static locals), with and without Init to Zero
+  (let ((src "      PROGRAM P
+      INTEGER OUT
+      COMMON /C/ OUT
+      CALL CNT
+      WRITE (*,*) OUT
+      CALL CNT
+      WRITE (*,*) OUT
+      CALL CNT
+      WRITE (*,*) OUT
+      END
+      SUBROUTINE CNT
+      INTEGER N, OUT
+      COMMON /C/ OUT
+      N = N + 1
+      OUT = N
+      END
+"))
+    (is-equal '(1 2 3) (vf-f77 src :init-to-zero t)))
+  ;; 3. assigned on one branch only: the other call sees the value the first one left
+  (is-equal '(2.5d0 2.5d0)
+            (vf-f77 "      PROGRAM P
+      DOUBLE PRECISION OUT
+      COMMON /C/ OUT
+      CALL SUB(1)
+      WRITE (*,*) OUT
+      CALL SUB(0)
+      WRITE (*,*) OUT
+      END
+      SUBROUTINE SUB(K)
+      INTEGER K
+      DOUBLE PRECISION X, OUT
+      COMMON /C/ OUT
+      IF (K .GT. 0) X = 2.5D0
+      OUT = X
+      END
+"))
+  ;; 4. a variable passed to another routine, or read by READ, needs its storage
+  (is-equal '(5 7)
+            (vf-f77 "      PROGRAM P
+      INTEGER K, M
+      K = 1
+      CALL SETV(K)
+      READ (*,*) M
+      WRITE (*,*) K, M
+      END
+      SUBROUTINE SETV(X)
+      INTEGER X
+      X = 5
+      END
+" :input (make-string-input-stream "7")))
+  ;; 4b. passed by reference inside an expression (a user function that assigns its argument): the compiler asks for the storage, and the
+  ;; unit is compiled again with the variable in the frame
+  (is-equal '(9 10)
+            (vf-f77 "      PROGRAM P
+      INTEGER K, Y, SETK, O1, O2
+      COMMON /C/ O1, O2
+      K = 1
+      Y = SETK(K) + 1
+      O1 = K
+      O2 = Y
+      WRITE (*,*) O1, O2
+      END
+      INTEGER FUNCTION SETK(X)
+      INTEGER X
+      SETK = X + 8
+      X = 9
+      END
+"))
+  ;; 5. a GO TO anywhere in the routine keeps everything in the frame (the analysis does not follow jumps)
+  (is-equal '(3)
+            (vf-f77 "      PROGRAM P
+      INTEGER K
+      K = 0
+    5 K = K + 1
+      IF (K .LT. 3) GO TO 5
+      WRITE (*,*) K
+      END
+"))
+  ;; 5b. jumps: a read that a GO TO can reach before the assignment keeps the variable in the frame (the second call sees what the first left);
+  ;; a loop built from jumps with the assignment first is fine either way
+  (is-equal '(1.0d0 1.0d0 6)
+            (vf-f77 "      PROGRAM P
+      DOUBLE PRECISION OUT
+      INTEGER OS
+      COMMON /C/ OUT, OS
+      CALL SUB(1)
+      WRITE (*,*) OUT
+      CALL SUB(0)
+      WRITE (*,*) OUT, OS
+      END
+      SUBROUTINE SUB(J)
+      INTEGER J, K, S, OS
+      DOUBLE PRECISION X, OUT
+      COMMON /C/ OUT, OS
+      K = 0
+      S = 0
+      IF (J .EQ. 1) GO TO 10
+      GO TO 20
+   10 X = 1.0D0
+   20 OUT = X
+   30 K = K + 1
+      S = S + K
+      IF (K .LT. 3) GO TO 30
+      OS = S
+      END
+"))
+  ;; 6. REAL arithmetic is still rounded to single precision, LOGICAL and mixed kinds convert as before
+  (is-equal '(0.1 t 3)
+            (let ((r (vf-f77 "      PROGRAM P
+      REAL R
+      LOGICAL B
+      INTEGER I
+      R = 0.1
+      B = R .GT. 0.0
+      I = 3.9
+      WRITE (*,*) R, B, I
+      END
+")))
+              (list (float (first r)) (and (symbolp (second r)) (not (null (second r)))) (third r)))))
+
 (deftest compile-keeps-the-declarations-of-a-defun
   ;; a function made by DEFUN in the evaluator keeps its declarations inside a BLOCK; COMPILE must find them there
   (%eval '(defun vf-decl-fn (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (+ (* a b) a)))
