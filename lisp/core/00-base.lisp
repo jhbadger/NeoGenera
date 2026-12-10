@@ -124,13 +124,11 @@
   (let ((n (gensym)) (top (gensym)) (fix (%decl-int-var-p var body)))
     `(block nil
        (let ((,n ,count) (,var 0))
-         ,@(if fix `((declare (type fixnum ,n ,var))) nil)
+         ,@(if fix `((declare (type fixnum ,n ,var))) `((declare (%dotimes ,var ,n))))
          (tagbody ,top
             (if (>= ,var ,n) (return-from nil ,result))
             (let ((,var ,var)) ,@body)
-            (setq ,var ,(if fix
-                            `(locally (declare (optimize (safety 0))) (the fixnum (+ ,var 1)))
-                            `(+ ,var 1)))
+            (setq ,var (locally (declare (optimize (safety 0))) (the fixnum (+ ,var 1))))
             (go ,top))))))
 
 (defmacro declaim (&rest specs) (list 'progn (list '%declaim (list 'quote specs))))

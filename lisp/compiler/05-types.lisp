@@ -172,6 +172,7 @@
         ((member (car d) '(special ignore ignorable dynamic-extent))
          (mapcar (lambda (v) (list (car d) v)) (cdr d)))
         ((member (car d) '(optimize inline notinline ftype declaration)) (list d))
+        ((eq (car d) '%dotimes) (list (list '%dotimes (cadr d) (caddr d))))    ; (%dotimes counter limit): see the DOTIMES macro
         ((and (symbolp (car d)) (not (keywordp (car d))))
          (mapcar (lambda (v) (list 'type (car d) v)) (cdr d)))     ; shorthand: (fixnum x y)
         (t nil)))

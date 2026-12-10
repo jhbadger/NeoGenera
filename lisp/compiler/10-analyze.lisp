@@ -474,6 +474,10 @@ NOTINLINE to the policy."
                 (setq items (append items (list v)))
                 (setf (aenv-vars env2) (acons sym v (aenv-vars env2)))))))
       ;; shadowing: later bindings of the same name hide earlier ones (alist order)
+      (dolist (s specs)                                             ; (%dotimes counter limit): the counter's type follows the limit's
+        (when (eq (car s) '%dotimes)
+          (let ((c (cdr (assq (cadr s) (aenv-vars env2)))) (l (cdr (assq (caddr s) (aenv-vars env2)))))
+            (when (and (cvar-p c) (cvar-p l)) (setf (cvar-like c) l)))))
       (let ((body-node (an-body forms env2)) (delta (parse-policy-delta specs)))
         (list :let items inits (if delta (list :policy delta body-node) body-node))))))
 

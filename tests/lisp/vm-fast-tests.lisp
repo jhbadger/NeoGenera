@@ -634,6 +634,49 @@ nothing where native code is not available."
                            (let ((acc nil)) (dotimes (i n) (let ((x (float i 1d0))) (declare (double-float x)) (push (+ (* x x) (* 0.5d0 x)) acc))) acc)))))
         (let ((r (funcall f 20000))) (gc) (is-equal 20000 (length r)) (is-equal (+ (* 19999d0 19999d0) (* 0.5d0 19999d0)) (car r)))))))
 
+;;; ---- compiler typing (lisp/compiler/15-specialize.lisp): what the declarations buy ---------------------------------------------
+
+(deftest dotimes-counter-is-a-fixnum-when-the-limit-is
+  ;; no declaration on the counter: the limit's type gives it (the loop never takes it past the limit), so the compare and the increment are
+  ;; fixnum instructions; with an untyped limit nothing changes
+  (let ((typed (vf-comp '(lambda (n) (declare (fixnum n) (optimize (speed 3) (safety 0)))
+                           (let ((s 0)) (declare (fixnum s)) (dotimes (i n) (setq s (+ s i))) s))))
+        (typed1 (vf-comp '(lambda (n) (declare (fixnum n)) (let ((s 0)) (dotimes (i n) (setq s (+ s i))) s))))
+        (untyped (vf-comp '(lambda (n) (let ((s 0)) (dotimes (i n) (setq s (+ s i))) s)))))
+    (is (member :gefx (vf-ops typed))) (is (member :incfx (vf-ops typed))) (is (not (member :ge (vf-ops typed))))
+    (is (member :gefx (vf-ops typed1))) (is (not (member :ge (vf-ops typed1))))     ; (safety 1: the counter needs no check either)
+    (is (member :ge (vf-ops untyped)))
+    (dolist (n '(0 1 2 10 1000 -3))
+      (is-equal (vf-try (lambda () (funcall (%eval '(lambda (n) (let ((s 0)) (dotimes (i n) (setq s (+ s i))) s))) n))) (funcall typed n))
+      (is-equal (funcall typed n) (funcall typed1 n))
+      (is-equal (funcall typed n) (funcall untyped n))))
+  ;; a count that is not a fixnum is still a count: a bignum limit with an early exit, a float is compared as before
+  (let ((f (vf-comp '(lambda (n) (dotimes (i n) (when (= i 5) (return i)))))))
+    (is-equal 5 (funcall f (expt 2 70))) (is-equal 5 (funcall f 10)) (is-equal nil (funcall f 3)))
+  (with-jit (0)
+    (let ((f (vf-comp '(lambda (n v) (declare (fixnum n) (simple-vector v) (optimize (speed 3) (safety 0)))
+                         (let ((s 0)) (declare (fixnum s)) (dotimes (i n) (setq s (the fixnum (+ s (the fixnum (* (the fixnum (svref v i)) 2)))))) s)))))
+      (is-equal 12 (funcall f 3 (vector 1 2 3))) (is-equal 0 (funcall f 0 (vector))))))
+
+(deftest float-and-coerce-of-typed-values-are-float-instructions
+  (let ((f (vf-comp '(lambda (a n) (declare (double-float a) (fixnum n) (optimize (speed 3) (safety 0)))
+                       (let ((s 0d0)) (declare (double-float s))
+                         (dotimes (i n) (setq s (+ s (* a (float i 1d0)) (* a (coerce i 'double-float))))) s)))))
+    (is (member :fixtofl (vf-ops f))) (is (not (member :float2 (vf-ops f)))) (is (not (member :mul (vf-ops f)))) (is (not (member :add (vf-ops f))))
+    (is-equal 12d0 (funcall f 1d0 4))
+    (is-equal 0d0 (funcall f 3d0 0)))
+  ;; an unknown type or another float type name is left to the functions
+  (let ((g (vf-comp '(lambda (x) (list (coerce x 'double-float) (coerce x 'single-float) (float x 1d0))))))
+    (is-equal (list 1d0 1d0 1d0) (funcall g 1))
+    (is-equal (list 2.5d0 2.5d0 2.5d0) (funcall g 2.5d0))))
+
+(deftest compile-keeps-the-declarations-of-a-defun
+  ;; a function made by DEFUN in the evaluator keeps its declarations inside a BLOCK; COMPILE must find them there
+  (%eval '(defun vf-decl-fn (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (+ (* a b) a)))
+  (compile 'vf-decl-fn)
+  (is (member :mulfl (vf-ops (symbol-function 'vf-decl-fn)))) (is (not (member :mul (vf-ops (symbol-function 'vf-decl-fn)))))
+  (is-equal 8d0 (vf-decl-fn 2d0 3d0)))
+
 (deftest jit-native-calls-check-the-callee-arity
   ;; a native call enters a compiled closure directly only when it takes exactly the given number of required arguments; &optional, &rest
   ;; and wrong counts must go through the interpreter (which fills in defaults, conses the rest list, or signals the error)

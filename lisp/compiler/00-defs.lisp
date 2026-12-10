@@ -10,7 +10,8 @@
 
 (defstruct (cvar (:constructor make-cvar (name lam)))
   name lam (captured nil) (mutated nil) (slot 0)
-  (type nil))     ; a ty (05-types.lisp): declared, or inferred for a variable that is never assigned
+  (type nil)      ; a ty (05-types.lisp): declared, or inferred for a variable that is never assigned
+  (like nil))     ; a DOTIMES counter: the cvar of its limit; the counter is a fixnum when the limit is (see SP-LET)
 
 (defstruct (clam (:constructor make-clam (name parent)))
   name parent (nreq 0) (nopt 0) (rest nil) (params nil) (body nil) (free nil) (arglist nil)

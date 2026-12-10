@@ -101,6 +101,8 @@ become `…FL` instructions, `car`/`cdr` of a known cons become `CARX`/`CDRX`, a
 path, so behaviour is unchanged). A fixnum operation is only used when the result is *known* to fit a fixnum, or when the
 context trusts it (below); otherwise the generic instruction, which falls back to bignums, is used.
 
+**Loop counters and float conversion.** A `dotimes` counter needs no declaration: the macro marks it `(%dotimes counter limit)`, and when the limit's inferred type is a fixnum (a declared parameter, `length`, a constant) the counter is a fixnum too, so the test and the increment are `GEFX` / `INCFX` and the body's `(+ s i)`, `(* i 2)`, `(svref v i)` are typed as soon as the other operand is. The increment is trusted (it takes 2^60 iterations to leave the fixnum range), a bignum or float limit is compared as before, and a counter with an untyped limit is untyped. `(float x)`, `(float x 1d0)` and `(coerce x 'double-float)` (also `float`, `single-float`, ...: there is one float format) of a fixnum or a flonum are `FIXTOFL` and have type flonum, so arithmetic on the result is `…FL`. `compile` of a function made by `defun` in the evaluator finds its declarations (they sit inside the `block` there) and so types its parameters as `compile` of the lambda expression does.
+
 **Policy.** The policy is an alist in `*policy*`: `(speed safety debug space compilation-speed)`, all 1 by default.
 `safety` decides whether declarations are *checked* or *trusted*:
 

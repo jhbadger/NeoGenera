@@ -145,6 +145,19 @@ The C, Pascal and Fortran toolkits read every variable through this; the compile
 arguments are quoted symbols into the single CHKUNDEF instruction."
   (if (eq value marker) (funcall function name) value))
 
+(defun %hoist-block-declarations (le)
+  "LE, a lambda expression (lambda-list . body) as the evaluator keeps it for a DEFUN: its body is one (BLOCK name ...) whose leading
+DECLARE forms belong to the lambda, not to the block.  Returns LE with those declarations moved in front of the block, where the compiler
+reads them (parameter types and policy), or LE itself when there is nothing to move."
+  (let ((body (cdr le)))
+    (if (and (consp body) (null (cdr body)) (consp (car body)) (eq (caar body) 'block) (consp (cdar body)) (consp (cddar body)))
+        (let ((forms (cddar body)) (decls nil))
+          (do () ((not (and (consp forms) (consp (car forms)) (eq (caar forms) 'declare))))
+            (setq decls (cons (car forms) decls) forms (cdr forms)))
+          (if decls
+              (cons (car le) (append (nreverse decls) (list (list* 'block (cadar body) forms))))
+              le))
+        le)))
 (defun compile (name &optional definition)
   (let* ((def (or definition (and name (symbol-function name))))
          (fn (cond ((and (consp def) (eq (car def) 'lambda))
@@ -152,7 +165,7 @@ arguments are quoted symbols into the single CHKUNDEF instruction."
                    ((functionp def)
                     (let ((le (%function-lambda-expression def)))
                       (if le
-                          (%code-closure (%compile-root (cons 'lambda le) t) nil)
+                          (%code-closure (%compile-root (cons 'lambda (%hoist-block-declarations le)) t) nil)
                           def)))
                    (t (error "COMPILE: cannot compile ~S" def)))))
     (when name (%set-function-name fn name) (%set-symbol-function name fn))

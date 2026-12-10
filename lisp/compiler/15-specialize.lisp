@@ -241,9 +241,15 @@
               (values (list :op (list (cond ((eq name 'zerop) :numeqfl) ((eq name 'plusp) :gtfl) (t :ltfl))) a (list :const 0.0)) nil))
              (t (values nil nil))))
       (float
-       (cond ((/= n 1) (values nil nil))
+       (cond ((not (or (= n 1) (and (= n 2) (eq tb :flonum) (eq (car b) :const)))) (values nil nil))   ; (float x) or (float x 1d0): one float format
              ((eq ta :flonum) (values a :flonum))
              ((ty-fixnum-p ta) (values (sp-to-flonum a ta) :flonum))
+             (t (values nil nil))))
+      (coerce                                                  ; (coerce x 'double-float) of a fixnum or a flonum
+       (cond ((and (= n 2) (eq (car b) :const) (member (cadr b) '(double-float float single-float short-float long-float)))
+              (cond ((eq ta :flonum) (values a :flonum))
+                    ((ty-fixnum-p ta) (values (sp-to-flonum a ta) :flonum))
+                    (t (values nil nil))))
              (t (values nil nil))))
       ((car cdr)
        (cond ((/= n 1) (values nil nil))
@@ -349,6 +355,8 @@
         (multiple-value-bind (n ty) (spec (car is) (and declared (sp-trusting-p) (ty-fixnum-p declared)))
           (cond ((not (cvar-p b)))
                 (declared (setq n (sp-coerce n ty declared)))
+                ((and (cvar-like b) (ty-fixnum-p (cvar-type (cvar-like b))))
+                 (setf (cvar-type b) *ty-fixnum*))   ; a DOTIMES counter whose limit is a fixnum: it never exceeds it (and never goes below 0)
                 ((not (cvar-mutated b)) (setf (cvar-type b) ty)))
           (setq new (cons n new)))))
     (multiple-value-bind (bn bt) (spec (cadddr node) fx)
