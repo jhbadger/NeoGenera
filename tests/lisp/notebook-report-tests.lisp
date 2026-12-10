@@ -158,6 +158,22 @@
     (is-equal :ok (nb-run-cell nb 2))
     (is-equal "=> 42" (nbc-output (nbx-cell (third (nb-cells nb)))))))
 
+(deftest notebook-files-are-found-beside-the-notebook
+  ;; relative file names in cells (and inline expressions) are looked for in the notebook's directory, not the session's
+  (let* ((dir (format nil "/tmp/ng-nbdir-test-~D" (get-universal-time))) (path (%string-concat dir "/foo.md")))
+    (%make-directory dir)
+    (write-file-lines (%string-concat dir "/d.tsv") (list "a	b" "1	2" "3	4"))
+    (write-file-lines path (split-lines (join-lines (list "Rows: `r (df-nrow (read-tsv \"d.tsv\"))`." ""
+                                                          "```lisp" "(df-nrow (read-tsv \"d.tsv\"))" "```" ""
+                                                          "```lisp" "(and (probe-file \"d.tsv\") :found)" "```"))))
+    (let ((before *default-pathname-defaults*))
+      (is-equal t (run-notebook path :export "html" :quiet t))
+      (is (eq before *default-pathname-defaults*)))          ; only bound while the notebook runs
+    (let ((text (join-lines (read-file-lines path))))
+      (is (search "=> 2" text)) (is (search "=> :FOUND" text))
+      (is (search "Rows: 2." (join-lines (read-file-lines (%string-concat dir "/foo.html"))))))
+    (dolist (f (list "foo.md" "foo.html" "d.tsv")) (ignore-errors (delete-file (%string-concat dir "/" f))))))
+
 (deftest run-notebook-headless
   (let* ((dir (format nil "/tmp/ng-report-test-~D" (get-universal-time))) (path (%string-concat dir "/rep.md")))
     (%make-directory dir)

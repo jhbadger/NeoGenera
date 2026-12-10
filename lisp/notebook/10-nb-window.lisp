@@ -179,6 +179,16 @@ A named cell is run first if it has not run in this session."
 
 (defun %nb-runnable-p (lang) (member lang *notebook-runnable* :test #'string=))
 
+(defun %nb-default-directory (nb)
+  "The directory of notebook NB's file as a pathname (so relative file names in its cells are found beside the notebook, not in
+the directory the session was started in), or NIL for a notebook with no file yet."
+  (let ((path (nb-path nb)))
+    (and path
+         (let* ((dir (path-directory (%native-namestring path)))
+                (dir (if (and (> (length dir) 1) (string= (subseq dir 0 2) "./")) (subseq dir 2) dir))
+                (abs (if (and (> (length dir) 0) (char= (char dir 0) #\/)) dir (%string-concat (%getcwd) "/" dir))))
+           (ignore-errors (pathname abs))))))
+
 (defun %nb-capture (nb x body)
   "Run BODY (a function of the cell's output stream) with output, errors and *PACKAGE* set up for cell wrapper X, the
 result pane cleared first.  An error is shown in the pane.  Returns the state, :OK or :ERROR (BODY may also return :ERROR)."
@@ -187,7 +197,8 @@ result pane cleared first.  An error is shown in the pane.  Returns the state, :
     (setf (nbx-values x) nil)
     (handler-case
         (let ((*standard-output* out) (*error-output* out) (*standard-input* (make-string-input-stream ""))
-              (*package* (nb-package nb)) (*wm* (or (window-wm nb) *wm*)) (*current-notebook* nb))
+              (*package* (nb-package nb)) (*wm* (or (window-wm nb) *wm*)) (*current-notebook* nb)
+              (*default-pathname-defaults* (or (%nb-default-directory nb) *default-pathname-defaults*)))
           (when (eq (funcall body out) :error) (setq state :error))
           (setf (nb-package nb) *package*))
       (error (e)
@@ -526,7 +537,8 @@ must see it); a terminal resize that arrives meanwhile is handled afterwards."
 (defun %nb-eval-inline (nb expr)
   "Evaluate the inline expression text EXPR in notebook NB's package and return its value as text; an error becomes [error: ...]."
   (handler-case
-      (let ((*package* (nb-package nb)) (*current-notebook* nb) (*wm* (or (window-wm nb) *wm*)) (*standard-output* (make-string-output-stream)))
+      (let ((*package* (nb-package nb)) (*current-notebook* nb) (*wm* (or (window-wm nb) *wm*)) (*standard-output* (make-string-output-stream))
+            (*default-pathname-defaults* (or (%nb-default-directory nb) *default-pathname-defaults*)))
         (multiple-value-bind (form p) (%read-from-string expr 0)
           (declare (ignore p))
           (if (eq form (%eof-object)) "" (%nb-inline-string (eval form)))))

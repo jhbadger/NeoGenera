@@ -302,9 +302,16 @@ of FROM matched."
 
 ;;; ---- the file system ---------------------------------------------------------------------------------------
 
+(defun %relative-with-defaults-p (s)
+  "True when the string S is a relative Unix path and *DEFAULT-PATHNAME-DEFAULTS* names a directory to resolve it against."
+  (and *default-pathname-defaults* (%pn-directory *default-pathname-defaults*)
+       (> (length s) 0) (char/= (char s 0) #\/) (char/= (char s 0) #\~)))
+
 (defun %native-namestring (x)
   "The Unix path for the pathname designator X (logical pathnames translated)."
-  (cond ((stringp x) (if (%logical-host-of x) (namestring (translate-logical-pathname (pathname x))) x))
+  (cond ((stringp x) (cond ((%logical-host-of x) (namestring (translate-logical-pathname (pathname x))))
+                           ((%relative-with-defaults-p x) (namestring (merge-pathnames x)))   ; a notebook's directory, say
+                           (t x)))
         ((pathnamep x) (namestring (translate-logical-pathname x)))
         ((and (streamp x) (fboundp '%stream-info) (getf (funcall '%stream-info x) :native)))
         ((streamp x) (error "~S is not a file name" x))
