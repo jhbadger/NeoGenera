@@ -56,11 +56,13 @@ assigned-label and arithmetic IFs and DO loops included (a `DO` assigns its vari
 assigned; the assignments inside a loop body do not count after it). The one thing that makes it observable is a read that some path reaches
 before any assignment in the same call: it would see the value an earlier call left (or the zero of Init to Zero), so that variable keeps its
 frame slot, as does every variable named by a statement the analysis does not model (READ, OPEN, ..., a bare argument of a CALL; `WRITE` and
-`PRINT` lists are plain reads). The whole unit is left alone when it has an assigned GO TO (no label list), a statement function or is a method.
+`PRINT` lists are plain reads). The whole unit is left alone when it has an assigned GO TO (its targets are not known, with or without a label list), a GO TO to a label the unit does not define, a statement function (its body reads variables where it is called), or is a method or a unit other than a program, subroutine or function.
 The compiler is the second line of defence: any code that asks for the storage of a promoted variable (a bare argument of a user function inside
 an expression, a `READ` item, `IOSTAT=`) records it, and the unit is compiled again without that variable. `DOUBLE PRECISION` and `REAL` variables
-are declared `double-float` (a `REAL` is still rounded to 24 bits by `%f7-single` when stored); the others are untyped. Visible differences: none for a
-program the analysis accepts, except that these locals are no longer in the frame that tools look at.
+are declared `double-float` (a `REAL` is still rounded to 24 bits by `%f7-single` when stored); the others are untyped. A program's results do not change; the only visible
+difference is that these locals are no longer in the static frame, so anything that inspects the frame will not find them. Integers stay untyped (a FORTRAN
+INTEGER can grow into a bignum here). A promoted variable is an ordinary Lisp variable: the JIT may keep it in a register (see `jit.md`), but this change
+saves the vector access and the frame lookup, not the boxing of a float stored in it.
 
 ## Code generation
 
