@@ -112,10 +112,6 @@ static void alu_ri(int ext, int r, int32_t imm) {
   if (imm >= -128 && imm <= 127) { op_rr(0, 1, 0x83, ext, r, 0); B(imm & 255); }
   else { op_rr(0, 1, 0x81, ext, r, 0); D32((uint32_t)imm); }
 }
-static void alu_mi(int ext, int base, int disp, int32_t imm) {
-  if (imm >= -128 && imm <= 127) { op_rm(0, 1, 0x83, ext, base, -1, 1, disp, 0); B(imm & 255); }
-  else { op_rm(0, 1, 0x81, ext, base, -1, 1, disp, 0); D32((uint32_t)imm); }
-}
 static void alu32_ri(int ext, int r, int32_t imm) {
   if (imm >= -128 && imm <= 127) { op_rr(0, 0, 0x83, ext, r, 0); B(imm & 255); }
   else { op_rr(0, 0, 0x81, ext, r, 0); D32((uint32_t)imm); }
@@ -320,9 +316,10 @@ static void wb_check(void) {
 
 /* branch to LABEL when a collection, an interrupt or a profile sample is pending (the interpreter's safe-point conditions); clobbers eax, r11 */
 static void poll_flags(int label) {
-  mov_ri(R11, (uint64_t)(uintptr_t)&gc_pending); ld32(RAX, R11, 0);
-  mov_ri(R11, (uint64_t)(uintptr_t)&ng_attention); alu32_rm(A_OR, RAX, R11, 0);
-  mov_ri(R11, (uint64_t)(uintptr_t)&prof_pending); alu32_rm(A_OR, RAX, R11, 0);
+  mov_ri(R11, (uint64_t)(uintptr_t)&ng_poll);                         /* the three flags are one struct */
+  ld32(RAX, R11, (int)offsetof(NgPoll, gc));
+  alu32_rm(A_OR, RAX, R11, (int)offsetof(NgPoll, attention));
+  alu32_rm(A_OR, RAX, R11, (int)offsetof(NgPoll, prof));
   jcc(CC_NE, label);
 }
 
@@ -343,7 +340,6 @@ static void decode_handle(int fail) {
   mov_rr(RDX, RCX); shr_i(RDX, 24);                                 /* its epoch */
   mov_ri(R11, (uint64_t)(uintptr_t)&jit_epoch); ldsx32(R8, R11, 0); alu_rr(A_CMP, RDX, R8); jcc(CC_NE, fail);
   alu32_ri(A_AND, RCX, 0xFFFFFF); alu_ri(A_SUB, RCX, 1);            /* the index (a zero handle wraps to a huge one) */
-  mov_ri(R11, (uint64_t)(uintptr_t)&jit_ncodes); ldsx32(R8, R11, 0); alu_rr(A_CMP, RCX, R8); jcc(CC_AE, fail);
   mov_ri(R11, (uint64_t)(uintptr_t)&jit_codes); ld(R8, R11, 0); shl_i(RCX, 6); alu_rr(A_ADD, R8, RCX);
 }
 
@@ -358,11 +354,9 @@ static void emit_call(int n, int pc, int next) {
   obj_type(RAX, T_CLOSURE, RDX, prim);
   /* a closure: exactly N required arguments, no &optional, no &rest, and compiled */
   ld(RDX, RAX, 6);                                                    /* its code object */
-  alu_mi(A_CMP, RDX, -2 + 8 * (1 + C_NREQ), n * 8); jcc(CC_NE, bail);
-  alu_mi(A_CMP, RDX, -2 + 8 * (1 + C_NOPT), 0); jcc(CC_NE, bail);
-  alu_mr(A_CMP, RDX, -2 + 8 * (1 + C_REST), NILR); jcc(CC_NE, bail);
   ld(RSI, RDX, -2 + 8 * (1 + C_JIT)); test_rr(RSI, RSI); jcc(CC_E, bail);
   decode_handle(bail);                                                /* r8 = the callee's JitCode */
+  ldsx32(RCX, R8, (int)offsetof(JitCode, arity)); alu_ri(A_CMP, RCX, n); jcc(CC_NE, bail);   /* exactly N required arguments, no &optional, no &rest */
   ld(R9, R8, (int)offsetof(JitCode, call_entry));
   /* room for another frame and for the arguments' stack */
   mov_ri(R11, (uint64_t)(uintptr_t)&vfp); ldsx32(R10, R11, 0);
@@ -370,14 +364,13 @@ static void emit_call(int n, int pc, int next) {
   mov_ri(R11, (uint64_t)(uintptr_t)&ng_vsp_limit); ldsx32(RCX, R11, 0); ld(RDX, CTX, OFF(stk)); lea_x(RDX, RDX, RCX, 8, 0);
   alu_rr(A_CMP, VSP, RDX); jcc(CC_A, bail);
   /* push the callee's frame: vframes[vfp] = { closure, 0, base, spsp }; vfp++ */
-  mov_ri(R11, (uint64_t)(uintptr_t)&vframes); ld(RCX, R11, 0);
-  mov_ri(RDX, sizeof(VFrame)); imul_rr(RDX, R10); alu_rr(A_ADD, RCX, RDX);          /* rcx = &vframes[vfp] */
+  ld(RSI, CTX, OFF(fr)); lea(RCX, RSI, (int)sizeof(VFrame));         /* rcx = the new frame: the one after the current (the top of the frame stack) */
   st(RCX, VOFF(closure), RAX);
   st32_i(RCX, VOFF(pc), 0);
   mov_rr(RDX, VSP); alu_rm(A_SUB, RDX, CTX, OFF(stk)); sar_i(RDX, 3); alu_ri(A_SUB, RDX, n); st32(RCX, VOFF(base), RDX);
   mov_ri(R11, (uint64_t)(uintptr_t)&spsp); ld32(RDX, R11, 0); st32(RCX, VOFF(spsp), RDX);
   alu_ri(A_ADD, R10, 1); mov_ri(R11, (uint64_t)(uintptr_t)&vfp); st32(R11, 0, R10);
-  ld(RDX, CTX, OFF(fr)); st32_i(RDX, VOFF(pc), next);                  /* the caller resumes here */
+  st32_i(RSI, VOFF(pc), next);                                         /* the caller resumes here */
   st(CTX, OFF(fr), RCX);
   lea(FPR, VSP, -n * 8); st(CTX, OFF(fp), FPR);
   jmp_r(R9);
@@ -403,10 +396,9 @@ static void emit_ret(int pc) {
   mov_ri(R11, (uint64_t)(uintptr_t)&vfp); ld32(R10, R11, 0); alu32_ri(A_SUB, R10, 1); st32(R11, 0, R10);
   alu32_rm(A_CMP, R10, CTX, OFF(stop_vfp)); jcc(CC_E, outer);
   push_reg(RAX);
-  mov_ri(R11, (uint64_t)(uintptr_t)&vframes); ld(RCX, R11, 0);
-  lea(RDX, R10, -1); mov_ri(RSI, sizeof(VFrame)); imul_rr(RDX, RSI); alu_rr(A_ADD, RCX, RDX);   /* the caller's frame */
+  ld(RCX, CTX, OFF(fr)); lea(RCX, RCX, -(int)sizeof(VFrame));         /* the caller's frame: the one below */
   st(CTX, OFF(fr), RCX);
-  mov_ri(R11, (uint64_t)(uintptr_t)&jit_resume_stub); ld(R11, R11, 0); jmp_r(R11);
+  mov_ri(R11, (uint64_t)(uintptr_t)jit_resume_stub); jmp_r(R11);       /* (built before any blob is compiled) */
   bind(outer); st(CTX, OFF(retval), RAX); exit_seq(JIT_EXIT_RETURN, pc, 0);
 }
 
@@ -1156,6 +1148,7 @@ static JitCode *jit_compile(Obj code) {
   jit_codes[jit_ncodes].table = (uint32_t *)(dst + (size_t)table_at);
   jit_codes[jit_ncodes].call_entry = dst + (size_t)lpos[L_CALLENTRY];
   jit_codes[jit_ncodes].size = bytes;
+  jit_codes[jit_ncodes].arity = (UNFIX(SLOT(code, C_NOPT)) == 0 && SLOT(code, C_REST) == NIL) ? (int32_t)UNFIX(SLOT(code, C_NREQ)) : -1;
   jit_ncodes++;
   SLOT(code, C_JIT) = FIX(((SObj)jit_epoch << 24) | jit_ncodes);
   if (jit_verbose) fprintf(stderr, "; jit: %s: %d words -> %zu bytes\n", SLOT(code, C_NAME) == NIL ? "(anonymous)" : "code", n, bytes);

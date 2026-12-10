@@ -94,6 +94,21 @@ real, using x15). Invariants:
   gives the stack depth at each instruction, and an `lref` of a slot at or above the depth in memory flushes first. Where the depth is
   unknown or the paths disagree, nothing is deferred. `lset` flushes after popping its value, so nothing pending refers to the old value.
 
+### The cost of a native call
+
+A native `CALL` + `RET` pair is about 90 instructions on aarch64; the pieces that were removed or shortened (Lisp fib 0.93 s -> 0.71 s, C fib 0.57 -> 0.47,
+Pascal 0.62 -> 0.54):
+* **Frames are found from the current one.** Native code runs only in the top frame of the frame stack, and `x27` (aarch64; `ctx->fr` on x86-64) points at it, so the
+  callee's frame is `x27 + sizeof(VFrame)` and the caller's, on return, `x27 - sizeof(VFrame)`. No `vframes` pointer, index or multiply (`vframes` is per process).
+* **One arity test.** `JitCode.arity` is the number of required arguments when the function has no `&optional` and no `&rest`, else -1; the call compares it with N
+  instead of loading and testing three code-object slots (`&key` functions have `&rest` and so never qualify).
+* **No bounds check on the handle.** The epoch test already proves the handle was made by this process, so its index is valid.
+* **The safe-point flags are one struct.** `gc_pending`, `ng_attention` and `prof_pending` are members of `ng_poll` (macros keep the old names), so the poll after
+  every call and backward jump loads one address, not three.
+* **The resume stub's address is a constant** (it exists before any blob is compiled).
+What remains per call: the global function lookup (`GFUN`: a NIL and a macro test), the two stack-limit checks and the frame-limit check (their limits are per
+process, so they are loaded), `vfp`, `spsp`, `mv_count` and the callee's stack-headroom test. `JitCode` is exactly 64 bytes (the native code indexes the array with a shift).
+
 ### Float variables (aarch64)
 
 A `let` variable that holds a flonum all its life can live unboxed in one of d10-d15 (up to six per function). The interpreter, and the code
@@ -134,13 +149,19 @@ What the code generator does with a float variable `k` (register `d10+k`):
 operands: it pushes only the entries *below* the operands, and an `LREF` of a slot that is itself pending pushes only up to that slot. This is what
 lets a variable sit under the operands of an array access without being touched.
 
-Measured (aarch64 sandbox, best of 5, seconds; "before" is the commit this was built on): Lisp nbody 1.18 -> 0.86, matmul 0.47 -> 0.31, mandel 1.16 -> 1.02,
-fib and sieve unchanged. C, Pascal and FORTRAN benchmarks are unchanged: the toolkits keep their variables in COMMON/frame vectors or compile arithmetic to
+Measured (aarch64 sandbox, best of 5, seconds; "before" is the commit this was built on): Lisp nbody 1.17 -> 0.79, matmul 0.47 -> 0.31, mandel 1.16 -> 0.84,
+fib and sieve unchanged by this part (see Calls, below). C, Pascal and FORTRAN benchmarks are unchanged: the toolkits keep their variables in COMMON/frame vectors or compile arithmetic to
 generic instructions, so they have no float variable to place. Only the Lisp compiler's typed output qualifies (and only for `let` variables: the compiler
 does not use the declarations of arguments, so an argument has no proven type).
 
+**Two unboxed temporaries.** A typed float result waits unboxed in d8 or d9 (`PK_FLO`, the register is in the entry). When another instruction's
+operands go above it, it is not boxed: it becomes a shadow slot like a variable's value, so `(+ (* a a) (* b b))` computes both products in registers
+(`temp_free_after` picks the register that is free once the instruction's own operands are consumed; with both busy the result is boxed as before). Mutation
+check done: always using d8 is caught; not remembering the register of a slow path's rejoin (`flores`) is not, because the instructions that have such a slow
+path (division by zero, a non-float operand) signal an error rather than rejoin.
+
 Not done here: the x86-64 generator does not do this (no xmm register survives a call, so the variables would have to be reloaded after every helper
-call); a second pending unboxed temporary (a product held while another is computed is still boxed, since only d8 carries one); more than six
+call); more than six
 variables per function (the best six by use are chosen); variables that are arguments.
 
 ## Rules (read before changing it)

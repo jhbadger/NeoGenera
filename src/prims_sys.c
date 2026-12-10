@@ -121,7 +121,6 @@ PRIM(p_run_program) {
  * SIGPROF only sets a flag; the VM records a sample at its next safe point (a call
  * or a backward jump), where allocating is allowed.  A sample is the list of function
  * names of the innermost frames.  Only compiled (VM) frames are visible. */
-volatile sig_atomic_t prof_pending;
 static Obj prof_samples;
 static int prof_running;
 

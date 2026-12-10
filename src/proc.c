@@ -67,7 +67,6 @@ static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static Proc *current;              /* holder of the interpreter lock, or NULL */
 static int nlive, next_id = 1, rr;  /* live processes, id counter, round-robin cursor */
 static __thread Proc *me;
-volatile int ng_attention;
 static int ticker_started;
 static int no_preempt;               /* WITHOUT-INTERRUPTS depth of the running process */
 

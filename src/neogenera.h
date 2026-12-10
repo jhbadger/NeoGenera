@@ -218,7 +218,14 @@ void  add_root(Obj *p);
 void  gc(void);                                 /* collect at a safe point (minor, or major when due) */
 void  gc_full(void);                            /* a full (major) collection */
 void  gc_check(void);                           /* safe point: a minor collection when the nursery is full */
-extern int    gc_pending, gc_stress, gc_verbose, gc_verify;
+extern int    gc_stress, gc_verbose, gc_verify;
+/* the three safe-point flags (a collection is wanted, an interrupt or process switch is pending, a profile sample is due) live in one
+   struct so that native code can test them with one base address; the old names are macros for its members */
+typedef struct { int gc; volatile int attention; volatile sig_atomic_t prof; } NgPoll;
+extern NgPoll ng_poll;
+#define gc_pending ng_poll.gc
+#define ng_attention ng_poll.attention
+#define prof_pending ng_poll.prof
 extern size_t gc_count, gc_minor_count, gc_major_count;
 /* GC statistics: every collection is timed; the last GC_RING are kept (see %GC-STATS, %GC-HISTORY) */
 #define GC_RING 64
@@ -431,7 +438,8 @@ typedef struct JitCode {
   uint32_t *table;             /* byte offset from START of the native code of each bytecode word that starts an instruction */
   void *call_entry;            /* entry for a call made by other native code: x0 = the closure, the frame already pushed, pc 0 */
   size_t size;
-  char pad[24];                /* 64 bytes: the native code indexes the array with a shift */
+  int32_t arity;               /* the number of required arguments when the function takes exactly that many (no &optional, no &rest), else -1: a native call tests it */
+  char pad[20];                /* 64 bytes: the native code indexes the array with a shift */
 } JitCode;
 extern int jit_enabled, jit_epoch, jit_ncodes, jit_fvars, jit_shadows;
 extern JitCode *jit_codes;
@@ -593,7 +601,6 @@ void  init_prims_bio(void);
 void  init_prims_term(void);
 void  init_prims_sys(void);
 void  prof_record(void);
-extern volatile sig_atomic_t prof_pending;
 void  term_cleanup(void);
 void  init_prims_io(void);
 void  init_fasl(void);
@@ -653,7 +660,6 @@ void  format_double(Buf *b, double d);
 /* Lisp processes are threads that take turns holding one interpreter lock.  A process gives up the lock only
    at a VM safe point (CALL, TAILCALL, backward JMP: when NG_ATTENTION is set) or around a blocking system call
    (PROC_BLOCKING_BEGIN/END), so the GC's rules are unchanged: every live Obj is in rooted memory there. */
-extern volatile int ng_attention;
 void  init_proc(void);
 void  proc_attention(void);                    /* called by the VM at a safe point when ng_attention is set */
 int   proc_blocking_begin(void);               /* release the lock for a blocking call (no unprotected Objs!) */

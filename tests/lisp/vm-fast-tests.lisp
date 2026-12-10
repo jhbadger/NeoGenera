@@ -634,6 +634,24 @@ nothing where native code is not available."
                            (let ((acc nil)) (dotimes (i n) (let ((x (float i 1d0))) (declare (double-float x)) (push (+ (* x x) (* 0.5d0 x)) acc))) acc)))))
         (let ((r (funcall f 20000))) (gc) (is-equal 20000 (length r)) (is-equal (+ (* 19999d0 19999d0) (* 0.5d0 19999d0)) (car r)))))))
 
+(deftest jit-native-calls-check-the-callee-arity
+  ;; a native call enters a compiled closure directly only when it takes exactly the given number of required arguments; &optional, &rest
+  ;; and wrong counts must go through the interpreter (which fills in defaults, conses the rest list, or signals the error)
+  (setf (symbol-function 'vf-ar-opt) (vf-comp '(lambda (a &optional (b 10)) (list a b)))
+        (symbol-function 'vf-ar-rest) (vf-comp '(lambda (a &rest r) (list a r)))
+        (symbol-function 'vf-ar-two) (vf-comp '(lambda (a b) (list a b)))
+        (symbol-function 'vf-ar-key) (vf-comp '(lambda (a &key (k 5)) (list a k))))
+  (with-jit (0)
+    (dolist (spec '(((lambda (x) (list (vf-ar-opt x) (vf-ar-opt x 2) (vf-ar-opt x 3) (vf-ar-opt x 4))) (1) (7))
+                    ((lambda (x) (list (vf-ar-rest x) (vf-ar-rest x 1) (vf-ar-rest x 1 2 3))) (1))
+                    ((lambda (x) (list (vf-ar-two x 2) (vf-ar-two 3 x))) (1))
+                    ((lambda (x) (list (vf-ar-key x) (vf-ar-key x :k 9))) (1))
+                    ((lambda (x) (vf-ar-two x)) (1))
+                    ((lambda (x) (vf-ar-two x 2 3)) (1))
+                    ((lambda (x) (vf-ar-opt)) (1))
+                    ((lambda (n) (let ((s 0)) (dotimes (i n) (setq s (+ s (car (vf-ar-opt i)) (car (vf-ar-two i 1)) (car (vf-ar-rest i))))) s)) (0) (100) (3000))))
+      (vf-run-program spec))))
+
 (deftest jit-float-variables-in-registers
   ;; a let-variable that only ever holds flonums lives unboxed in a callee-saved register (src/jit.c, "float variables"); it is stored back
   ;; boxed before anything can look at the frame (a call, a slow path, a safe point) and unboxed when native code is entered at a loop head.
@@ -716,6 +734,20 @@ nothing where native code is not available."
                          (let ((s 1d0) (acc nil)) (declare (double-float s))
                            (dotimes (i n) (setq s (* s 1.0001d0)) (push (+ s (svref v i)) acc))
                            acc)) (#(1d0 2d0 3d0) 3) (#(0.5d0 -2d0) 2))
+                      ;; two unboxed temporaries at once (d8 and d9), a third forcing a box, and a division by zero (slow path) while one is held in a register
+                      ((lambda (a b n) (declare (double-float a b) (fixnum n) ,opt)
+                         (let* ((x (* a 1d0)) (y (* b 1d0)) (acc nil)) (declare (double-float x y))
+                           (dotimes (i n)
+                             (setq x (+ x 0.5d0))
+                             (push (+ (* x x) (* y y) (* x y) (- (* x 2d0) (* y 3d0))) acc)
+                             (push (+ (* x x) (/ y (- x x)) (* y y)) acc))
+                           acc)) (1.5d0 2d0 3) (2d0 0d0 2))
+                      ((lambda (a b n) (declare (double-float a b) (fixnum n) ,opt)
+                         (let* ((x (* a 1d0)) (y (* b 1d0)) (acc nil)) (declare (double-float x y))
+                           (dotimes (i n)
+                             (setq x (- (* x y) (* (+ x 1d0) (- y 0.5d0))))
+                             (push (list (* x x) (+ (* x y) (* y y))) acc))
+                           (cons x acc))) (1.5d0 2d0 4))
                       ;; a slow path (division by zero) of an instruction whose operand is such a slot: the interpreter must find the real value there
                       ((lambda (a z n) (declare (double-float a z) (fixnum n) ,opt)
                          (let* ((a2 a) (z2 z) (s (* a2 1d0)) (acc nil)) (declare (double-float a2 z2 s))

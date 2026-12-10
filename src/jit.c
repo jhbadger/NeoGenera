@@ -202,7 +202,7 @@ enum { C_HS = 2 };
 static void stp_d(int dt, int dt2, int off) { E(0x6D000000u | (uint32_t)((off / 8) & 0x7F) << 15 | (uint32_t)dt2 << 10 | (uint32_t)SPREG << 5 | (uint32_t)dt); }
 static void ldp_d(int dt, int dt2, int off) { E(0x6D400000u | (uint32_t)((off / 8) & 0x7F) << 15 | (uint32_t)dt2 << 10 | (uint32_t)SPREG << 5 | (uint32_t)dt); }
 /* the common entry and exit sequences: all native code shares one frame layout, so any blob's exit can leave any blob's entry.
-   d8 holds an unboxed float result (PK_FLO), d9 is a scratch, d10-d15 hold unboxed float variables (see "float variables" below):
+   d8 holds an unboxed float result (PK_FLO), d9 a second one, d10-d15 hold unboxed float variables (see "float variables" below):
    all of d8-d15 are callee-saved, so they are saved here. */
 static void emit_prologue_regs(void) {
   stp_pre(X29, X30, SPREG, -FRAME_BYTES); E(0x910003FDu);          /* mov x29, sp */
@@ -591,7 +591,7 @@ static void load_pend(int reg, Pend p) {
 /* push one pending entry; an unboxed float is boxed first (flo_alloc: clobbers x0, x4-x7, x16, x17, and everything caller-saved on its slow
    path, so this runs only where no other register is live) */
 static void store_entry(Pend p) {
-  if (p.kind == PK_FLO) { fmov_dd(0, 8); flo_alloc(0, 0); str_post(X0, X19, 8); }
+  if (p.kind == PK_FLO || p.kind == PK_DREG) { fmov_dd(0, p.val); flo_alloc(0, 0); str_post(X0, X19, 8); }
   else if (p.kind == PK_DREG) { fmov_dd(0, p.val); flo_alloc(0, 0); str_post(X0, X19, 8); }
   else if (p.kind == PK_WEB) str_post(X23, X19, 8);                 /* the variable's slot: a placeholder, its value is in the register */
   else { load_pend(X15, p); str_post(X15, X19, 8); }
@@ -616,7 +616,7 @@ static void flush(void) { sh_materialize_all(); flush_list(pend, npend); npend =
 static void flush_below(int m) {
   int base = cur_depth >= 0 ? cur_depth - npend : -1;
   for (int i = 0; i < m; i++) {
-    if (pend[i].kind == PK_DREG && base >= 0 && nsh < MAXSH) { str_post(X23, X19, 8); sh[nsh].pos = base + i; sh[nsh].reg = pend[i].val; nsh++; jit_shadows++; }
+    if ((pend[i].kind == PK_DREG || pend[i].kind == PK_FLO) && base >= 0 && nsh < MAXSH) { str_post(X23, X19, 8); sh[nsh].pos = base + i; sh[nsh].reg = pend[i].val; nsh++; jit_shadows++; }
     else store_entry(pend[i]);
   }
 }
@@ -627,10 +627,14 @@ static int dreg_in_top(int k) {                                    /* is one of 
 static int has_dreg(void) { for (int i = 0; i < npend; i++) if (pend[i].kind == PK_DREG || pend[i].kind == PK_WEB) return 1; return 0; }
 /* box an unboxed float that is pending, leaving it pending as a boxed result in x28 (only one result can be pending, so x28 is free) */
 static void materialize_flo(void) {
-  int any = 0;
-  for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) any = 1;
+  int any = 0, reg = -1;
+  for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) {
+    any = 1;
+    if (reg >= 0 && reg != pend[i].val) { fprintf(stderr, "jit: internal error: two unboxed temporaries pending\n"); abort(); }
+    reg = pend[i].val;
+  }
   if (!any) return;
-  fmov_dd(0, 8); flo_alloc(0, 0); mov_reg(X28, X0);
+  fmov_dd(0, reg); flo_alloc(0, 0); mov_reg(X28, X0);
   for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) { pend[i].kind = PK_REG; pend[i].val = X28; }
 }
 static void defer(int kind, int val) {
@@ -679,9 +683,17 @@ static void wb_check(void) {
 
 /* branch to LABEL when a collection, an interrupt or a profile sample is pending (the interpreter's safe-point conditions) */
 static void poll_flags(int label) {
-  ldr_lit(X16, (uint64_t)(uintptr_t)&gc_pending); ldr_w(X0, X16, 0);
-  ldr_lit(X16, (uint64_t)(uintptr_t)&ng_attention); ldr_w(X1, X16, 0); orr_w(X0, X0, X1);
-  ldr_lit(X16, (uint64_t)(uintptr_t)&prof_pending); ldr_w(X1, X16, 0); orr_w(X0, X0, X1);
+  uintptr_t a[3] = { (uintptr_t)&gc_pending, (uintptr_t)&ng_attention, (uintptr_t)&prof_pending }, lo = a[0], hi = a[0];
+  for (int i = 1; i < 3; i++) { if (a[i] < lo) lo = a[i]; if (a[i] > hi) hi = a[i]; }
+  if (hi - lo <= 16000) {                                         /* the three flags are near each other: one base register (the common case) */
+    ldr_lit(X16, (uint64_t)lo);
+    ldr_w(X0, X16, (int)(a[0] - lo)); ldr_w(X1, X16, (int)(a[1] - lo)); orr_w(X0, X0, X1);
+    ldr_w(X1, X16, (int)(a[2] - lo)); orr_w(X0, X0, X1);
+  } else {
+    ldr_lit(X16, (uint64_t)(uintptr_t)&gc_pending); ldr_w(X0, X16, 0);
+    ldr_lit(X16, (uint64_t)(uintptr_t)&ng_attention); ldr_w(X1, X16, 0); orr_w(X0, X0, X1);
+    ldr_lit(X16, (uint64_t)(uintptr_t)&prof_pending); ldr_w(X1, X16, 0); orr_w(X0, X0, X1);
+  }
   cbnz_w(X0, label);
 }
 
@@ -699,9 +711,8 @@ static void *jit_resume_stub;                                       /* shared co
 /* decode a code object's handle (a fixnum in x5, not 0) to its JitCode in x8, or branch to FAIL.  Clobbers x6, x7, x16. */
 static void decode_handle(int fail) {
   asr_imm(X6, X5, 3); lsr_imm(X7, X6, 24);
-  ldr_lit(X16, (uint64_t)(uintptr_t)&jit_epoch); ldrsw(X8, X16, 0); cmp_reg(X7, X8); bcond(C_NE, fail);
+  ldr_lit(X16, (uint64_t)(uintptr_t)&jit_epoch); ldrsw(X8, X16, 0); cmp_reg(X7, X8); bcond(C_NE, fail);   /* (a handle of this process's epoch names a code that exists) */
   ubfx(X6, X6, 0, 24); sub_imm(X6, X6, 1);
-  ldr_lit(X16, (uint64_t)(uintptr_t)&jit_ncodes); ldrsw(X8, X16, 0); cmp_reg(X6, X8); bcond(C_HS, fail);
   ldr_lit(X16, (uint64_t)(uintptr_t)&jit_codes); ldr_x(X8, X16, 0); lsl_imm(X6, X6, 6); add_reg(X8, X8, X6);
 }
 
@@ -718,11 +729,9 @@ static void emit_call(int n, int pc, int next) {
   ldur(X3, X0, -2); ubfx(X3, X3, 8, 8); cmp_imm(X3, T_CLOSURE); bcond(C_NE, prim);
   /* a closure: exactly N required arguments, no &optional, no &rest, and compiled */
   ldur(X4, X0, 6);                                                    /* its code object */
-  ldur(X5, X4, -2 + 8 * (1 + C_NREQ)); cmp_imm(X5, n * 8); bcond(C_NE, bail);
-  ldur(X5, X4, -2 + 8 * (1 + C_NOPT)); cmp_imm(X5, 0); bcond(C_NE, bail);
-  ldur(X5, X4, -2 + 8 * (1 + C_REST)); cmp_reg(X5, X23); bcond(C_NE, bail);
   ldur(X5, X4, -2 + 8 * (1 + C_JIT)); cbz_x(X5, bail);
   decode_handle(bail);                                                /* x8 = the callee's JitCode */
+  ldrsw(X5, X8, (int)offsetof(JitCode, arity)); cmp_imm(X5, n); bcond(C_NE, bail);   /* exactly N required arguments, no &optional, no &rest */
   ldr_x(X9, X8, (int)offsetof(JitCode, call_entry));
   /* room for another frame and for the arguments' stack */
   ldr_lit(X16, (uint64_t)(uintptr_t)&vfp); ldrsw(X10, X16, 0);
@@ -730,8 +739,7 @@ static void emit_call(int n, int pc, int next) {
   ldr_lit(X16, (uint64_t)(uintptr_t)&ng_vsp_limit); ldrsw(X11, X16, 0); ldr_x(X12, X22, OFF(stk)); add_lsl(X12, X12, X11, 3);
   cmp_reg(X19, X12); bcond(C_HI, bail);
   /* push the callee's frame: vframes[vfp] = { closure, 0, base, spsp }; vfp++ */
-  ldr_lit(X16, (uint64_t)(uintptr_t)&vframes); ldr_x(X13, X16, 0);
-  mov_imm64(X14, sizeof(VFrame)); mul_reg(X14, X10, X14); add_reg(X13, X13, X14);
+  add_imm(X13, X27, (int)sizeof(VFrame));                             /* the new frame: the one after the current (the top of the frame stack) */
   str_x(X0, X13, (int)offsetof(VFrame, closure));
   str_w(XZR, X13, (int)offsetof(VFrame, pc));
   ldr_x(X14, X22, OFF(stk)); subs_reg(X14, X19, X14); asr_imm(X14, X14, 3); sub_imm(X14, X14, n); str_w(X14, X13, (int)offsetof(VFrame, base));
@@ -763,10 +771,9 @@ static void emit_ret(int pc) {
   ldr_lit(X16, (uint64_t)(uintptr_t)&vfp); ldr_w(X10, X16, 0); sub_imm(X10, X10, 1); str_w(X10, X16, 0);
   ldr_w(X11, X22, OFF(stop_vfp)); cmp_reg(X10, X11); bcond(C_EQ, outer);
   str_post(X0, X19, 8);
-  ldr_lit(X16, (uint64_t)(uintptr_t)&vframes); ldr_x(X13, X16, 0);
-  sub_imm(X14, X10, 1); mov_imm64(X15, sizeof(VFrame)); mul_reg(X14, X14, X15); add_reg(X27, X13, X14);
+  sub_imm(X27, X27, (int)sizeof(VFrame));                             /* the caller's frame: the one below */
   str_x(X27, X22, OFF(fr));
-  ldr_lit(X16, (uint64_t)(uintptr_t)&jit_resume_stub); ldr_x(X16, X16, 0); br_reg(X16);
+  ldr_lit(X16, (uint64_t)(uintptr_t)jit_resume_stub); br_reg(X16);   /* (built before any blob is compiled) */
   bind(outer); str_x(X0, X22, OFF(retval)); exit_seq(JIT_EXIT_RETURN, pc, 0);
 }
 
@@ -893,21 +900,33 @@ static void emit_floarith_stub(Stub *st) {
 /* operand I of a typed float instruction, as a double, into DREG: straight from d8 when it is the unboxed pending result, else from its box
    (GPR is the scratch register for the box: operand 0 uses x1, operand 1 x0) */
 static void fopnd(int dreg, int i, int gpr) {
-  if (i < npend && pend[npend - 1 - i].kind == PK_FLO) fmov_dd(dreg, 8);
-  else if (i < npend && pend[npend - 1 - i].kind == PK_DREG) fmov_dd(dreg, pend[npend - 1 - i].val);
+  if (i < npend && (pend[npend - 1 - i].kind == PK_FLO || pend[npend - 1 - i].kind == PK_DREG)) fmov_dd(dreg, pend[npend - 1 - i].val);
   else if (i >= npend && cur_depth >= 0 && sh_find(cur_depth - 1 - i)) fmov_dd(dreg, sh_find(cur_depth - 1 - i)->reg);   /* a shadow slot */
   else { opnd(gpr, i); ldur_d(dreg, gpr, 6); }
 }
 /* the double in d0 is a typed float instruction's result (K operands consumed): unboxed in d8 when the instruction that will consume it is
    a typed float instruction too (FLO_RESULT_OK), else boxed and pushed (or left in x28) as before */
+/* the temporary (d8 or d9) that is free once the K operands of the instruction being compiled are consumed, or -1: not one that a pending
+   entry or a shadow slot that stays is using */
+static int temp_free_after(int k) {
+  int used = 0;
+  for (int i = 0; i + k < npend; i++)
+    if ((pend[i].kind == PK_FLO || pend[i].kind == PK_DREG) && (pend[i].val == 8 || pend[i].val == 9)) used |= 1 << pend[i].val;
+  for (int i = 0; i < nsh; i++)
+    if ((sh[i].reg == 8 || sh[i].reg == 9) && (cur_depth < 0 || sh[i].pos < cur_depth - k)) used |= 1 << sh[i].reg;
+  for (int r = 8; r <= 9; r++) if (!(used >> r & 1)) return r;
+  return -1;
+}
 static void flo_result(int k, int pc, int next) {
-  if (!flo_result_ok) { flo_alloc(pc, next); lazy_push_result(X0, k); return; }
+  int r = flo_result_ok ? temp_free_after(k) : -1;
+  if (r < 0) { flo_alloc(pc, next); lazy_push_result(X0, k); return; }
   int m = k - npend;
   npend = 0;
   if (m > 0) sub_imm(X19, X19, 8 * m);
-  fmov_dd(8, 0);
-  pend[0].kind = PK_FLO; pend[0].val = 8; npend = 1;
-  for (int i = istub0; i < nstubs; i++) if (stubs[i].kind == STUB_STEP) stubs[i].flores = 1;
+  if (cur_depth >= 0) sh_drop_from(cur_depth - k);               /* (the operands that were shadow slots are consumed) */
+  fmov_dd(r, 0);
+  pend[0].kind = PK_FLO; pend[0].val = r; npend = 1;
+  for (int i = istub0; i < nstubs; i++) if (stubs[i].kind == STUB_STEP) stubs[i].flores = r;
 }
 
 static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
@@ -1272,8 +1291,7 @@ static void fv_capture(int k) {
   sh_materialize_reg(r);                                            /* (a shadow slot that still shows the register's old value) */
   if (npend == 0) { ldr_pre(X0, X19, -8); ldur_d(r, X0, 6); defer(PK_WEB, r); return; }
   Pend p = pend[npend - 1];
-  if (p.kind == PK_FLO) fmov_dd(r, 8);
-  else if (p.kind == PK_DREG) fmov_dd(r, p.val);
+  if (p.kind == PK_FLO || p.kind == PK_DREG) fmov_dd(r, p.val);
   else { load_pend(X0, p); ldur_d(r, X0, 6); }
   pend[npend - 1].kind = PK_WEB; pend[npend - 1].val = r;
 }
@@ -1314,15 +1332,14 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
     break;
   case OP_LSET:
     if (fv_ref[pc]) {                                               /* a float variable: the value (a flonum, by the analysis) goes to its register */
-      if (npend > 0) {
-        Pend p = pend[--npend];
-        if (p.kind == PK_FLO) fmov_dd(9, 8);
-        else if (p.kind == PK_DREG) fmov_dd(9, p.val);
-        else { load_pend(X0, p); ldur_d(9, X0, 6); }
-      } else if (sh_find(depth - 1)) { fmov_dd(9, sh_find(depth - 1)->reg); sub_imm(X19, X19, 8); }
-      else { ldr_pre(X0, X19, -8); ldur_d(9, X0, 6); }
-      flush();                                                      /* pending entries may still hold the old value (a PK_DREG of this variable is boxed here) */
-      fmov_dd(FV_FIRSTREG + fv_ref[pc] - 1, 9);
+      int dst = FV_FIRSTREG + fv_ref[pc] - 1, src = -1, boxed = 0;
+      Pend p = { 0, 0 };
+      if (npend > 0) { p = pend[--npend]; if (p.kind == PK_FLO || p.kind == PK_DREG) src = p.val; else boxed = 1; }
+      else if (sh_find(depth - 1)) { src = sh_find(depth - 1)->reg; sh_drop_from(depth - 1); sub_imm(X19, X19, 8); }
+      flush();                                                      /* pending entries may still hold the old value (a PK_DREG of this variable is boxed here); registers survive it */
+      if (src >= 0) fmov_dd(dst, src);
+      else if (boxed) { load_pend(X0, p); ldur_d(dst, X0, 6); }     /* (x28, a constant or a slot: none is touched by flush) */
+      else { ldr_pre(X0, X19, -8); ldur_d(dst, X0, 6); }
       break;
     }
     if (npend > 0) load_pend(X0, pend[--npend]); else ldr_pre(X0, X19, -8);
@@ -1593,7 +1610,7 @@ static JitCode *jit_compile(Obj code) {
     if (st.kind == STUB_STEP) {
       flush_list(st.mat, st.nmat); step_call(st.pc, st.next);
       if (st.regres) ldr_pre(X28, X19, -8);                       /* the fast path left its result in x28 */
-      if (st.flores) { ldr_pre(X15, X19, -8); ldur_d(8, X15, 6); }  /* ... or unboxed in d8 */
+      if (st.flores) { ldr_pre(X15, X19, -8); ldur_d(st.flores, X15, 6); }  /* ... or unboxed in d8/d9 */
       b_to(st.cont);
     }
     else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }
@@ -1664,6 +1681,7 @@ static JitCode *jit_compile(Obj code) {
   jit_codes[jit_ncodes].table = (uint32_t *)(dst + (size_t)table_at * 4);
   jit_codes[jit_ncodes].call_entry = dst + (size_t)lpos[L_CALLENTRY] * 4;
   jit_codes[jit_ncodes].size = bytes;
+  jit_codes[jit_ncodes].arity = (UNFIX(SLOT(code, C_NOPT)) == 0 && SLOT(code, C_REST) == NIL) ? (int32_t)UNFIX(SLOT(code, C_NREQ)) : -1;
   jit_ncodes++;
   SLOT(code, C_JIT) = FIX(((SObj)jit_epoch << 24) | jit_ncodes);
   if (jit_verbose) fprintf(stderr, "; jit: %s: %d words -> %zu bytes\n", SLOT(code, C_NAME) == NIL ? "(anonymous)" : "code", n, bytes);
