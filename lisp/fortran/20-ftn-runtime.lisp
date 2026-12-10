@@ -126,13 +126,18 @@
 
 ;;; The routines call these with a literal cache (a list of three NIL, one per call site): the environment, the generation and the cell it
 ;;; found.  A hit skips the hash lookups, the length tests and the fresh multiple values.  Nothing else changes the tables.
+(defvar *f7-frame-new* nil
+  "Set by %F7-FRAME-C: true when the frame it just returned was made by that call (the generated prologue reads it at once: nothing
+runs between).  One value and a global, not two values, because receiving two values compiles to a closure and a call.")
+
 (defun %f7-frame-c (cache key nn nc zspecs)
   (let ((env (%f7-env)))
     (if (eq (car cache) env)
-        (values (caddr cache) nil)
+        (progn (setq *f7-frame-new* nil) (caddr cache))
         (multiple-value-bind (cell new) (%f7-frame key nn nc zspecs)
           (setf (car cache) env (caddr cache) cell)
-          (values cell new)))))
+          (setq *f7-frame-new* new)
+          cell))))
 
 (defun %f7-common-c (cache name nn nc zspecs)
   (let ((env (%f7-env)))

@@ -670,6 +670,37 @@ nothing where native code is not available."
     (is-equal (list 1d0 1d0 1d0) (funcall g 1))
     (is-equal (list 2.5d0 2.5d0 2.5d0) (funcall g 2.5d0))))
 
+(deftest subscript-check-with-literal-bounds-has-a-known-range
+  ;; the offset (%index-check i lo hi ...) returns is in 0 .. hi-lo, so the address arithmetic after it is fixnum arithmetic
+  (let ((f (vf-comp '(lambda (a i) (declare (simple-vector a)) (svref a (+ (* 2 (%index-check i 1 5 '%f7-bad-index 'x)) 3))))))
+    (is (member :mulfx (vf-ops f))) (is (member :addfx (vf-ops f))) (is (not (member :mul (vf-ops f))))
+    (is-equal 'c (funcall f (vector 0 0 0 'a 'b 'c 'd 'e 'f 'g 'h 'i) 2))
+    (is-equal 'a (funcall f (vector 0 0 0 'a 'b 'c 'd 'e 'f 'g 'h 'i) 1)))
+  ;; bounds that are not literal, or an open upper bound, give no range
+  (let ((g (vf-comp '(lambda (i hi) (* 2 (%index-check i 1 hi '%f7-bad-index 'x))))))
+    (is (member :mul (vf-ops g))) (is-equal 6 (funcall g 4 10))))
+
+(deftest fortran-routines-share-their-frame-through-one-value
+  ;; the prologue no longer receives two values: a routine called again finds its static locals, a new program starts clean
+  (let ((src "      PROGRAM P
+      INTEGER I
+      DO 10 I = 1, 3
+         CALL CNT
+   10 CONTINUE
+      END
+      SUBROUTINE CNT
+      INTEGER K, N
+      DATA N /0/
+      N = N + 1
+      K = N
+      WRITE (*,*) K
+      END
+"))
+    (let ((out (with-output-to-string (o) (f77-run-string src :output o))))
+      (is-equal (list 1 2 3) (with-input-from-string (in out) (list (read in) (read in) (read in)))))
+    (let ((out (with-output-to-string (o) (f77-run-string src :output o))))
+      (is-equal 1 (with-input-from-string (in out) (read in))))))
+
 (deftest compile-keeps-the-declarations-of-a-defun
   ;; a function made by DEFUN in the evaluator keeps its declarations inside a BLOCK; COMPILE must find them there
   (%eval '(defun vf-decl-fn (a b) (declare (double-float a b) (optimize (speed 3) (safety 0))) (+ (* a b) a)))

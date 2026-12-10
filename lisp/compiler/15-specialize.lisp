@@ -127,9 +127,19 @@
     (if (not (policy-inline-p name))
         (sp-plain-call (list :gfun name) nodes name)
         (multiple-value-bind (node ty) (sp-open-code name (length nodes) nodes tys fx)
-          (if node
-              (values node ty)
-              (sp-plain-call (list :gfun name) nodes name))))))
+          (cond (node (values node ty))
+                ((sp-index-check-range name nodes)       ; a subscript check with literal bounds: the offset is in 0 .. HI-LO when it returns
+                 (values (sp-plain-call (list :gfun name) nodes name) (list :int 0 (sp-index-check-range name nodes))))
+                (t (sp-plain-call (list :gfun name) nodes name)))))))
+
+(defun sp-index-check-range (name nodes)
+  "HI - LO for (%index-check subscript lo hi function name) with literal integer LO and HI, else NIL."
+  (and (eq name '%index-check) (= (length nodes) 5)
+       (eq (car (second nodes)) :const) (eq (car (third nodes)) :const)
+       (integerp (cadr (second nodes))) (integerp (cadr (third nodes)))
+       (>= (cadr (third nodes)) (cadr (second nodes)))
+       (<= (- (cadr (third nodes)) (cadr (second nodes))) most-positive-fixnum)
+       (- (cadr (third nodes)) (cadr (second nodes)))))
 
 (defun sp-arith (name a ta b tb fx)
   (let ((op1 (and (eq (car b) :const) (eql (cadr b) 1) (if (eq name '+) :incfx (if (eq name '-) :decfx nil)))))

@@ -802,7 +802,7 @@ that are EQUAL into one constant."
              (core `(let* (,@(%fc-common-bindings u))
                       ,@(if (eq kind :blockdata)
                             (when init `((progn ,@init)))
-                            `((multiple-value-bind (%fr %new) (%f7-frame-c (quote ,(%fc-new-cache)) (quote ,routine-sym) ,(cu-nn u) ,(cu-nc u) (quote ,(reverse (cu-zspecs u))))
+                            `((let* ((%fr (%f7-frame-c (quote ,(%fc-new-cache)) (quote ,routine-sym) ,(cu-nn u) ,(cu-nc u) (quote ,(reverse (cu-zspecs u))))) (%new *f7-frame-new*))
                                 (let* ((,(%fc-sym "%NV") (car %fr)) (,(%fc-sym "%CV") (cdr %fr)) ,@dummy-binds ,@dim-binds)
                                   (when %new ,@init)
                                   (block %f77
