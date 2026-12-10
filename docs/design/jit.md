@@ -160,6 +160,12 @@ operands go above it, it is not boxed: it becomes a shadow slot like a variable'
 check done: always using d8 is caught; not remembering the register of a slow path's rejoin (`flores`) is not, because the instructions that have such a slow
 path (division by zero, a non-float operand) signal an error rather than rejoin.
 
+**Tried and not kept: variables that start as an "undefined" marker.** The C, Pascal and FORTRAN toolkits start every local as a marker object and read it through
+`CHKUNDEF`, so none of their float locals is provably a flonum. The generator was extended to keep such a variable in a register with a reserved NaN bit pattern standing
+for "undefined" (compared at `CHKUNDEF`, turned back into the marker object wherever the slot is stored, unboxed again by the loaders), and it did place the variables
+(four in Pascal's `advance`). It made no measurable difference: Pascal and C nbody, mandel and matmul unchanged, an accumulator loop 0.11 s to 0.10 s. In the toolkits the
+cost is the number of bytecodes and the stack traffic around each array element (`gref lref chkundef ixchk svref chkundef chktype`), not the boxing of locals.
+
 Not done here: the x86-64 generator does not do this (no xmm register survives a call, so the variables would have to be reloaded after every helper
 call); more than six
 variables per function (the best six by use are chosen); variables that are arguments.
