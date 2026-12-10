@@ -433,7 +433,7 @@ typedef struct JitCode {
   size_t size;
   char pad[24];                /* 64 bytes: the native code indexes the array with a shift */
 } JitCode;
-extern int jit_enabled, jit_epoch, jit_ncodes;
+extern int jit_enabled, jit_epoch, jit_ncodes, jit_fvars, jit_shadows;
 extern JitCode *jit_codes;
 void     jit_init(void);
 int      jit_configure(int enabled, int threshold);   /* switch native code on or off at run time; the previous state (1 or 0), -1 if it is not available */

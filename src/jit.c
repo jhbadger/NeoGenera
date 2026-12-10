@@ -17,7 +17,7 @@
  */
 #include "neogenera.h"
 
-int jit_enabled = 0, jit_epoch = 0, jit_ncodes = 0;
+int jit_enabled = 0, jit_epoch = 0, jit_ncodes = 0, jit_fvars = 0, jit_shadows = 0;
 JitCode *jit_codes = NULL;
 
 #if !NG_JIT_AVAILABLE
@@ -198,16 +198,20 @@ static void add_lsl(int rd, int rn, int rm, int sh) { E(0x8B000000u | (uint32_t)
 static void cbz_x(int rt, int label) { E(0xB4000000u | rt); fixup(label, FX_BCOND); }
 static void br_reg(int rn) { E(0xD61F0000u | rn << 5); }
 enum { C_HS = 2 };
-#define FRAME_BYTES 112
-/* the common entry and exit sequences: all native code shares one frame layout, so any blob's exit can leave any blob's entry */
+#define FRAME_BYTES 160
+static void stp_d(int dt, int dt2, int off) { E(0x6D000000u | (uint32_t)((off / 8) & 0x7F) << 15 | (uint32_t)dt2 << 10 | (uint32_t)SPREG << 5 | (uint32_t)dt); }
+static void ldp_d(int dt, int dt2, int off) { E(0x6D400000u | (uint32_t)((off / 8) & 0x7F) << 15 | (uint32_t)dt2 << 10 | (uint32_t)SPREG << 5 | (uint32_t)dt); }
+/* the common entry and exit sequences: all native code shares one frame layout, so any blob's exit can leave any blob's entry.
+   d8 holds an unboxed float result (PK_FLO), d9 is a scratch, d10-d15 hold unboxed float variables (see "float variables" below):
+   all of d8-d15 are callee-saved, so they are saved here. */
 static void emit_prologue_regs(void) {
   stp_pre(X29, X30, SPREG, -FRAME_BYTES); E(0x910003FDu);          /* mov x29, sp */
   stp_off(X19, X20, SPREG, 16); stp_off(X21, X22, SPREG, 32); stp_off(X23, X24, SPREG, 48);
   stp_off(X25, X26, SPREG, 64); stp_off(X27, X28, SPREG, 80);
-  E(0x6D000000u | 12u << 15 | 9u << 10 | (uint32_t)SPREG << 5 | 8u);   /* stp d8, d9, [sp, #96]: d8 holds an unboxed float (PK_FLO) */
+  stp_d(8, 9, 96); stp_d(10, 11, 112); stp_d(12, 13, 128); stp_d(14, 15, 144);
 }
 static void emit_epilogue_regs(void) {
-  E(0x6D400000u | 12u << 15 | 9u << 10 | (uint32_t)SPREG << 5 | 8u);   /* ldp d8, d9, [sp, #96] */
+  ldp_d(14, 15, 144); ldp_d(12, 13, 128); ldp_d(10, 11, 112); ldp_d(8, 9, 96);
   ldp_off(X27, X28, SPREG, 80); ldp_off(X25, X26, SPREG, 64); ldp_off(X23, X24, SPREG, 48);
   ldp_off(X21, X22, SPREG, 32); ldp_off(X19, X20, SPREG, 16); ldp_post(X29, X30, SPREG, FRAME_BYTES);
   E(0xD65F03C0u);                                                  /* ret */
@@ -243,12 +247,23 @@ static int op_delta(int op, const int32_t *ip, int pc) {
    written to use them, at every jump target (so every label is reached with nothing pending), and in every slow path (each stub records
    the entries pending when it was created and pushes them before calling vm_step, so the interpreter's handler sees the exact stack). */
 typedef struct { uint8_t kind; int val; } Pend;
-enum { PK_LOCAL = 1, PK_CONST, PK_REG, PK_FLO };   /* PK_REG: an instruction's result, boxed, in x28 (see lazy_push_result);
-                                                       PK_FLO: a typed float instruction's result, unboxed, in d8 (see flo_result) */
+enum { PK_LOCAL = 1, PK_CONST, PK_REG, PK_FLO, PK_DREG, PK_WEB };   /* PK_REG: an instruction's result, boxed, in x28 (see lazy_push_result);
+                                                       PK_FLO: a typed float instruction's result, unboxed, in d8 (see flo_result);
+                                                       PK_DREG: the value of a float variable, unboxed, in d<val> (a LREF of a variable that lives in a register);
+                                                       PK_WEB: the stack slot of such a variable, not pushed yet (pushing it stores NIL: the value is in d<val>) */
 #define MAXPEND 4
 static Pend pend[MAXPEND]; static int npend;
+/* Shadow slots.  A PK_DREG entry that has to leave the pending list (something above it needs the operands in memory) is not boxed: its
+   stack slot gets a NIL placeholder and the value stays in the variable's register.  Compile time keeps a note of each such slot (its
+   position from the frame base, and the register); typed float instructions read it from the register (fopnd), and everything else
+   boxes it into the slot first (sh_materialize_all: at every instruction that is not a float instruction, every jump target, and in
+   every slow path, from the snapshot the stub kept). */
+typedef struct { int pos, reg; } Shadow;
+#define MAXSH 8
+static Shadow sh[MAXSH]; static int nsh;
+static int cur_depth;                                               /* the stack depth before the instruction being compiled (-1: not known) */
 
-typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres, flores; } Stub;   /* the join expects the result in x28 / unboxed in d8 */
+typedef struct { int label, cont, pc, next, kind, op; Pend mat[MAXPEND]; int nmat; int regres, flores; Shadow sh[MAXSH]; int nsh; } Stub;   /* the join expects the result in x28 / unboxed in d8 */
 enum { STUB_STEP, STUB_FLOARITH, STUB_ALLOC, STUB_TEST, STUB_BAILSTEP, STUB_BAIL };   /* STUB_BAIL: push what is pending, the interpreter resumes at PC */
 static Stub *stubs; static int nstubs, stubcap;
 static int L_EXIT, L_START, L_TABLE;
@@ -268,8 +283,259 @@ static void reload_regs(void) {
   sub_imm(X25, X25, 2);                                               /* PTR(closure) */
 }
 
+/* ---- float variables: let-variables that hold a flonum for their whole life live unboxed in d10-d15 ----
+   The interpreter keeps a variable in its stack slot, boxed, and every assignment of a float allocates a new box.  Here a variable (a
+   "web": every value that can be in that stack position through one let, found by reaching definitions over the abstract stack) whose
+   values are all provably flonums, and that is used mostly by typed float instructions, is kept in one of d10-d15 instead.  The rules:
+   * A LREF of it is a pending entry PK_DREG (the double, in its register); typed float instructions read it with fopnd.  Any other
+     consumer finds PK_DREG entries flushed first, which boxes them.
+   * Its definition (the instruction that pushes the initial value) and every LSET move the double into the register.  The slot is
+     still pushed, so the frame has its usual shape, but only as a placeholder: NIL (PK_WEB, stored when it is flushed).
+   * Whenever the frame can be looked at (vm_step, a call, a safe point, a bail-out) the live variables are first stored boxed into their
+     slots (fv_spill_call), after the pending entries are flushed, so the interpreter, the debugger and the collector see the real values.
+     The registers are callee-saved, so a helper call does not lose them; a native call does (the callee uses the same registers), but
+     the return comes back through the entry table.
+   * Native code is entered only at jump targets, and a target where variables are live is entered through a short loader that unboxes
+     them from their slots (checking that they are flonums, else it hands the frame to the interpreter).
+   The analysis proves FLO from constants, typed float results, float array elements and CHKTYPE, never from declarations, so nothing
+   here depends on trusting the program.  Only functions made entirely of instructions whose stack effect is listed in fv_effect are
+   analysed. */
+#define FV_MAXREGS 6
+#define FV_FIRSTREG 10
+#define FV_MAXDEPTH 40
+#define FV_MAXWORDS 3000
+static int fv_enabled = 1, fv_why;
+#define FV_FAIL(n) do { fv_why = (n); fv_nweb = 0; return; } while (0)
+static int fv_nweb, fv_posk[FV_MAXREGS];
+static uint8_t *fv_def, *fv_ref, *fv_mask;     /* per bytecode word: k+1 if its result is the initial value of variable k; k+1 if its LREF/LSET names variable k; the variables live on entry */
+static int fv_cap;
+static int fv_sub_label[1 << FV_MAXREGS];      /* the spill routine for each set of live variables (-1: not used) */
+static void bl_to(int label) { E(0x94000000u); fixup(label, FX_B); }
+static void fv_spill_call(int pc) {            /* (the memory stack must be complete: everything pending has been flushed) */
+  int m = fv_mask[pc];
+  if (!m) return;
+  if (fv_sub_label[m] < 0) fv_sub_label[m] = new_label();
+  bl_to(fv_sub_label[m]);
+}
+
+/* (pops, pushes, reads) of an instruction: the P entries on top of the stack are removed, Q (0 or 1) is pushed, the R topmost are read
+   (the rest are dropped unread).  0: not known, so the function gets no float variables. */
+static int fv_effect(int op, const int32_t *ip, int pc, int *P, int *Q, int *R) {
+  switch (op) {
+  case OP_CONST: case OP_LREF: case OP_FREF: case OP_GREF: case OP_GFUN: *P = 0; *Q = 1; *R = 0; return 1;
+  case OP_DUP: *P = 0; *Q = 1; *R = 1; return 1;
+  case OP_POP: *P = 1; *Q = 0; *R = 0; return 1;
+  case OP_LSET: case OP_GSET: case OP_JNIL: case OP_JNNIL: case OP_RET: case OP_BIND: *P = 1; *Q = 0; *R = 1; return 1;
+  case OP_UNBIND: case OP_JMP: case OP_BINDFL: *P = 0; *Q = 0; *R = 0; return 1;
+  case OP_SLIDE: *P = ip[pc + 1] + 1; *Q = 1; *R = 1; return 1;
+  case OP_CALL: *P = ip[pc + 1] + 1; *Q = 1; *R = *P; return 1;
+  case OP_TAILCALL: *P = ip[pc + 1] + 1; *Q = 0; *R = *P; return 1;
+  case OP_CONS: case OP_EQ: case OP_ADD: case OP_SUB: case OP_MUL: case OP_LT: case OP_GT: case OP_LE: case OP_GE: case OP_NUMEQ:
+  case OP_ADDFX: case OP_SUBFX: case OP_MULFX: case OP_LTFX: case OP_GTFX: case OP_LEFX: case OP_GEFX: case OP_NUMEQFX:
+  case OP_LOGANDFX: case OP_LOGIORFX: case OP_LOGXORFX: case OP_REMFX: case OP_MODFX:
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
+  case OP_SVREF: case OP_SVREFX: case OP_SCHAR: case OP_CAREF: case OP_CAREFAGG: case OP_DIV: case OP_FLOAT2: case OP_DVREF: case OP_DVREFX:
+    *P = 2; *Q = 1; *R = 2; return 1;
+  case OP_SVSET: case OP_SVSETX: case OP_CASET: case OP_AREF2: case OP_DVSET: case OP_DVSETX: case OP_AREF2F: case OP_AREF2FX:
+    *P = 3; *Q = 1; *R = 3; return 1;
+  case OP_ASET2: *P = 4; *Q = 1; *R = 4; return 1;
+  case OP_NOT: case OP_CAR: case OP_CDR: case OP_CARX: case OP_CDRX: case OP_INCFX: case OP_DECFX: case OP_FIXTOFL: case OP_ROUND32:
+  case OP_CHKTYPE: case OP_CHKFIX: case OP_CHKUNDEF: case OP_IXCHK: case OP_WRAP: case OP_SQRT: case OP_ZEROP: case OP_FLOAT1:
+    *P = 1; *Q = 1; *R = 1; return 1;
+  default: return 0;
+  }
+}
+static int fv_find(int *par, int x) { if (x < 0) return x; while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+static int fv_float_consumer(int op) {
+  switch (op) {
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_LTFL: case OP_GTFL: case OP_LEFL: case OP_GEFL: case OP_NUMEQFL:
+  case OP_ROUND32: case OP_LSET: return 1;
+  default: return 0;
+  }
+}
+/* does the instruction at PC always leave a flonum (1), a value of the type of its operand (2), or anything (0)? */
+static int fv_result_kind(Obj code, const int32_t *ip, int pc) {
+  switch (ip[pc]) {
+  case OP_CONST: return FLONUMP(SLOT(SLOT(code, C_CONSTS), ip[pc + 1])) ? 1 : 0;
+  case OP_ADDFL: case OP_SUBFL: case OP_MULFL: case OP_DIVFL: case OP_FIXTOFL: case OP_ROUND32:
+  case OP_DVREF: case OP_DVREFX: case OP_AREF2F: case OP_AREF2FX: return 1;
+  case OP_CHKTYPE: return ip[pc + 1] == TC_FLONUM ? 1 : 0;
+  case OP_LREF: case OP_DUP: case OP_SLIDE: case OP_CHKUNDEF: return 2;
+  default: return 0;
+  }
+}
+static void fv_analyze(Obj code, const int32_t *ip, int n, const int *depths) {
+  static int *st, *par, *posn, *Dc, *Oc, *Fc; static uint8_t *reached, *wty, *twty, *isvar, *bad; static int wcap;
+  fv_nweb = 0;
+  if (n + 1 > fv_cap) {
+    fv_cap = n + 64;
+    fv_def = realloc(fv_def, (size_t)fv_cap); fv_ref = realloc(fv_ref, (size_t)fv_cap); fv_mask = realloc(fv_mask, (size_t)fv_cap);
+    if (!fv_def || !fv_ref || !fv_mask) abort();
+  }
+  memset(fv_def, 0, (size_t)n + 1); memset(fv_ref, 0, (size_t)n + 1); memset(fv_mask, 0, (size_t)n + 1);
+  if (!fv_enabled || n > FV_MAXWORDS) FV_FAIL(1);
+  int nargs = depths[0];
+  if (nargs < 0 || nargs >= FV_MAXDEPTH - 2) FV_FAIL(2);
+  for (int pc = 0, len; pc < n; pc += len) {                      /* every reachable instruction must have a known effect and a known depth */
+    int op = ip[pc], P, Q, R;
+    len = 1 + vm_op_nargs(op);
+    if (depths[pc] == -2) FV_FAIL(3);
+    if (depths[pc] >= 0 && (depths[pc] > FV_MAXDEPTH - 2 || !fv_effect(op, ip, pc, &P, &Q, &R) || P > depths[pc])) FV_FAIL(4);
+    if (depths[pc] >= 0 && op != OP_TAILCALL && Q - P != op_delta(op, ip, pc)) FV_FAIL(5);   /* (the two tables must agree) */
+  }
+  if (n + 1 > wcap) {
+    wcap = n + 64;
+    st = realloc(st, (size_t)wcap * FV_MAXDEPTH * sizeof(int));
+    par = realloc(par, (size_t)wcap * sizeof(int)); posn = realloc(posn, (size_t)wcap * sizeof(int));
+    Dc = realloc(Dc, (size_t)wcap * sizeof(int)); Oc = realloc(Oc, (size_t)wcap * sizeof(int)); Fc = realloc(Fc, (size_t)wcap * sizeof(int));
+    reached = realloc(reached, (size_t)wcap); wty = realloc(wty, (size_t)wcap); twty = realloc(twty, (size_t)wcap);
+    isvar = realloc(isvar, (size_t)wcap); bad = realloc(bad, (size_t)wcap);
+    if (!st || !par || !posn || !Dc || !Oc || !Fc || !reached || !wty || !twty || !isvar || !bad) abort();
+  }
+  for (int i = 0; i < n; i++) { par[i] = i; posn[i] = -1; Dc[i] = Oc[i] = Fc[i] = 0; reached[i] = 0; wty[i] = 1; isvar[i] = 0; bad[i] = 0; }
+  #define ST(pc, i) st[(size_t)(pc) * FV_MAXDEPTH + (i)]
+  /* reaching definitions: ST(pc, i) is the instruction that pushed the value in stack position i (a def), or -2 for an argument;
+     the defs that meet at a join are one web */
+  reached[0] = 1;
+  for (int i = 0; i < nargs; i++) ST(0, i) = -2;
+  for (int changed = 1; changed; ) {
+    changed = 0;
+    for (int pc = 0, len; pc < n; pc += len) {
+      int op = ip[pc], P, Q, R, tmp[FV_MAXDEPTH];
+      len = 1 + vm_op_nargs(op);
+      if (!reached[pc]) continue;
+      int d = depths[pc];
+      fv_effect(op, ip, pc, &P, &Q, &R);
+      int nd = d - P + Q;
+      memcpy(tmp, &ST(pc, 0), (size_t)d * sizeof(int));
+      if (Q) tmp[nd - 1] = pc;
+      int succ[2], ns = 0;
+      if (op == OP_JMP || op == OP_JNIL || op == OP_JNNIL) succ[ns++] = ip[pc + 1];
+      if (op != OP_JMP && op != OP_RET && op != OP_RETV && op != OP_TAILCALL) succ[ns++] = pc + len;
+      for (int k = 0; k < ns; k++) {
+        int t = succ[k];
+        if (t < 0 || t >= n) continue;
+        if (depths[t] != nd) { fv_nweb = 0; FV_FAIL(6); }              /* (cannot happen: the depth pass agreed) */
+        if (!reached[t]) { reached[t] = 1; memcpy(&ST(t, 0), tmp, (size_t)nd * sizeof(int)); changed = 1; }
+        else for (int i = 0; i < nd; i++) {
+          int a = fv_find(par, ST(t, i)), b = fv_find(par, tmp[i]);
+          if (a != b) { if (a < 0 || b < 0) { FV_FAIL(7); } par[a] = b; changed = 1; }
+        }
+      }
+    }
+  }
+  /* which webs are variables (named by an LREF or LSET), where do they live, and are they ever read as a value directly */
+  for (int pc = 0, len; pc < n; pc += len) {
+    int op = ip[pc]; len = 1 + vm_op_nargs(op);
+    if (!reached[pc] || (op != OP_LREF && op != OP_LSET)) continue;
+    int p = ip[pc + 1];
+    if (p < 0 || p >= depths[pc]) FV_FAIL(8);
+    if (p >= nargs) isvar[fv_find(par, ST(pc, p))] = 1;
+  }
+  for (int pc = 0, len; pc < n; pc += len) {                      /* where each web lives */
+    int op = ip[pc], P, Q, R; len = 1 + vm_op_nargs(op);
+    if (!reached[pc]) continue;
+    fv_effect(op, ip, pc, &P, &Q, &R);
+    if (Q) { int r = fv_find(par, pc), np = depths[pc] - P + Q - 1; if (posn[r] < 0) posn[r] = np; else if (posn[r] != np) bad[r] = 1; }
+  }
+  for (int pc = 0, len; pc < n; pc += len) {
+    int op = ip[pc], P, Q, R; len = 1 + vm_op_nargs(op);
+    if (!reached[pc]) continue;
+    fv_effect(op, ip, pc, &P, &Q, &R);
+    int d = depths[pc];
+    if ((op == OP_LREF || op == OP_LSET) && ip[pc + 1] >= nargs) {
+      int r = fv_find(par, ST(pc, ip[pc + 1]));
+      if (posn[r] != ip[pc + 1]) bad[r] = 1;                       /* (also when it has no position: nothing pushes it) */
+    }
+    for (int j = 0; j < R; j++) { int id = ST(pc, d - 1 - j); if (id >= 0 && isvar[fv_find(par, id)]) bad[fv_find(par, id)] = 1; }
+  }
+  /* which webs hold only flonums: a descending fixpoint (every web starts as "all flonums") */
+  for (int changed = 1; changed; ) {
+    changed = 0;
+    for (int i = 0; i < n; i++) twty[i] = 1;
+    for (int pc = 0, len; pc < n; pc += len) {
+      int op = ip[pc], P, Q, R; len = 1 + vm_op_nargs(op);
+      if (!reached[pc]) continue;
+      fv_effect(op, ip, pc, &P, &Q, &R);
+      int d = depths[pc], v = 0;
+      if (Q) {
+        int k = fv_result_kind(code, ip, pc);
+        if (k == 1) v = 1;
+        else if (k == 2) {
+          if (op == OP_LREF) v = ip[pc + 1] >= nargs ? wty[fv_find(par, ST(pc, ip[pc + 1]))] : 0;
+          else { int id = ST(pc, d - 1); v = id >= 0 ? wty[fv_find(par, id)] : 0; }
+        }
+        int r = fv_find(par, pc);
+        twty[r] &= (uint8_t)v;
+      }
+      if (op == OP_LSET && ip[pc + 1] >= nargs) {
+        int id = ST(pc, d - 1);
+        twty[fv_find(par, ST(pc, ip[pc + 1]))] &= (uint8_t)(id >= 0 ? wty[fv_find(par, id)] : 0);
+      }
+    }
+    for (int i = 0; i < n; i++) if (twty[i] != wty[i]) { wty[i] = twty[i]; changed = 1; }
+  }
+  /* what would it save: one allocation per definition and assignment, against one per use by something that is not a float instruction */
+  for (int pc = 0, len; pc < n; pc += len) {
+    int op = ip[pc], P, Q, R; len = 1 + vm_op_nargs(op);
+    if (!reached[pc]) continue;
+    fv_effect(op, ip, pc, &P, &Q, &R);
+    int d = depths[pc];
+    if (Q) Dc[fv_find(par, pc)]++;
+    if (op == OP_LSET && ip[pc + 1] >= nargs) Dc[fv_find(par, ST(pc, ip[pc + 1]))]++;
+    for (int j = 0; j < R; j++) {
+      int id = ST(pc, d - 1 - j);
+      if (id < 0 || ip[id] != OP_LREF || ip[id + 1] < nargs) continue;
+      int w = fv_find(par, ST(id, ip[id + 1]));
+      if (!isvar[w]) continue;
+      if (fv_float_consumer(op)) Fc[w]++; else Oc[w]++;
+    }
+  }
+  if (getenv("NG_JIT_FVDEBUG"))
+    for (int r = 0; r < n; r++) if (isvar[r]) fprintf(stderr, "; jit: fv web %d pos %d bad %d flo %d defs+sets %d otheruses %d floatuses %d\n", r, posn[r], bad[r], wty[r], Dc[r], Oc[r], Fc[r]);
+  int root[FV_MAXREGS];
+  for (int k = 0; k < FV_MAXREGS; k++) {
+    int best = -1, score = 0;
+    for (int r = 0; r < n; r++) {
+      if (!isvar[r] || bad[r] || !wty[r] || posn[r] < nargs || Dc[r] <= Oc[r] || Fc[r] <= 0) continue;
+      int already = 0;
+      for (int q = 0; q < k; q++) if (root[q] == r) already = 1;
+      if (already) continue;
+      if (Dc[r] + Fc[r] > score) { score = Dc[r] + Fc[r]; best = r; }
+    }
+    if (best < 0) break;
+    root[k] = best; fv_posk[k] = posn[best]; fv_nweb = k + 1;
+  }
+  if (!fv_nweb) FV_FAIL(9);
+  for (int pc = 0, len; pc < n; pc += len) {
+    int op = ip[pc], P, Q, R; len = 1 + vm_op_nargs(op);
+    if (!reached[pc]) continue;
+    fv_effect(op, ip, pc, &P, &Q, &R);
+    int d = depths[pc];
+    for (int k = 0; k < fv_nweb; k++) {
+      if (Q && fv_find(par, pc) == root[k]) fv_def[pc] = (uint8_t)(k + 1);
+      if ((op == OP_LREF || op == OP_LSET) && ip[pc + 1] == fv_posk[k] && fv_find(par, ST(pc, ip[pc + 1])) == root[k]) fv_ref[pc] = (uint8_t)(k + 1);
+      if (fv_posk[k] < d && fv_find(par, ST(pc, fv_posk[k])) == root[k]) fv_mask[pc] |= (uint8_t)(1 << k);
+    }
+  }
+  #undef ST
+}
+/* the code of a spill routine: store the live variables boxed into their slots (called with bl, so it saves x30; the memory stack is complete) */
+static void flo_alloc(int pc, int next);
+static void fmov_dd(int dd, int dn);
+static void emit_spill_routine(int mask) {
+  E(0xA9BF7FFEu);                                                  /* stp x30, xzr, [sp, #-16]! */
+  for (int k = 0; k < fv_nweb; k++) if (mask & (1 << k)) {
+    fmov_dd(0, FV_FIRSTREG + k); flo_alloc(0, 0);
+    str_x(X0, X20, fv_posk[k] * 8);
+  }
+  E(0xA8C17FFEu);                                                  /* ldp x30, xzr, [sp], #16 */
+  E(0xD65F03C0u);                                                  /* ret */
+}
+
 /* run one data instruction in the interpreter's handler: sp = vm_step(sp, ctx, pc) */
 static void step_call(int pc, int next) {
+  fv_spill_call(pc);
   mov_reg(X0, X19); mov_reg(X1, X22); mov_imm32(X2, (uint32_t)pc);
   ldr_x(X3, X22, OFF(fr)); mov_imm32(X4, (uint32_t)next); str_w(X4, X3, (int)offsetof(VFrame, pc));
   ldr_lit(X16, (uint64_t)(uintptr_t)vm_step); blr(X16);
@@ -283,6 +549,7 @@ static int add_stub(int kind, int pc, int next, int cont, int op) {
   stubs[nstubs].kind = kind; stubs[nstubs].op = op;
   memcpy(stubs[nstubs].mat, pend, sizeof pend); stubs[nstubs].nmat = npend;   /* what the slow path must push first */
   stubs[nstubs].regres = 0; stubs[nstubs].flores = 0;
+  memcpy(stubs[nstubs].sh, sh, sizeof sh); stubs[nstubs].nsh = nsh;   /* the shadow slots its slow path must box first */
   return stubs[nstubs++].label;
 }
 static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc, next, cont, 0); }
@@ -291,7 +558,7 @@ static int slow_stub(int pc, int next, int cont) { return add_stub(STUB_STEP, pc
 static void add_test_stub(int label, int target, int next, int jnil) {
   if (nstubs == stubcap) { stubcap = stubcap ? stubcap * 2 : 256; stubs = realloc(stubs, (size_t)stubcap * sizeof(Stub)); if (!stubs) abort(); }
   stubs[nstubs].label = label; stubs[nstubs].cont = next; stubs[nstubs].pc = target; stubs[nstubs].next = 0;
-  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0; stubs[nstubs].regres = 0; stubs[nstubs].flores = 0;
+  stubs[nstubs].kind = STUB_TEST; stubs[nstubs].op = jnil; stubs[nstubs].nmat = 0; stubs[nstubs].regres = 0; stubs[nstubs].flores = 0; stubs[nstubs].nsh = 0;
   nstubs++;
 }
 
@@ -317,7 +584,7 @@ static void push_x0(void) { str_post(X0, X19, 8); }
 static void fmov_dd(int dd, int dn) { if (dd != dn) E(0x1E604000u | (uint32_t)dn << 5 | (uint32_t)dd); }
 static void flo_alloc(int pc, int next);
 static void load_pend(int reg, Pend p) {
-  if (p.kind == PK_FLO) { fprintf(stderr, "jit: internal error: an unboxed float used as a boxed operand\n"); abort(); }   /* see materialize_flo */
+  if (p.kind == PK_FLO || p.kind == PK_DREG || p.kind == PK_WEB) { fprintf(stderr, "jit: internal error: an unboxed float used as a boxed operand\n"); abort(); }   /* see materialize_flo */
   if (p.kind == PK_REG) { if (reg != X28) mov_reg(reg, X28); }
   else ldr_x(reg, p.kind == PK_LOCAL ? X20 : X21, p.val * 8);
 }
@@ -325,10 +592,39 @@ static void load_pend(int reg, Pend p) {
    path, so this runs only where no other register is live) */
 static void store_entry(Pend p) {
   if (p.kind == PK_FLO) { fmov_dd(0, 8); flo_alloc(0, 0); str_post(X0, X19, 8); }
+  else if (p.kind == PK_DREG) { fmov_dd(0, p.val); flo_alloc(0, 0); str_post(X0, X19, 8); }
+  else if (p.kind == PK_WEB) str_post(X23, X19, 8);                 /* the variable's slot: a placeholder, its value is in the register */
   else { load_pend(X15, p); str_post(X15, X19, 8); }
 }
 static void flush_list(const Pend *ps, int k) { for (int i = 0; i < k; i++) store_entry(ps[i]); }   /* uses x15 */
-static void flush(void) { flush_list(pend, npend); npend = 0; }
+static void sh_box(Shadow x) { fmov_dd(0, x.reg); flo_alloc(0, 0); str_x(X0, X20, x.pos * 8); }   /* (clobbers what flo_alloc does) */
+static void sh_materialize_all(void) { for (int i = 0; i < nsh; i++) sh_box(sh[i]); nsh = 0; }
+static void sh_materialize_from(int pos) {                         /* the shadow slots at or above POS (an instruction's operands) */
+  for (int i = 0; i < nsh; ) if (sh[i].pos >= pos) { sh_box(sh[i]); sh[i] = sh[--nsh]; } else i++;
+}
+static void sh_materialize_pos(int pos) {
+  for (int i = 0; i < nsh; i++) if (sh[i].pos == pos) { sh_box(sh[i]); sh[i] = sh[--nsh]; return; }
+}
+static void sh_materialize_reg(int reg) {
+  for (int i = 0; i < nsh; ) if (sh[i].reg == reg) { sh_box(sh[i]); sh[i] = sh[--nsh]; } else i++;
+}
+static void sh_drop_from(int pos) { for (int i = 0; i < nsh; ) if (sh[i].pos >= pos) sh[i] = sh[--nsh]; else i++; }
+static Shadow *sh_find(int pos) { for (int i = 0; i < nsh; i++) if (sh[i].pos == pos) return &sh[i]; return NULL; }
+static void flush(void) { sh_materialize_all(); flush_list(pend, npend); npend = 0; }
+/* push the bottom M pending entries so that memory is complete up to the instruction's operands; a float variable's value (PK_DREG) is not
+   boxed but left in its register behind a placeholder (a shadow slot) when there is room for another note */
+static void flush_below(int m) {
+  int base = cur_depth >= 0 ? cur_depth - npend : -1;
+  for (int i = 0; i < m; i++) {
+    if (pend[i].kind == PK_DREG && base >= 0 && nsh < MAXSH) { str_post(X23, X19, 8); sh[nsh].pos = base + i; sh[nsh].reg = pend[i].val; nsh++; jit_shadows++; }
+    else store_entry(pend[i]);
+  }
+}
+static int dreg_in_top(int k) {                                    /* is one of the K topmost pending entries a float variable? */
+  for (int i = 0; i < k && i < npend; i++) if (pend[npend - 1 - i].kind == PK_DREG || pend[npend - 1 - i].kind == PK_WEB) return 1;
+  return 0;
+}
+static int has_dreg(void) { for (int i = 0; i < npend; i++) if (pend[i].kind == PK_DREG || pend[i].kind == PK_WEB) return 1; return 0; }
 /* box an unboxed float that is pending, leaving it pending as a boxed result in x28 (only one result can be pending, so x28 is free) */
 static void materialize_flo(void) {
   int any = 0;
@@ -338,11 +634,13 @@ static void materialize_flo(void) {
   for (int i = 0; i < npend; i++) if (pend[i].kind == PK_FLO) { pend[i].kind = PK_REG; pend[i].val = X28; }
 }
 static void defer(int kind, int val) {
-  if (npend == MAXPEND) { store_entry(pend[0]); memmove(pend, pend + 1, sizeof(Pend) * (MAXPEND - 1)); npend--; }
+  if (npend == MAXPEND) { flush_below(1); memmove(pend, pend + 1, sizeof(Pend) * (MAXPEND - 1)); npend--; }
   pend[npend].kind = (uint8_t)kind; pend[npend].val = val; npend++;
 }
-/* an instruction that takes K operands: afterwards everything pending is one of its operands */
-static void lazy_begin(int k) { if (npend > k) flush(); }
+/* an instruction that takes K operands: afterwards everything pending is one of its operands (what was pending below them is pushed) */
+static void lazy_begin(int k) {
+  if (npend > k && npend <= MAXPEND && k >= 0) { int m = npend - k; flush_below(m); for (int i = 0; i < k && m + i < MAXPEND; i++) pend[i] = pend[m + i]; npend = k; }
+}
 /* operand I (0: the top) into REG, from the frame, the constants or the stack in memory */
 static void opnd(int reg, int i) { if (i < npend) load_pend(reg, pend[npend - 1 - i]); else ldr_x(reg, X19, -8 * (i - npend + 1)); }
 /* replace M operands in memory by the value in REG (M = 0: push it) */
@@ -412,6 +710,7 @@ static void decode_handle(int fail) {
    Anything else that is a closure is left to the interpreter; every other function goes through apply_stack. */
 static void emit_call(int n, int pc, int next) {
   int bail = new_label(), prim = new_label(), cont = new_label();
+  fv_spill_call(pc);                                                /* the callee, the interpreter and the collector must see the float variables */
   if (n > 400) { exit_seq(JIT_EXIT_BAIL, pc, 0); return; }          /* (immediates below) */
   poll_flags(bail);
   ldr_x(X0, X19, -(n + 1) * 8);
@@ -595,6 +894,8 @@ static void emit_floarith_stub(Stub *st) {
    (GPR is the scratch register for the box: operand 0 uses x1, operand 1 x0) */
 static void fopnd(int dreg, int i, int gpr) {
   if (i < npend && pend[npend - 1 - i].kind == PK_FLO) fmov_dd(dreg, 8);
+  else if (i < npend && pend[npend - 1 - i].kind == PK_DREG) fmov_dd(dreg, pend[npend - 1 - i].val);
+  else if (i >= npend && cur_depth >= 0 && sh_find(cur_depth - 1 - i)) fmov_dd(dreg, sh_find(cur_depth - 1 - i)->reg);   /* a shadow slot */
   else { opnd(gpr, i); ldur_d(dreg, gpr, 6); }
 }
 /* the double in d0 is a typed float instruction's result (K operands consumed): unboxed in d8 when the instruction that will consume it is
@@ -611,6 +912,7 @@ static void flo_result(int k, int pc, int next) {
 
 static int flonum_binary(const int32_t *ip, int op, int pc, int next) {
   lazy_begin(2);
+  if (fusible_jump(ip, next) >= 0 && op != OP_DIVFL && op != OP_ADDFL && op != OP_SUBFL && op != OP_MULFL) sh_materialize_all();   /* (a branch: the target expects memory to be real) */
   if (op == OP_DIVFL) {
     int slow = slow_stub(pc, next, new_label());                    /* the join label is bound below */
     int cont = stubs[nstubs - 1].cont;
@@ -963,10 +1265,32 @@ static int flo_consumer(int op) {                                   /* (a result
 #define FX_BINARY(code) do { lazy_begin(2); opnd(X1, 0); opnd(X0, 1); code; lazy_push_result(X0, 2); } while (0)
 #define UNARY(code) do { lazy_begin(1); opnd(X0, 0); code; lazy_push_result(X0, 1); } while (0)
 
+/* the instruction just emitted pushed the first value of float variable K (its result is the top of the stack: pending, or in memory):
+   move the double into the variable's register and leave the slot pending as a placeholder (PK_WEB) */
+static void fv_capture(int k) {
+  int r = FV_FIRSTREG + k;
+  sh_materialize_reg(r);                                            /* (a shadow slot that still shows the register's old value) */
+  if (npend == 0) { ldr_pre(X0, X19, -8); ldur_d(r, X0, 6); defer(PK_WEB, r); return; }
+  Pend p = pend[npend - 1];
+  if (p.kind == PK_FLO) fmov_dd(r, 8);
+  else if (p.kind == PK_DREG) fmov_dd(r, p.val);
+  else { load_pend(X0, p); ldur_d(r, X0, 6); }
+  pend[npend - 1].kind = PK_WEB; pend[npend - 1].val = r;
+}
+
 static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   int depth = jit_depth[pc];
+  cur_depth = depth;
   if (!lazy_op(op) || depth < 0) flush();
-  else if (!flo_aware(op)) materialize_flo();                       /* an instruction that needs its operands boxed */
+  else if (!flo_aware(op) && !(op == OP_LSET && fv_ref[pc])) {
+    int P, Q, R;
+    if (fv_nweb && fv_effect(op, ip, pc, &P, &Q, &R)) {             /* (float variables in registers: the entries below its operands may stay as they are) */
+      if (dreg_in_top(R)) flush();
+      else { sh_materialize_from(depth - R); materialize_flo(); }
+    }
+    else if (has_dreg()) flush();                                   /* only float instructions take a float variable's register as it is */
+    else { sh_materialize_all(); materialize_flo(); }               /* an instruction that needs its operands boxed */
+  }
   switch (op) {
   case OP_BIND: emit_bind(ip, pc, next); break;
   case OP_BINDFL: emit_bindfl(ip, pc, next); break;
@@ -977,17 +1301,41 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
     break;
   case OP_LREF:
     if (depth < 0) { ldr_x(X0, X20, ip[pc + 1] * 8); push_x0(); break; }
-    if (ip[pc + 1] >= depth - npend) flush();                       /* the slot itself is pending (a LET variable just made) */
+    if (fv_ref[pc]) { defer(PK_DREG, FV_FIRSTREG + fv_ref[pc] - 1); break; }   /* a float variable: its value is in a register */
+    if (ip[pc + 1] >= depth - npend) {                              /* the slot itself is pending (a LET variable just made): push up to it, no further */
+      int m = ip[pc + 1] - (depth - npend) + 1;
+      if (m > npend) m = npend;
+      flush_below(m);
+      for (int i = m; i < npend; i++) pend[i - m] = pend[i];
+      npend -= m;
+    }
+    sh_materialize_pos(ip[pc + 1]);                                 /* (a shadow slot holds only a placeholder) */
     defer(PK_LOCAL, ip[pc + 1]);
     break;
   case OP_LSET:
+    if (fv_ref[pc]) {                                               /* a float variable: the value (a flonum, by the analysis) goes to its register */
+      if (npend > 0) {
+        Pend p = pend[--npend];
+        if (p.kind == PK_FLO) fmov_dd(9, 8);
+        else if (p.kind == PK_DREG) fmov_dd(9, p.val);
+        else { load_pend(X0, p); ldur_d(9, X0, 6); }
+      } else if (sh_find(depth - 1)) { fmov_dd(9, sh_find(depth - 1)->reg); sub_imm(X19, X19, 8); }
+      else { ldr_pre(X0, X19, -8); ldur_d(9, X0, 6); }
+      flush();                                                      /* pending entries may still hold the old value (a PK_DREG of this variable is boxed here) */
+      fmov_dd(FV_FIRSTREG + fv_ref[pc] - 1, 9);
+      break;
+    }
     if (npend > 0) load_pend(X0, pend[--npend]); else ldr_pre(X0, X19, -8);
     flush();                                                        /* nothing pending may still refer to the slot's old value (x0 survives: flush uses x15) */
     str_x(X0, X20, ip[pc + 1] * 8);
     break;
   case OP_FREF: ldr_x(X0, X25, (2 + ip[pc + 1]) * 8); push_x0(); break;
   case OP_POP: if (npend > 0) npend--; else sub_imm(X19, X19, 8); break;
-  case OP_DUP: if (npend > 0) defer(pend[npend - 1].kind, pend[npend - 1].val); else { ldr_x(X0, X19, -8); push_x0(); } break;
+  case OP_DUP:
+    if (npend > 0) defer(pend[npend - 1].kind == PK_WEB ? PK_DREG : pend[npend - 1].kind, pend[npend - 1].val);
+    else if (sh_find(depth - 1)) defer(PK_DREG, sh_find(depth - 1)->reg);       /* (the copy of a shadow slot is the register again) */
+    else { ldr_x(X0, X19, -8); push_x0(); }
+    break;
   case OP_SLIDE: ldr_x(X0, X19, -8); sub_imm(X19, X19, ip[pc + 1] * 8); str_x(X0, X19, -8); break;
   case OP_GREF: {
     int cont = new_label(), slow = slow_stub(pc, next, cont);
@@ -1009,12 +1357,12 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
       int safe = new_label();
       poll_flags(safe);
       b_to(t);
-      bind(safe); exit_seq(JIT_EXIT_SAFEPOINT, t, 0);
+      bind(safe); fv_spill_call(pc); exit_seq(JIT_EXIT_SAFEPOINT, t, 0);
     } else b_to(t);
     break; }
   case OP_CALL: emit_call(ip[pc + 1], pc, next); break;
   case OP_RET: emit_ret(pc); break;
-  case OP_TAILCALL: case OP_RETV: exit_seq(JIT_EXIT_BAIL, pc, 0); break;
+  case OP_TAILCALL: case OP_RETV: fv_spill_call(pc); exit_seq(JIT_EXIT_BAIL, pc, 0); break;
   case OP_EQ: FX_BINARY((cmp_reg(X0, X1), csel(X0, X24, X23, C_EQ))); break;
   case OP_NOT: UNARY((cmp_reg(X0, X23), csel(X0, X24, X23, C_EQ))); break;
   case OP_CAR: case OP_CDR: case OP_CARX: case OP_CDRX: {
@@ -1062,11 +1410,11 @@ static int emit_instruction(const int32_t *ip, int pc, int op, int next) {
   case OP_CHKTYPE:
     if (ip[pc + 1] != TC_FLONUM) { flush(); step_call(pc, next); break; }
     if (npend > 0) {                                                /* the value is pending: check it where it is and leave it */
-      if (pend[npend - 1].kind == PK_FLO) break;                    /* an unboxed float is a float */
+      if (pend[npend - 1].kind == PK_FLO || pend[npend - 1].kind == PK_DREG) break;   /* an unboxed float is a float */
       materialize_flo();
       int bail = add_stub(STUB_BAILSTEP, pc, next, 0, 0);
       opnd(X0, 0); flo_check(X0, bail);
-    } else {
+    } else if (!sh_find(depth - 1)) {                               /* (a shadow slot holds a float variable's value: it is a float) */
       int cont = new_label(), slow = slow_stub(pc, next, cont);
       ldr_x(X0, X19, -8); flo_check(X0, slow);
       bind(cont);
@@ -1171,6 +1519,10 @@ static JitCode *jit_compile(Obj code) {
     }
   }
   jit_depth = depths;
+  fv_analyze(code, ip, n, depths);
+  jit_fvars += fv_nweb;
+  for (int m = 0; m < (1 << FV_MAXREGS); m++) fv_sub_label[m] = -1;
+  if (jit_verbose) { if (fv_nweb) fprintf(stderr, "; jit: %d float variable%s in registers\n", fv_nweb, fv_nweb == 1 ? "" : "s"); else if (fv_why) fprintf(stderr, "; jit: no float variables (%d)\n", fv_why); }
   /* the largest the stack can grow while this function runs: the sum of the pushes (a safe overestimate) */
   int bound = 8;
   for (int pc = 0; pc < n; ) {
@@ -1205,7 +1557,7 @@ static JitCode *jit_compile(Obj code) {
   b_to(0);
   bind(L_CALLBAIL); exit_seq(JIT_EXIT_BAIL, 0, 0);
   /* the instructions.  Every jump target is reached with nothing pending: the code falling into it flushes first. */
-  npend = 0;
+  npend = 0; nsh = 0; cur_depth = -1;
   for (int pc = 0; pc < n; ) {
     int op = ip[pc], len = 1 + vm_op_nargs(op);
     if (targets[pc]) flush();
@@ -1214,16 +1566,30 @@ static JitCode *jit_compile(Obj code) {
       reg_result_ok = q < n && !targets[q] && depths[q] >= 0 && lazy_op(ip[q]);
       int k = 0;                                                    /* the instruction that will consume a result made here */
       while (q < n && !targets[q] && depths[q] >= 0 && (ip[q] == OP_LREF || ip[q] == OP_CONST) && k < MAXPEND - 1) { q += 2; k++; }
-      flo_result_ok = q < n && !targets[q] && depths[q] >= 0 && flo_consumer(ip[q]); }
+      flo_result_ok = q < n && !targets[q] && depths[q] >= 0 && (flo_consumer(ip[q]) || (ip[q] == OP_LSET && fv_ref[q])); }   /* (an assignment to a float variable takes the double) */
     istub0 = nstubs;
-    pc += len + emit_instruction(ip, pc, op, pc + len);
+    if (fv_def[pc]) { reg_result_ok = 1; flo_result_ok = 1; }       /* the result becomes a float variable: keep it in a register for the capture */
+    int adv = emit_instruction(ip, pc, op, pc + len);
+    int last = pc;                                                  /* (an instruction may have consumed the ones after it) */
+    for (int q = pc + len; q < pc + len + adv; q += 1 + vm_op_nargs(ip[q])) last = q;
+    if (last != pc && fv_def[pc]) return NULL;                      /* cannot happen: a fused instruction is never a float definition */
+    if (fv_def[last]) fv_capture(fv_def[last] - 1);
+    if (nsh) {                                                      /* shadow slots at or above the consumed operands are gone (or overwritten by the result) */
+      int P, Q, R;
+      if (cur_depth >= 0 && fv_effect(op, ip, pc, &P, &Q, &R)) sh_drop_from(cur_depth - P); else nsh = 0;
+    }
+    pc += len + adv;
   }
   flush();
   npend = 0; reg_result_ok = 0; flo_result_ok = 0;              /* (slow paths never leave results pending) */
-  /* out-of-line slow paths */
-  for (int i = 0; i < nstubs; i++) {                             /* (the emitters may add stubs: nstubs grows) */
-    Stub st = stubs[i];
+  /* out-of-line slow paths, and the spill routines they call (which can add allocation slow paths in their turn) */
+  static uint8_t sub_done[1 << FV_MAXREGS];
+  memset(sub_done, 0, sizeof sub_done);
+  for (int si = 0;;) {
+   for (; si < nstubs; si++) {                                   /* (the emitters may add stubs: nstubs grows) */
+    Stub st = stubs[si];
     bind(st.label);
+    if (st.kind == STUB_STEP || st.kind == STUB_BAILSTEP || st.kind == STUB_BAIL) for (int j = 0; j < st.nsh; j++) sh_box(st.sh[j]);
     if (st.kind == STUB_STEP) {
       flush_list(st.mat, st.nmat); step_call(st.pc, st.next);
       if (st.regres) ldr_pre(X28, X19, -8);                       /* the fast path left its result in x28 */
@@ -1231,11 +1597,32 @@ static JitCode *jit_compile(Obj code) {
       b_to(st.cont);
     }
     else if (st.kind == STUB_BAILSTEP) { flush_list(st.mat, st.nmat); step_call(st.pc, st.next); exit_seq(JIT_EXIT_BAIL, st.next, 0); }
-    else if (st.kind == STUB_BAIL) { flush_list(st.mat, st.nmat); exit_seq(JIT_EXIT_BAIL, st.pc, 0); }
+    else if (st.kind == STUB_BAIL) { flush_list(st.mat, st.nmat); fv_spill_call(st.pc); exit_seq(JIT_EXIT_BAIL, st.pc, 0); }
     else if (st.kind == STUB_ALLOC) { ldr_lit(X16, (uint64_t)(uintptr_t)make_flonum); blr(X16); b_to(st.cont); }
     else if (st.kind == STUB_TEST) { ldr_pre(X0, X19, -8); cmp_reg(X0, X23); bcond(st.op ? C_EQ : C_NE, st.pc); b_to(st.cont); }
     else emit_floarith_stub(&st);
     npend = 0;
+   }
+   int more = 0;
+   for (int m = 1; m < (1 << FV_MAXREGS); m++)
+     if (fv_sub_label[m] >= 0 && !sub_done[m]) { sub_done[m] = 1; bind(fv_sub_label[m]); emit_spill_routine(m); more = 1; }
+   if (!more && si >= nstubs) break;
+  }
+  /* loaders: a jump target where float variables are live is entered (from the interpreter, or when a call returns) through code that
+     unboxes them from their slots, or, if one is not a flonum, leaves the frame to the interpreter */
+  static int *loader; static int loader_cap;
+  if (n + 1 > loader_cap) { loader_cap = n + 64; loader = realloc(loader, (size_t)loader_cap * sizeof(int)); if (!loader) abort(); }
+  for (int pc = 0; pc < n; pc++) loader[pc] = -1;
+  for (int pc = 0; pc < n; pc++) {
+    if (!targets[pc] || !fv_mask[pc]) continue;
+    int ll = new_label(), badl = new_label();
+    loader[pc] = ll;
+    bind(ll);
+    for (int k = 0; k < fv_nweb; k++) if (fv_mask[pc] & (1 << k)) {
+      ldr_x(X0, X20, fv_posk[k] * 8); flo_check(X0, badl); ldur_d(FV_FIRSTREG + k, X0, 6);
+    }
+    b_to(pc);
+    bind(badl); exit_seq(JIT_EXIT_BAIL, pc, 0);
   }
   /* the table of entry points, then the literal pool */
   bind(L_TABLE);
@@ -1261,7 +1648,7 @@ static JitCode *jit_compile(Obj code) {
   for (int pc = 0; pc < n; pc++) cb[table_at + pc] = (uint32_t)(lpos[L_TRAP] * 4);
   for (int pc = 0, k; pc < n; pc += k) {
     k = 1 + vm_op_nargs(ip[pc]);
-    cb[table_at + pc] = (uint32_t)((targets[pc] ? lpos[pc] : lpos[L_BAILSTACK]) * 4);
+    cb[table_at + pc] = (uint32_t)((targets[pc] ? lpos[loader[pc] >= 0 ? loader[pc] : pc] : lpos[L_BAILSTACK]) * 4);
   }
   /* copy it into executable memory */
   size_t bytes = (size_t)cn * 4;
@@ -1337,6 +1724,9 @@ void jit_init(void) {
   if (t) jit_threshold = atoi(t);
   jit_verbose = getenv("NG_JIT_VERBOSE") != NULL;
   jit_dump = getenv("NG_JIT_DUMP") != NULL;
+#if !NG_JIT_X64
+  { const char *fv = getenv("NG_JIT_FV"); fv_enabled = !(fv && !strcmp(fv, "0")); }      /* NG_JIT_FV=0: no float variables in registers */
+#endif
   jit_epoch = (int)(((unsigned)time(NULL) * 2654435761u ^ (unsigned)getpid() * 40503u) & 0x3FFFFFFu) + 1;
   if (jit_enabled && !arena_init()) jit_enabled = 0;
   if (jit_enabled) build_resume_stub();

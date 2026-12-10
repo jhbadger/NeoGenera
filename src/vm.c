@@ -637,13 +637,16 @@ Obj vm_apply_closure(int n) {
 
 /* (%jit-configure enabled threshold): native code on or off from now on; a function is compiled the THRESHOLD-th time it is entered or
    looped.  Returns the previous state: T (on), 0 (off) or NIL (native code is not available here).  (%jit-info) is the number of
-   functions compiled so far, or NIL. */
+   functions compiled so far, or NIL; (%jit-float-variables) the number of float variables kept in registers by them (NIL where there is no such
+   thing). */
 PRIM(p_jit_configure) {
   UNUSED_ARGS;
   int prev = jit_configure(argv[0] != NIL, FIXP(argv[1]) ? (int)UNFIX(argv[1]) : 200);
   return prev < 0 ? NIL : prev ? TT : FIX(0);          /* NIL: not available; T: it was on; 0: it was off */
 }
 PRIM(p_jit_info) { UNUSED_ARGS; return NG_JIT_AVAILABLE ? FIX(jit_ncodes) : NIL; }
+PRIM(p_jit_fvars) { UNUSED_ARGS; return NG_JIT_A64 ? FIX(jit_fvars) : NIL; }   /* float variables placed in registers so far (aarch64 only) */
+PRIM(p_jit_shadows) { UNUSED_ARGS; return NG_JIT_A64 ? FIX(jit_shadows) : NIL; }   /* stack slots left as placeholders for such a variable's value so far */
 PRIM(p_jit_state) { UNUSED_ARGS; return !NG_JIT_AVAILABLE ? NIL : jit_enabled ? TT : FIX(0); }   /* NIL: not available; T: on; 0: off */
 
 void init_vm(void) {
@@ -651,6 +654,8 @@ void init_vm(void) {
   defprim("%JIT-CONFIGURE", p_jit_configure, 2, 2);
   defprim("%JIT-INFO", p_jit_info, 0, 0);
   defprim("%JIT-STATE", p_jit_state, 0, 0);
+  defprim("%JIT-FLOAT-VARIABLES", p_jit_fvars, 0, 0);
+  defprim("%JIT-SHADOW-SLOTS", p_jit_shadows, 0, 0);
   add_root(&frame_resume_values); frame_resume_values = NIL;
   defprim("%FRAME-RETURN", p_frame_return, 2, 2);
   defprim("%FRAME-RESTART", p_frame_restart, 1, 1);

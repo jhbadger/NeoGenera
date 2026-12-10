@@ -14,8 +14,12 @@ in `neogenera.h`. The startup banner says which state you are in (`NeoGenera 1.1
     NG_JIT_VERBOSE=1                        # report each compilation on stderr
     NG_JIT_STATS=1                          # at exit: functions compiled, code size, the instructions still run by vm_step
     NG_JIT_DUMP=1                           # write each blob to /tmp/jitdump-N.bin (objdump -D -b binary -m aarch64, or -m i386:x86-64)
+    NG_JIT_FV=0                             # aarch64: no float variables in registers (see "Float variables"); NG_JIT_VERBOSE then says what each function got
+    NG_JIT_FVDEBUG=1                        # aarch64: for each candidate variable, why it was or was not chosen
     (%jit-configure enabled threshold)      # from Lisp: returns the previous state (T, 0 or NIL when native code is unavailable)
     (%jit-info)                             # the number of functions compiled so far
+    (%jit-float-variables)                  # float variables kept in registers by the functions compiled so far (NIL except on aarch64)
+    (%jit-shadow-slots)                     # stack slots left as placeholders for such a variable's value so far (see "Float variables")
 
 On other CPUs `NG_JIT` is ignored and everything is interpreted. Saved heap images carry no native-code state: the handles
 and hotness counters are cleared when an image is saved, so images stay reproducible and code starts cold after a restore.
@@ -43,6 +47,9 @@ overflow enters the blob at its target (on-stack replacement for free, since the
 | x25 | the running closure, untagged (for `FREF`) |
 | x26 | the stack limit (checked at entry only) |
 | x27 | the current `VFrame` |
+| d8 | one unboxed float result (`PK_FLO`) |
+| d9 | scratch (the value of an assignment to a float variable) |
+| d10-d15 | float variables (see below) |
 
 ### Instructions
 
@@ -87,6 +94,55 @@ real, using x15). Invariants:
   gives the stack depth at each instruction, and an `lref` of a slot at or above the depth in memory flushes first. Where the depth is
   unknown or the paths disagree, nothing is deferred. `lset` flushes after popping its value, so nothing pending refers to the old value.
 
+### Float variables (aarch64)
+
+A `let` variable that holds a flonum all its life can live unboxed in one of d10-d15 (up to six per function). The interpreter, and the code
+above, keep it in its stack slot as a pointer to a box and allocate a new box at every assignment; a loop that updates three float variables
+allocated three boxes per iteration. `fv_analyze` (in `jit.c`) decides which variables qualify, before any code is generated:
+
+* **Webs.** A forward dataflow over the abstract stack gives, for every stack position at every instruction, the instruction that pushed
+  the value there (a *definition*); the definitions that meet at a join are united (union-find). Such a web that some `LREF`/`LSET` names
+  is a variable. Only functions made entirely of instructions whose stack effect is tabulated in `fv_effect` are analysed (the table is
+  checked against `op_delta`); anything else (closures, boxes, `RETV`, ...) leaves the function as it was.
+* **Types.** A web is *float* when every definition and every `LSET` into it is provably a flonum: a flonum constant, the result of a typed
+  float instruction, `DVREF`/`AREF2F` and their trusted forms (float arrays hold only flonums), `CHKTYPE double-float`, or a `LREF`/`DUP`
+  of another float web (a descending fixpoint, so loop-carried variables work). Nothing is taken from declarations: an argument, a call result
+  or the result of generic arithmetic is not provably a float, so a program that lies about its types is only ever as wrong as before.
+* **Worth it.** A variable pays when its definitions and assignments (each saves an allocation) outnumber the uses that need a box (a call
+  argument, a return value, generic arithmetic) and at least one use is a float instruction. It is also rejected if its stack slot is ever read
+  as an operand directly (not through `LREF`).
+
+What the code generator does with a float variable `k` (register `d10+k`):
+
+* `LREF` leaves a pending entry `PK_DREG` (the double, in its register); typed float instructions read it with `fopnd`. `LSET` and the
+  definition move the double into the register (the definition leaves the slot pending as `PK_WEB`, which is stored as NIL when pushed:
+  the frame keeps its shape, the slot is only a placeholder). An instruction that is not a float instruction boxes the `PK_DREG` entries among
+  its operands first (by pushing them).
+* **Shadow slots.** An entry that has to leave the pending list because instructions above it need their operands in memory is, if it is a
+  `PK_DREG`, not boxed: its slot gets the NIL placeholder and compile time remembers *position, register*. Typed float instructions read such a slot from
+  the register; everything else boxes it into the slot first (`sh_materialize_*`): at every instruction that is not a float instruction (only for the
+  slots in its operand range), at jump targets and before branches, and in each slow path (every stub keeps the list that was current when it was made).
+  A slot is forgotten when an instruction consumes it, and the register is not reassigned while a note of it exists (an `LSET` flushes first).
+* **Spills.** Whenever the frame can be looked at, the live variables are first stored, boxed, into their slots, after the pending entries have been
+  flushed: before `vm_step` (`step_call`), at calls, at the safe point of a backward jump and in every bail-out. The code is a small routine per set of live
+  variables, called with `bl`. The registers survive helper calls (callee-saved) but not a native call (the callee uses the same ones), which is what the loaders are for.
+* **Loaders.** A jump target where variables are live is entered through a short loader that unboxes them from their slots and checks that each is a
+  flonum (if not, it hands the frame to the interpreter at that instruction). Native code is entered only at jump targets, and a call returns through the
+  table, so that is every way in that does not come from the code itself.
+
+`lazy_begin` (the start of every instruction that takes operands) no longer pushes everything that is pending when there are more entries than
+operands: it pushes only the entries *below* the operands, and an `LREF` of a slot that is itself pending pushes only up to that slot. This is what
+lets a variable sit under the operands of an array access without being touched.
+
+Measured (aarch64 sandbox, best of 5, seconds; "before" is the commit this was built on): Lisp nbody 1.18 -> 0.86, matmul 0.47 -> 0.31, mandel 1.16 -> 1.02,
+fib and sieve unchanged. C, Pascal and FORTRAN benchmarks are unchanged: the toolkits keep their variables in COMMON/frame vectors or compile arithmetic to
+generic instructions, so they have no float variable to place. Only the Lisp compiler's typed output qualifies (and only for `let` variables: the compiler
+does not use the declarations of arguments, so an argument has no proven type).
+
+Not done here: the x86-64 generator does not do this (no xmm register survives a call, so the variables would have to be reloaded after every helper
+call); a second pending unboxed temporary (a product held while another is computed is still boxed, since only d8 carries one); more than six
+variables per function (the best six by use are chosen); variables that are arguments.
+
 ## Rules (read before changing it)
 
 * **Anything that can run Lisp code can collect garbage and move the code object.** After every helper call native code reloads the
@@ -94,6 +150,9 @@ real, using x15). Invariants:
   its instruction and constant pointers from the frame each time, and the interpreter re-derives its frame state when native code
   returns. Never cache a heap pointer across a helper call.
 * **A slow path must see the stack untouched.** Open-coded instructions decide on the fast path before they modify `x19`.
+* **Float variables: nothing may look at the frame before the variables are spilled** (`fv_spill_call`), and memory must be complete (everything
+  pending flushed, shadow slots boxed) before it is. A new exit from native code, or a new place that calls a helper that reads the frame, needs the
+  same two steps. A new pending kind must be handled in `store_entry`, `load_pend`, `fopnd` and the head of `emit_instruction`.
 * **Stores of pointers into heap objects need the write barrier** (`wb_check`: a cheap nursery-range test, then `jit_wb`).
 * **Error unwinding** is `longjmp`, as everywhere: native frames hold nothing that needs cleanup (callee-saved registers are
   restored by the jump), but the stack pointer and `fr->pc` must be stored before a helper that can signal (`step_call` does).
@@ -104,7 +163,12 @@ real, using x15). Invariants:
 `tests/lisp/vm-fast-tests.lisp` runs every `*vf-programs*` shape natively (`with-jit`) against the evaluator, and has native-code
 tests for a loop that becomes native mid-run, a differential fuzz test (random routines from the assembler fuzzer, run interpreted and
 native, results must agree), recursion to the stack limit, errors unwinding through native frames, multiple values,
-primitives and closures, and collections inside helpers. The strongest check is the whole suite with every function compiled the
+primitives and closures, and collections inside helpers. `jit-float-variables-in-registers` covers the float variables (it checks through `%jit-float-variables` and `%jit-shadow-slots` that its programs really
+put variables in registers and leave shadow slots): assignment order, variables across native calls and calls to functions not compiled yet, consing,
+errors, slot reuse, a loop that becomes native in the middle, collections. Mutation checks done while writing it: dropping the spill at calls, at
+safe points, the loader, the register move of an assignment, the flush at an assignment, the boxing of shadow slots at instructions, at `LREF`, at flushes,
+and the forgetting of consumed slots are each caught; the one that is not is leaving the shadow slots unboxed in a slow path (`vm_step` then sees the
+NIL placeholder; no test reads it, only a debugger would). The strongest check is the whole suite with every function compiled the
 first time it runs:
 
     NG_JIT=1 NG_JIT_THRESHOLD=0 build/neogenera -i build/neogenera.img --no-toplevel --load tests/lisp/run-all.lisp
@@ -173,8 +237,8 @@ Mac, or on Apple silicon under Rosetta (`arch -x86_64 make test`), the macOS pat
 
 ## Not done
 
-Tail calls and `&optional`/`&rest` calls in native code; unboxed floating-point locals (measured not to matter: float boxing is about
-1 ns per operation, in the interpreter and under the JIT); more than one live value in registers (a real register allocator over a block; today one result and
+Tail calls and `&optional`/`&rest` calls in native code; unboxed floats on x86-64 and unboxed fixnums anywhere (fixnums are already immediate, and removing the tag test from
+generic fixnum arithmetic was measured to save nothing); more than one live value in registers (a real register allocator over a block; today one result and
 up to four slot/constant operands are kept out of memory); a code cache that frees blobs of dead
 functions; sharing the backend-independent half of `jit.c` and `jit_x64.inc` (the analysis, the stubs, the deferred-operand bookkeeping:
 about 250 lines are duplicated, so a change to one must be made in the other); unboxed floats in x86-64 registers.
