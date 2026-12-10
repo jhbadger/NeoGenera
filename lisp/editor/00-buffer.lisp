@@ -518,6 +518,10 @@ list of offsets of the unclosed open parens (innermost first)."
 and of the one matching it, or NIL."
   (cond ((and (> off 0) (<= off (length s)) (char= (char s (- off 1)) #\)))
          (let ((st (sexp-start-before s off)))
+           ;; the sexp may start with reader prefixes (#' ' ` , ,@ #): the open paren is the first character after them
+           (when st
+             (loop (when (or (>= st (- off 1)) (not (member (char s st) '(#\# #\' #\` #\, #\@)))) (return))
+                   (setq st (+ st 1))))
            (and st (char= (char s st) #\() (list st (- off 1)))))
         ((and (< off (length s)) (char= (char s off) #\())
          (let ((e (sexp-end s off)))

@@ -650,6 +650,15 @@
         (is-equal (%string-concat dir "beta.md") (tab (%string-concat dir "be") "compile pascal"))
         (setf (lw-pending lw) nil)))))
 
+(deftest paren-match-after-reader-prefix
+  ;; a close paren whose list starts with #' or ' still finds its open paren (the bug: matching stopped after a #)
+  (let ((s "(f #'(lambda (x) x) '(a b) `(c) #(1 2) y)"))
+    (is (equal '(5 18) (string-paren-match-offsets s 19)))
+    (is (equal '(21 25) (string-paren-match-offsets s 26)))
+    (is (equal '(28 30) (string-paren-match-offsets s 31)))
+    (is (equal '(33 37) (string-paren-match-offsets s 38)))
+    (is (equal '(0 40) (string-paren-match-offsets s 41)))))
+
 (deftest listener-highlights-matching-parenthesis
   (multiple-value-bind (wm lw) (make-test-wm 24 80)
     (flet ((hi-p (pos) (= (third (screen-cell (wm-screen wm) (car pos) (cdr pos))) (tc :link))))
