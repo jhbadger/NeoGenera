@@ -111,6 +111,9 @@
 
 (defun open-notebook (wm &optional path)
   "Open a notebook window on the notebook file PATH (a new, empty one when PATH is nil or does not exist yet)."
+  ;; remember the notebook by its absolute name: cells that build file names from NB-PATH then do not depend on where the session started
+  (when (and path (> (length (setq path (%native-namestring path))) 0) (not (member (char path 0) '(#\/ #\~))))
+    (setq path (%string-concat (%getcwd) "/" (if (and (> (length path) 1) (string= (subseq path 0 2) "./")) (subseq path 2) path))))
   (let ((nb (make-instance 'notebook-window :path path :x 3 :y 1 :w (max 50 (- (wm-cols wm) 6)) :h (max 10 (- (wm-area-height wm) 2)))))
     (wm-add-window wm nb)
     (setf (window-wm (nb-ned nb)) wm)
