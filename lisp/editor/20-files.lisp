@@ -111,9 +111,11 @@
 (defcmd find-file (ed arg)
   (ed-read-string ed "Find file: "
                   (lambda (path)
-                    (if (eq (car (%file-attrs path)) :directory)
-                        (open-dired ed path)
-                        (progn (ed-visit-file ed path) (ed-message* ed "~A" path))))
+                    (cond ((eq (car (%file-attrs path)) :directory) (open-dired ed path))
+                          ((and (fboundp 'open-epub) (funcall 'epub-file-p path) (window-wm ed))
+                           (handler-case (funcall 'open-epub (window-wm ed) path)
+                             (error (e) (ed-message* ed "~A" e))))
+                          (t (ed-visit-file ed path) (ed-message* ed "~A" path))))
                   :completer #'file-completions :initial (let ((f (buffer-file (ed-buffer ed)))) (if f (path-directory f) "./"))))
 (defcmd save-buffer (ed arg) (ed-save-buffer ed))
 (defcmd write-file (ed arg)
@@ -302,6 +304,8 @@
 
 (defun open-editor (wm &key file position line)
   "Open (or reuse) an editor window; visit FILE and go to POSITION (a character offset) or LINE."
+  (when (and file (stringp file) (fboundp 'open-epub) (funcall 'epub-file-p file))   ; a book opens in the EPUB reader
+    (return-from open-editor (funcall 'open-epub wm file)))
   (let ((ed (or (find-editor-window wm) (make-editor-window wm))))
     (wm-raise wm ed)
     (when file

@@ -237,4 +237,8 @@
     "lisp/notebook/16-nb-workflow.lisp"
     "lisp/notebook/18-nb-interop.lisp"
     "lisp/notebook/20-nb-export.lisp"
-    "lisp/notebook/30-nb-batch.lisp"))
+    "lisp/notebook/30-nb-batch.lisp"
+    "lisp/epub/00-ep-book.lisp"
+    "lisp/epub/05-ep-render.lisp"
+    "lisp/epub/10-ep-image.lisp"
+    "lisp/epub/20-ep-window.lisp"))
