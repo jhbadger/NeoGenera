@@ -111,9 +111,14 @@
     (is (find :notebook-manual (mapcar #'second (search-documentation "notebook")) :key #'identity))
     ;; every key the manual lists is bound in the notebook keymap
     (dolist (k '("S-RET" "C-RET" "M-RET" "C-c C-c" "C-M-x" "C-x C-e" "C-c C-r" "C-c C-b" "C-c C-a" "C-c C-e" "C-c C-t" "C-c C-g"
-                 "C-c C-s" "C-c C-n" "C-c C-p" "C-c <up>" "C-c <down>" "C-c C-d" "C-c C-y" "C-c C-l" "C-c C-o" "C-x C-s" "C-c C-w" "C-c ?"))
+                 "C-c C-s" "C-c C-n" "C-c C-p" "C-c <up>" "C-c <down>" "C-c C-d" "C-c C-y" "C-c C-l" "C-c C-o" "C-x C-s" "C-x C-c" "C-c C-w" "C-c ?"))
       (is (symbolp (lookup-key (list *notebook-map*) (parse-key-sequence k))) k)
       (is (get (lookup-key (list *notebook-map*) (parse-key-sequence k)) 'nb-command) k)))
+  ;; C-x C-c closes the notebook window, as in the Editor
+  (let* ((wm (make-wm 30 100)) (nb (open-notebook wm nil)))
+    (is (member nb (wm-windows wm)))
+    (funcall (get 'nb-quit 'nb-command) nb)
+    (is (not (member nb (wm-windows wm)))))
   ;; the example notebook the manual points to: readable, with saved results that a run reproduces
   (let ((cells (read-notebook "examples/notebooks/demo.md")))
     (is (> (length cells) 8))

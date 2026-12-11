@@ -840,6 +840,7 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
     "  C-c C-d, C-c C-y      delete the cell, bring it back"
     "  C-c C-l, C-c C-o      clear this cell's result, clear all results"
     "  C-x C-s, C-x C-w      save the notebook, save it under another name"
+    "  C-x C-c               close the notebook window (as in the Editor; save first with C-x C-s)"
     "  C-x C-f               open a notebook file in a new notebook window"
     "  C-c C-w               export: html, pdf, or tangle one language's code cells (lisp, c, ...) to a source file"
     "" "Results"
@@ -948,6 +949,8 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
     (%nb-message nb "Wrote ~A" path)
     path))
 
+(defnbcmd nb-quit (nb) (wm-close-window (window-wm nb) nb))   ; as the Editor's C-x C-c: closes the window; F10 is what warns about unsaved work
+
 (defnbcmd nb-save-notebook (nb)
   (if (nb-path nb)
       (nb-save nb)
@@ -1008,6 +1011,7 @@ Markdown is knitted); one that fails is tried again at the end, in case it refer
 (define-key *notebook-map* "C-x C-s" 'nb-save-notebook)
 (define-key *notebook-map* "C-x C-f" 'nb-find-file)
 (define-key *notebook-map* "C-x C-w" 'nb-write-file)
+(define-key *notebook-map* "C-x C-c" 'nb-quit)
 (dolist (k '("C-x b" "C-x C-b" "C-x k" "C-x i")) (define-key *notebook-map* k 'nb-not-here))
 
 (defun %nb-at-edge-p (nb key)
