@@ -207,7 +207,7 @@ ones of Pascal mode (`:doc pascal-manual`), with the Genera keys in brackets:
 | `C-c x`, `C-c X` | Kill the expression after (before) point [`c-sh-X`, `m-sh-X`] |
 | `C-c t`, `C-c T` | Kill the token after (before) point [`c-sh-T`, `m-sh-T`] |
 | `C-c C-t` | Replace the keyword before point by its template; elsewhere, the menu below [`END`] |
-| `C-c ?` | A menu of the constructs valid at point (statements inside a function, declarations outside); `RET` inserts one [`c-HELP`] |
+| `C-c C-q` | A menu of the constructs valid at point (statements inside a function, declarations outside); `RET` inserts one [`c-HELP`] |
 | `M-TAB` | Complete the reserved word or library name before point, or refine the template item at point [`COMPLETE`] |
 | `C-c /` | List the reserved words and library names that complete the name before point [`c-?`] |
 | `C-c ]` | Insert what closes the innermost open `(`, `[` or `{` [`c-END`] |

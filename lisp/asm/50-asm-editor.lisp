@@ -15,7 +15,7 @@
 ;;;;   RET C-j  end the line and open a correctly indented one
 ;;;;   M-;      align the line's comment, or start one      C-c C-f  format the region (the buffer without a mark)
 ;;;;   C-M-q    format the routine at point                 M-<tab>  complete an instruction name
-;;;;   C-c ?    describe the instruction at point (operands, stack effect)
+;;;;   C-c C-q  describe the instruction at point (operands, stack effect)
 ;;;;   C-c C-c  compile the region or routine at point      C-c C-b  compile the buffer        C-M-x  compile the routine
 ;;;;   C-c C-w  edit the assembler's diagnostics (then C-.) C-c C-a  show the assembly listing of the compiled routine
 ;;;;   C-c C-x  call the routine at point, asking for the arguments
@@ -192,7 +192,7 @@ STATE is NIL or :STRING (inside a string that began on an earlier line)."
 
 (defcmd asm-mode (ed arg)
   (set-buffer-mode (ed-buffer ed) 'asm-mode)
-  (ed-message* ed "Assembly mode: C-c C-c compiles the routine, C-c ? describes an instruction"))
+  (ed-message* ed "Assembly mode: C-c C-c compiles the routine, C-c C-q describes an instruction"))
 
 (defcmd asm-tab (ed arg)
   (with-b (b ed)
@@ -493,7 +493,7 @@ STATE is NIL or :STRING (inside a string that began on an earlier line)."
 
 (dolist (k '(("<tab>" asm-tab) ("<return>" asm-newline-and-indent) ("C-j" asm-newline-and-indent)
              ("M-;" asm-align-comment) ("C-c C-f" asm-format-region) ("C-M-q" asm-format-routine)
-             ("M-<tab>" asm-complete-mnemonic) ("C-c ?" asm-describe-instruction)
+             ("M-<tab>" asm-complete-mnemonic) ("C-c C-q" asm-describe-instruction)
              ("C-c C-c" compile-region) ("C-c C-b" compile-buffer) ("C-M-x" asm-compile-routine)
              ("C-c C-w" edit-compiler-warnings) ("C-c C-a" asm-disassemble-routine) ("C-c C-x" asm-run-routine)
              ("M-." asm-edit-definition)

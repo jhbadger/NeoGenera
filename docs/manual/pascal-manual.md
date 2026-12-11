@@ -241,7 +241,7 @@ The Genera Tool Kit's keys used the Symbolics keyboard; Pascal mode puts the sam
 | `LINE` | `C-j` | End the line, indent the next, and report a syntax error in the line just ended |
 | `TAB` | `TAB` | Indent the line (or the region) |
 | `END` | `C-c C-t` | Replace the keyword before the cursor by its template; elsewhere, the menu below |
-| `c-HELP` | `C-c ?` | A menu of the language constructs valid at the cursor; `RET` on one inserts its template |
+| `c-HELP` | `C-c C-q` | A menu of the language constructs valid at the cursor; `RET` on one inserts its template |
 | `COMPLETE` | `M-TAB` | Complete the reserved word or predeclared name before the cursor, or refine the template item at it |
 | `c-?` | `C-c /` | The predeclared identifiers that complete the name before the cursor |
 | `c-END` | `C-c ]` | Insert what closes the innermost open construct: `END`, `UNTIL`, `)` or `]` |

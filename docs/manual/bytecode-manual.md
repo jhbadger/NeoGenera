@@ -287,7 +287,7 @@ column 2, instructions in column 4, and the trailing comments line up in one col
 | `C-c C-f` | format the region, or the whole buffer when there is no region |
 | `C-M-q` | format the routine at point |
 | `M-<tab>` | complete an instruction name; with several candidates, list them |
-| `C-c ?` | describe the instruction at point: operands, stack effect, what it does |
+| `C-c C-q` | describe the instruction at point: operands, stack effect, what it does |
 | `C-c C-c` | assemble the region, or the routine at point |
 | `C-c C-b` | assemble the whole buffer (other forms in it are evaluated as they come) |
 | `C-M-x` | assemble the routine at point |

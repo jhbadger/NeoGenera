@@ -389,3 +389,19 @@
     (let* ((pos (screen-has wm "defun")) (cell (screen-cell (wm-screen wm) (car pos) (cdr pos))))
       (is-equal (syntax-face :builtin) (cadr cell))
       (is-equal +bold+ (cadddr cell)))))
+
+(deftest describe-bindings-lists-mode-and-global-keys
+  (multiple-value-bind (wm ed) (make-editor-wm)
+   (let ((b (ed-buffer ed)))
+    ;; plain buffer: global keys only
+    (ed-keys wm "C-c ?")
+    (is-equal "*Keys*" (buffer-name (ed-buffer ed)))
+    (is (%string-search "Global keys" (buffer-string (ed-buffer ed)) 0))
+    (is (%string-search "describe-bindings" (buffer-string (ed-buffer ed)) 0))
+    ;; a C buffer: its own keys come first
+    (ed-switch-to-buffer ed b)
+    (setf (buffer-mode b) 'c-mode)
+    (ed-keys wm "C-c ?")
+    (is (%string-search "mode keys" (buffer-string (ed-buffer ed)) 0))
+    (is (%string-search "c-construct-help" (buffer-string (ed-buffer ed)) 0))
+    (is (%string-search "C-c C-q" (buffer-string (ed-buffer ed)) 0)))))

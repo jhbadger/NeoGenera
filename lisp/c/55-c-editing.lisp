@@ -10,7 +10,7 @@
 ;;;;   C-c k  kill the statement on this line               C-c f C-c b  forward/backward over an expression
 ;;;;   C-c x C-c X  kill the expression after/before point  C-c t C-c T  kill the token after/before point
 ;;;;   C-c C-t  insert the template of the word before point [END], or a menu of the constructs valid here
-;;;;   C-c ?  the constructs valid at point [c-HELP]         M-TAB  complete [COMPLETE]   C-c /  list completions [c-?]
+;;;;   C-c C-q the constructs valid at point [c-HELP]         M-TAB  complete [COMPLETE]   C-c /  list completions [c-?]
 ;;;;   C-c ]  insert what closes the innermost open bracket [c-END]    C-M-n C-M-p  next/previous template item
 
 (in-package :cl)
@@ -496,7 +496,7 @@
              ("C-c f" c-forward-expression) ("C-c b" c-backward-expression)
              ("C-c x" c-kill-expression) ("C-c X" c-backward-kill-expression)
              ("C-c t" c-kill-token) ("C-c T" c-backward-kill-token)
-             ("C-c C-t" c-insert-template) ("C-c ?" c-construct-help) ("M-<tab>" c-complete)
+             ("C-c C-t" c-insert-template) ("C-c C-q" c-construct-help) ("M-<tab>" c-complete)
              ("C-c /" c-list-completions) ("C-c ]" c-close-construct)
              ("C-M-n" pascal-next-template-item) ("C-M-p" pascal-previous-template-item)))
   (define-key *c-mode-map* (car k) (cadr k)))

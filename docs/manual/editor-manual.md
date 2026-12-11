@@ -110,6 +110,7 @@ can run with `M-x`.
 | `C-x C-b`, `M-x edit-buffers` | the buffers as a list you act on, as in Genera: `RET` select, `s` flag to save, `k` flag to kill, `u` unflag, `~` say it is unmodified, `x` do what the flags say (killing a modified buffer asks first), `g` refresh, `q` leave |
 | `C-x d` | Dired, the directory editor: `n p` move, `RET` open, `d` flag, `u` unflag, `x` delete flagged, `R` rename, `+` new directory |
 | `M-x` | run any command by name, with completion |
+| `C-c ?`, `M-x describe-bindings` | a cheatsheet of the keys that work in this buffer: those of its mode first (Lisp, C, Pascal, ASM, ...), then the global ones, in the read-only buffer `*Keys*` (`C-x b` returns). In a notebook, `C-c ?` lists the notebook keys |
 
 ## Version control
 
@@ -201,7 +202,7 @@ Listener, and `C-c C-e` evaluates the region or the form at point as MDL. See [T
 
 Files ending in `.ngasm` are edited in ASM mode, an assembler-style mode for `defasm` bytecode routines: `TAB` puts labels,
 instructions and trailing comments in their columns, `RET` opens a correctly indented line, `M-<tab>` completes an instruction
-name, `C-c ?` describes the instruction at point, `C-c C-c` assembles the routine at point, and an error puts the cursor on the
+name, `C-c C-q` describes the instruction at point, `C-c C-c` assembles the routine at point, and an error puts the cursor on the
 offending instruction (`C-c C-w`, then `C-.`). `C-c C-a` shows the assembly listing of the compiled routine and `C-c C-x` calls
 it. See [The Bytecode Assembler](topic:bytecode-manual).
 

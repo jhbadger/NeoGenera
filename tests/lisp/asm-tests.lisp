@@ -783,7 +783,7 @@
 
 (defasm-test asm-mode-bindings
   (dolist (k '(("<tab>" asm-tab) ("<return>" asm-newline-and-indent) ("C-j" asm-newline-and-indent) ("M-;" asm-align-comment)
-               ("C-c C-f" asm-format-region) ("C-M-q" asm-format-routine) ("M-<tab>" asm-complete-mnemonic) ("C-c ?" asm-describe-instruction)
+               ("C-c C-f" asm-format-region) ("C-M-q" asm-format-routine) ("M-<tab>" asm-complete-mnemonic) ("C-c C-q" asm-describe-instruction)
                ("C-c C-c" compile-region) ("C-c C-b" compile-buffer) ("C-M-x" asm-compile-routine) ("C-c C-w" edit-compiler-warnings)
                ("C-c C-a" asm-disassemble-routine) ("C-c C-x" asm-run-routine) ("M-." asm-edit-definition)
                ("C-M-a" asm-beginning-of-routine) ("C-M-e" asm-end-of-routine)))

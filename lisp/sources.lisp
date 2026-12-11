@@ -63,6 +63,7 @@
     "lisp/editor/35-method-editing.lisp"
     "lisp/editor/36-buffers.lisp"
     "lisp/editor/37-compiler-warnings.lisp"
+    "lisp/editor/38-key-help.lisp"
     "lisp/ui/60-tools-ui.lisp"
     "lisp/ui/62-class-examiner-ui.lisp"
     "lisp/ui/64-metering-ui.lisp"

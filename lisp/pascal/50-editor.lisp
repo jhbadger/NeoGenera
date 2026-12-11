@@ -15,7 +15,7 @@
 ;;;;   C-M-k  kill statement forward      C-M-<backspace>  kill statement backward   C-c k  kill statement around
 ;;;;   C-c f C-c b  expression forward/back   C-c x  kill expression   C-c t C-c T  kill token forward/back
 ;;;;   C-c C-n C-c C-p  next/previous syntax error [c-sh-N c-sh-P]   C-j  newline, indent, check the line [LINE]
-;;;;   C-c C-t  template for the keyword before point [END]   C-c ?  constructs valid here [c-HELP]
+;;;;   C-c C-t  template for the keyword before point [END]   C-c C-q constructs valid here [c-HELP]
 ;;;;   M-<tab>  complete a reserved word, or refine the template item at point [COMPLETE]
 ;;;;   C-c /  predeclared identifiers completing the word [c-?]   C-c ]  close the open construct [c-END]
 ;;;;   C-M-n C-M-p  next/previous template item     SPC at a template item deletes it
@@ -1067,7 +1067,7 @@ being declared) :CONSTANT (true, false, nil and template items).  STATE is NIL, 
              ("C-c x" pascal-kill-expression) ("C-c X" pascal-backward-kill-expression)
              ("C-c t" pascal-kill-token) ("C-c T" pascal-backward-kill-token)
              ("C-c C-n" pascal-next-syntax-error) ("C-c C-p" pascal-previous-syntax-error)
-             ("C-c C-t" pascal-insert-template) ("C-c ?" pascal-construct-help) ("M-<tab>" pascal-complete)
+             ("C-c C-t" pascal-insert-template) ("C-c C-q" pascal-construct-help) ("M-<tab>" pascal-complete)
              ("C-c /" pascal-list-predeclared-completions) ("C-c ]" pascal-close-construct)
              ("C-M-n" pascal-next-template-item) ("C-M-p" pascal-previous-template-item)))
   (define-key *pascal-mode-map* (car k) (cadr k)))

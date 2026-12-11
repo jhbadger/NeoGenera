@@ -668,11 +668,11 @@ int g(void) { return 2; }")
 {
     
 }")
-    (buf-goto b 2 4) (ed-keys wm "C-c ?")
+    (buf-goto b 2 4) (ed-keys wm "C-c C-q")
     (is (member "for statement" (mapcar #'car (poss-entries (ed-possibilities ed))) :test #'string=))
     (ed-switch-to-buffer ed b)
     (buffer-set-text b "int x;
-") (buf-goto b 1 0) (ed-keys wm "C-c ?")
+") (buf-goto b 1 0) (ed-keys wm "C-c C-q")
     (is (member "function definition" (mapcar #'car (poss-entries (ed-possibilities ed))) :test #'string=))
     (ed-switch-to-buffer ed b)
     ;; completing reserved words and library names
