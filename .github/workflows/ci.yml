@@ -14,7 +14,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build kernel
         run: make kernel
       - name: C unit tests
@@ -33,7 +33,7 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: C unit tests under ASan+UBSan
         run: SAN=1 sh tests/c/run.sh
       - name: Whole Lisp suite, fuzzers included, under ASan and UBSan
@@ -44,21 +44,22 @@ jobs:
     # job finds it only when the stack happens to hold something that looks like a pointer.  Nightly and on demand.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # language-tests alone outgrew 120 min; hosted runners allow up to 360
+    timeout-minutes: ${{ matrix.file == 'language-tests' && 330 || 120 }}
     strategy:
       fail-fast: false
       matrix:
         file: [core-tests, compiler-tests, phase4-tests, language-tests, ansi-additions-tests, array-tests,
                mop-tests, package-tests, flavors-tests, process-tests, specialize-tests]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: ${{ matrix.file }} with a collection at every safe point
-        run: make stress-file FILE=${{ matrix.file }}
+        run: NG_TEST_PROGRESS=1 make stress-file FILE=${{ matrix.file }}
 
   reproducible:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Two clean builds in different directories are identical
         run: make repro-check
 
@@ -66,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Ten-minute soak
         run: NG_SOAK_SECONDS=600 make soak
       - name: Benchmarks (informational)
@@ -75,10 +76,10 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tarball and Debian package
         run: make dist deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: packages
           path: |

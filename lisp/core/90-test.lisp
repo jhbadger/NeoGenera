@@ -41,6 +41,10 @@
       (when (or (null names) (member (car entry) names))
         (setq ran (+ ran 1))
         (let ((*current-test* (car entry)))
+          ;; NG_TEST_PROGRESS=1: name each test as it starts, so a hung or slow run (gc-stress in CI) shows where
+          (when (getenv "NG_TEST_PROGRESS")
+            (format t "[~D] ~A~%" ran (car entry))
+            (finish-output))
           (handler-case (funcall (cdr entry))
             (error (e) (%check nil (list 'test-body (car entry)) (list :error e)))))))
     (dolist (f (reverse *test-failures*))
