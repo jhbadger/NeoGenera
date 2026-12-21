@@ -50,6 +50,10 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   into Lisp over memory laid out as a Z-machine's. Games written for ZILF and its library (built in) play in the Listener with
   `:Play ZIL Game`, including SAVE, RESTORE and UNDO. There is also an MDL evaluator, the `ZIL` package and a ZIL mode in the
   editor. See `:doc zil-manual` and `examples/22-zil.lisp`.
+* **The Game Boy Tool Kit.** Write Game Boy games in a small statically typed Lisp and turn them into cartridge ROMs for any emulator:
+  fixed-point numbers, tiles and maps drawn in the source, sprites, pools, sound, inline SM83 assembly, macros and tables computed by
+  Lisp while the game is built. See `:doc gameboy-manual`, `examples/23-gameboy.lisp` and the game `examples/gameboy/bricks.lisp`.
+  The guide [Writing Game Boy Games in NeoGenera](docs/gameboy-book/Writing-Game-Boy-Games.epub) starts with a tutorial and covers action, puzzle and RPG design.
 * **The Wolfram Language reader.** The symbolic mathematics in Wolfram notation (`Integrate[x^2, x]`, `Solve[...]`, `DSolve[...]`), with assignments, definitions with patterns, pure
   functions, `Table` and the list functions, and `Plot`, `ListPlot` and `Plot3D`; `:wl` in the Listener and `wolfram` cells in notebooks. See `:doc wolfram-manual`.
 * **Statice.** The Symbolics object database: entity types and typed attributes, persistent storage (snapshot plus log, crash safe),

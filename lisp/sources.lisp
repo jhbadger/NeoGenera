@@ -241,4 +241,10 @@
     "lisp/epub/00-ep-book.lisp"
     "lisp/epub/05-ep-render.lisp"
     "lisp/epub/10-ep-image.lisp"
-    "lisp/epub/20-ep-window.lisp"))
+    "lisp/epub/20-ep-window.lisp"
+    "lisp/gameboy/00-gb-assembler.lisp"
+    "lisp/gameboy/10-gb-program.lisp"
+    "lisp/gameboy/20-gb-analyze.lisp"
+    "lisp/gameboy/25-gb-generate.lisp"
+    "lisp/gameboy/30-gb-build.lisp"
+    "lisp/gameboy/40-gb-library.lisp"))

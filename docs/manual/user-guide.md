@@ -114,5 +114,6 @@ the selected function. See [Developer Tools](topic:tools-manual).
   and its library, MDL at the Listener, and ZIL mode in the editor.
 * [Joshua](topic:joshua-manual) for building expert systems: predications and a database, forward and backward rules, questions,
   logic variables and unification, and a truth maintenance system that explains and retracts beliefs.
+* [The Game Boy Tool Kit](topic:gameboy-manual) for writing Game Boy games in a typed Lisp and turning them into ROM files
 * [The Bytecode Assembler](topic:bytecode-manual) for writing functions as raw virtual-machine instructions (`defasm`), the
   verifier that checks them, listing compiled code as assembly, and ASM mode in the editor.

@@ -311,14 +311,40 @@ NOTINLINE to the policy."
       (when (and (eq (car s) 'type) (memq (caddr s) vars) (parse-type (cadr s))) (setq acc (cons s acc))))
     (if acc (list (cons 'declare (nreverse acc))) nil)))
 
-(defun expand-lambda-list (ll body &optional specs)
+(defun %constant-default-p (def)
+  "Does the default form DEF of a parameter refer to no variable, so that it does not matter which ones are visible?"
+  (cond ((null def) t)
+        ((symbolp def) (%constant-p def))
+        ((consp def) (eq (car def) 'quote))
+        (t t)))
+
+(defun expand-lambda-list (ll body &optional specs specials)
   ;; Returns (values params nreq nopt restp wrapped-body).  Optional/keyword/aux
   ;; processing is expressed as source forms around BODY.  SPECS: the body's declarations (normalised); the types
   ;; of optional, keyword and auxiliary variables are applied by binding them again (optional) or declaring them.
+  ;; SPECIALS: the variables the body declares special.
+  ;;
+  ;; Parameters are bound one at a time from left to right: a default form sees the parameters before its own and, for the
+  ;; names of its own and later ones, the variables outside.  The function's arguments all arrive at once, so a parameter that
+  ;; a default form must not see yet arrives in a fresh variable (a SLOT) and gets its name after that form.  So does a
+  ;; special variable, which is bound dynamically in its turn.
   (multiple-value-bind (req opt rest keys aux allow) (lambda-list-parts ll)
-    (let* ((restsym (or rest (and keys (gensym "REST"))))
-           (params (append req (mapcar (lambda (o) (if (consp o) (car o) o)) opt)
-                           (if restsym (list restsym) nil)))
+    (let* ((hide nil)                              ; true from the first optional whose default is not constant
+           (slot (lambda (v)
+                   (if (or hide (and (symbolp v) v (not (%constant-p v)) (or (%special-p v) (memq v specials)))) (gensym (symbol-name v)) v)))
+           (req-slots (mapcar slot req))
+           (opt-slots (mapcar (lambda (o)
+                                (unless (or hide (atom o) (%constant-default-p (cadr o))) (setq hide t))
+                                (funcall slot (if (consp o) (car o) o)))
+                              opt))
+           (restsym (if rest (funcall slot rest) (and keys (gensym "REST"))))
+           (params (append req-slots opt-slots (if restsym (list restsym) nil)))
+           (rebind (lambda (var form inner)        ; INNER with VAR bound to FORM, as a list of forms
+                     (list (list* 'let (list (list var form))
+                                  (append (if (or (%special-p var) (memq var specials))
+                                              (list (list 'declare (list 'special var)))
+                                              (type-decls-for specs (list var)))
+                                          inner)))))
            (inner body))
       (multiple-value-bind (specials plain) (split-declarations body)
         (declare (ignore plain))
@@ -355,18 +381,26 @@ NOTINLINE to the policy."
                                                        keys))
                                   allow)
                             inner)))
+        (when (and rest (not (eq rest restsym))) (setq inner (funcall rebind rest restsym inner)))
         ;; optionals, outermost-first wrapping order = reverse
-        (dolist (o (reverse opt))
-          (let* ((var (if (consp o) (car o) o))
+        (do ((os (reverse opt) (cdr os)) (slots (reverse opt-slots) (cdr slots))) ((null os))
+          (let* ((o (car os)) (var (if (consp o) (car o) o)) (arg (car slots))
                  (def (if (consp o) (cadr o) nil))
                  (svar (if (consp o) (caddr o) nil))
                  (fix (list 'when (list '%unsupplied-p var) (list 'setq var def))))
-            (when (type-decls-for specs (list var))      ; a typed optional: a fresh, typed binding once defaulted
-              (setq inner (list (list* 'let (list (list var var)) (append (type-decls-for specs (list var)) inner)))))
-            (setq inner
-                  (if svar
-                      (list (list* 'let (list (list svar (list 'not (list '%unsupplied-p var)))) fix inner))
-                      (list (cons 'progn (cons fix inner)))))))
+            (if (eq var arg)
+                (progn
+                  (when (type-decls-for specs (list var))      ; a typed optional: a fresh, typed binding once defaulted
+                    (setq inner (list (list* 'let (list (list var var)) (append (type-decls-for specs (list var)) inner)))))
+                  (setq inner
+                        (if svar
+                            (list (list* 'let (list (list svar (list 'not (list '%unsupplied-p var)))) fix inner))
+                            (list (cons 'progn (cons fix inner))))))
+                (progn
+                  (when svar (setq inner (list (list* 'let (list (list svar (list 'not (list '%unsupplied-p arg)))) inner))))
+                  (setq inner (funcall rebind var (list 'if (list '%unsupplied-p arg) def arg) inner))))))
+        (do ((vars (reverse req) (cdr vars)) (slots (reverse req-slots) (cdr slots))) ((null vars))
+          (unless (eq (car vars) (car slots)) (setq inner (funcall rebind (car vars) (car slots) inner))))
         (when (and specials (null inner)) nil))
       (values params (length req) (length opt) (if restsym t nil) inner))))
 
@@ -377,38 +411,14 @@ NOTINLINE to the policy."
         ((symbolp x) (if (symbol-package x) t nil))
         (t (or (numberp x) (stringp x) (characterp x)))))
 
-(defun %special-params (ll specials)
-  ;; LL with each required, optional and rest variable that is special replaced by a fresh variable:
-  ;; (values new-ll ((special-var fresh-var) ...))
-  (let ((pairs nil) (mode :req))
-    (flet ((fresh (v) (if (and (symbolp v) v (not (%constant-p v)) (or (%special-p v) (memq v specials)))
-                          (let ((g (gensym (symbol-name v)))) (push (list v g) pairs) g)
-                          v)))
-      (values (mapcar (lambda (x)
-                        (cond ((member x '(&optional &rest &body &key &aux &allow-other-keys))
-                               (setq mode (case x (&optional :opt) ((&rest &body) :rest) (t :other))) x)
-                              ((eq mode :req) (fresh x))
-                              ((eq mode :rest) (fresh x))
-                              ((and (eq mode :opt) (consp x)) (cons (fresh (car x)) (cdr x)))
-                              ((eq mode :opt) (fresh x))
-                              (t x)))
-                      ll)
-              (nreverse pairs)))))
-
 (defun an-lambda (name ll body env)
   (let* ((lam (make-clam name *lam*)))
     (multiple-value-bind (specs forms) (parse-declarations body)
      (let ((specials (decl-specials specs)))
       (when specials                       ; keep special declarations visible to the body (as LOCALLY would)
         (setq forms (list (list* 'locally (list 'declare (cons 'special specials)) forms))))
-      ;; a required, optional or rest parameter that is a special variable is bound dynamically: the function takes
-      ;; the argument in a fresh variable and binds the special one to it around the body
-      (multiple-value-bind (new-ll pairs) (%special-params ll specials)
-        (when pairs
-          (setq ll new-ll
-                forms (list (list* 'let pairs (list 'declare (cons 'special (mapcar #'car pairs))) forms)))))
       (setf (clam-policy lam) (parse-policy-delta specs))
-    (multiple-value-bind (params nreq nopt restp wrapped) (expand-lambda-list ll forms specs)
+    (multiple-value-bind (params nreq nopt restp wrapped) (expand-lambda-list ll forms specs specials)
       (let* ((*lam* lam) (env2 (copy-aenv env)) (cvars nil) (i 0))
         (dolist (p params)
           (let ((v (make-cvar p lam)))

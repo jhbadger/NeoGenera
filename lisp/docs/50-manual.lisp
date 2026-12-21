@@ -66,6 +66,8 @@
 (import-markdown :joshua-manual "docs/manual/joshua-manual.md" :category :manual
                  :keywords (joshua expert-system rules forward-chaining backward-chaining predications tms ltms truth-maintenance unification questions))
 
+(import-markdown :gameboy-manual "docs/manual/gameboy-manual.md" :category :manual
+                 :keywords (game-boy gameboy gb rom cartridge emulator sm83 assembler sprites tiles games defgame write-rom compiler))
 (import-markdown :bytecode-manual "docs/manual/bytecode-manual.md" :category :manual
                  :keywords (bytecode assembler assembly defasm vm instructions verifier asm-mode disassemble stack-machine))
 

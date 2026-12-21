@@ -1,0 +1,380 @@
+;;;; gameboy-tests.lisp -- the Game Boy Tool Kit: the assembler, the header, the compiler's errors, and compiled code run on a small
+;;;; SM83 interpreter (only for these tests: it has no picture and no timing) and compared with the same arithmetic done by Lisp.
+
+(in-package :gb-user)
+
+;;; ---- a processor to run ROMs on --------------------------------------------------------------------------------------------------
+
+(defstruct (cpu (:constructor %cpu (mem))) mem (pc #x100) (sp #xFFFE) (a 1) (b 0) (c 0) (d 0) (e 0) (h 0) (l 0) (z nil) (n nil) (hf nil) (cy nil) (ime nil) (steps 0))
+
+(defun cpu-rd (m a)
+  (let ((a (logand a #xFFFF)))
+    (case a
+      (#xFF44 144)                                         ; always in vertical blank
+      (#xFF00 #xFF)                                        ; no buttons
+      (t (aref (cpu-mem m) a)))))
+(defun cpu-wr (m a v)
+  (let ((a (logand a #xFFFF)))
+    (cond ((< a #x8000) (error "Write to ROM at ~X" a))
+          ((= a #xFF46) (dotimes (i 160) (setf (aref (cpu-mem m) (+ #xFE00 i)) (aref (cpu-mem m) (+ (* v 256) i)))))
+          (t (setf (aref (cpu-mem m) a) (logand v 255))))))
+(defun cpu-fetch (m) (prog1 (cpu-rd m (cpu-pc m)) (setf (cpu-pc m) (logand (+ (cpu-pc m) 1) #xFFFF))))
+(defun cpu-fetch16 (m) (let ((lo (cpu-fetch m))) (+ lo (* 256 (cpu-fetch m)))))
+(defun cpu-hl (m) (+ (* 256 (cpu-h m)) (cpu-l m)))
+(defun cpu-get (m i)
+  (ecase i (0 (cpu-b m)) (1 (cpu-c m)) (2 (cpu-d m)) (3 (cpu-e m)) (4 (cpu-h m)) (5 (cpu-l m)) (6 (cpu-rd m (cpu-hl m))) (7 (cpu-a m))))
+(defun cpu-put (m i v)
+  (let ((v (logand v 255)))
+    (ecase i (0 (setf (cpu-b m) v)) (1 (setf (cpu-c m) v)) (2 (setf (cpu-d m) v)) (3 (setf (cpu-e m) v)) (4 (setf (cpu-h m) v))
+      (5 (setf (cpu-l m) v)) (6 (cpu-wr m (cpu-hl m) v)) (7 (setf (cpu-a m) v)))))
+(defun cpu-get16 (m i) (if (= i 3) (cpu-sp m) (+ (* 256 (cpu-get m (* 2 i))) (cpu-get m (+ 1 (* 2 i))))))
+(defun cpu-put16 (m i v)
+  (let ((v (logand v #xFFFF))) (if (= i 3) (setf (cpu-sp m) v) (progn (cpu-put m (* 2 i) (ash v -8)) (cpu-put m (+ 1 (* 2 i)) v)))))
+(defun cpu-push (m v) (setf (cpu-sp m) (logand (- (cpu-sp m) 2) #xFFFF)) (cpu-wr m (cpu-sp m) (logand v 255)) (cpu-wr m (+ 1 (cpu-sp m)) (ash v -8)))
+(defun cpu-pop (m) (prog1 (+ (cpu-rd m (cpu-sp m)) (* 256 (cpu-rd m (+ 1 (cpu-sp m))))) (setf (cpu-sp m) (logand (+ 2 (cpu-sp m)) #xFFFF))))
+(defun cpu-cond (m i) (ecase i (0 (not (cpu-z m))) (1 (cpu-z m)) (2 (not (cpu-cy m))) (3 (cpu-cy m))))
+(defun cpu-flags (m z n h c) (setf (cpu-z m) z (cpu-n m) n (cpu-hf m) h (cpu-cy m) c))
+
+(defun cpu-alu (m op v)
+  (let* ((a (cpu-a m)) (k (if (and (cpu-cy m) (member op '(1 3))) 1 0)))
+    (ecase op
+      ((0 1) (let ((r (+ a v k))) (cpu-flags m (= 0 (logand r 255)) nil (> (+ (logand a 15) (logand v 15) k) 15) (> r 255)) (setf (cpu-a m) (logand r 255))))
+      ((2 3 7) (let ((r (- a v k))) (cpu-flags m (= 0 (logand r 255)) t (< (- (logand a 15) (logand v 15) k) 0) (< r 0))
+                 (unless (= op 7) (setf (cpu-a m) (logand r 255)))))
+      (4 (setf (cpu-a m) (logand a v)) (cpu-flags m (= 0 (cpu-a m)) nil t nil))
+      (5 (setf (cpu-a m) (logxor a v)) (cpu-flags m (= 0 (cpu-a m)) nil nil nil))
+      (6 (setf (cpu-a m) (logior a v)) (cpu-flags m (= 0 (cpu-a m)) nil nil nil)))))
+
+(defun cpu-rotate (m op v)
+  "RLC RRC RL RR SLA SRA SWAP SRL of V, setting the flags."
+  (let* ((c (if (cpu-cy m) 1 0)) (top (ash v -7)) (low (logand v 1))
+         (r (logand 255 (ecase op (0 (+ (* 2 v) top)) (1 (+ (ash v -1) (* 128 low))) (2 (+ (* 2 v) c)) (3 (+ (ash v -1) (* 128 c)))
+                          (4 (* 2 v)) (5 (+ (ash v -1) (logand v 128))) (6 (+ (* 16 (logand v 15)) (ash v -4))) (7 (ash v -1))))))
+    (cpu-flags m (= r 0) nil nil (= 1 (case op ((0 2 4) top) (6 0) (t low))))
+    r))
+
+(defun cpu-step (m)
+  (let* ((op (cpu-fetch m)) (x (ash op -6)) (y (logand 7 (ash op -3))) (z (logand op 7)) (p (ash y -1)) (odd (= 1 (logand y 1))))
+    (flet ((bad () (error "Illegal instruction ~X at ~X" op (- (cpu-pc m) 1)))
+           (relative () (let ((d (cpu-fetch m))) (logand #xFFFF (+ (cpu-pc m) (if (> d 127) (- d 256) d))))))
+      (ecase x
+        (0 (ecase z
+             (0 (cond ((= y 0)) ((= y 3) (setf (cpu-pc m) (relative))) ((>= y 4) (let ((to (relative))) (when (cpu-cond m (- y 4)) (setf (cpu-pc m) to))))
+                      ((= y 1) (let ((a (cpu-fetch16 m))) (cpu-wr m a (logand (cpu-sp m) 255)) (cpu-wr m (+ a 1) (ash (cpu-sp m) -8)))) (t (bad))))
+             (1 (if odd
+                    (let* ((v (cpu-get16 m p)) (hl (cpu-hl m)) (r (+ hl v)))
+                      (cpu-flags m (cpu-z m) nil (> (+ (logand hl #xFFF) (logand v #xFFF)) #xFFF) (> r #xFFFF)) (cpu-put16 m 2 r))
+                    (cpu-put16 m p (cpu-fetch16 m))))
+             (2 (let ((a (if (< p 2) (cpu-get16 m p) (cpu-hl m))))
+                  (if odd (setf (cpu-a m) (cpu-rd m a)) (cpu-wr m a (cpu-a m)))
+                  (when (>= p 2) (cpu-put16 m 2 (if (= p 2) (+ a 1) (- a 1))))))
+             (3 (cpu-put16 m p (+ (cpu-get16 m p) (if odd -1 1))))
+             (4 (let ((r (logand 255 (+ (cpu-get m y) 1)))) (cpu-put m y r) (cpu-flags m (= r 0) nil (= 0 (logand r 15)) (cpu-cy m))))
+             (5 (let ((r (logand 255 (- (cpu-get m y) 1)))) (cpu-put m y r) (cpu-flags m (= r 0) t (= 15 (logand r 15)) (cpu-cy m))))
+             (6 (cpu-put m y (cpu-fetch m)))
+             (7 (cond ((< y 4) (setf (cpu-a m) (cpu-rotate m y (cpu-a m)) (cpu-z m) nil))
+                      ((= y 5) (setf (cpu-a m) (logxor 255 (cpu-a m)) (cpu-n m) t (cpu-hf m) t))
+                      ((= y 6) (cpu-flags m (cpu-z m) nil nil t))
+                      ((= y 7) (cpu-flags m (cpu-z m) nil nil (not (cpu-cy m))))
+                      (t (bad))))))
+        (1 (if (= op #x76)
+               (when (cpu-ime m) (setf (cpu-ime m) nil) (cpu-push m (cpu-pc m)) (setf (cpu-pc m) #x40))      ; HALT: straight to the next vblank
+               (cpu-put m y (cpu-get m z))))
+        (2 (cpu-alu m y (cpu-get m z)))
+        (3 (ecase z
+             (0 (cond ((< y 4) (when (cpu-cond m y) (setf (cpu-pc m) (cpu-pop m))))
+                      ((= y 4) (cpu-wr m (+ #xFF00 (cpu-fetch m)) (cpu-a m)))
+                      ((= y 6) (setf (cpu-a m) (cpu-rd m (+ #xFF00 (cpu-fetch m)))))
+                      (t (bad))))
+             (1 (cond ((not odd) (let ((v (cpu-pop m)))
+                                   (if (= p 3)
+                                       (progn (setf (cpu-a m) (ash v -8)) (cpu-flags m (logbitp 7 v) (logbitp 6 v) (logbitp 5 v) (logbitp 4 v)))
+                                       (cpu-put16 m p v))))
+                      ((= p 0) (setf (cpu-pc m) (cpu-pop m)))
+                      ((= p 1) (setf (cpu-pc m) (cpu-pop m) (cpu-ime m) t))
+                      ((= p 2) (setf (cpu-pc m) (cpu-hl m)))
+                      (t (setf (cpu-sp m) (cpu-hl m)))))
+             (2 (cond ((< y 4) (let ((a (cpu-fetch16 m))) (when (cpu-cond m y) (setf (cpu-pc m) a))))
+                      ((= y 4) (cpu-wr m (+ #xFF00 (cpu-c m)) (cpu-a m)))
+                      ((= y 5) (cpu-wr m (cpu-fetch16 m) (cpu-a m)))
+                      ((= y 6) (setf (cpu-a m) (cpu-rd m (+ #xFF00 (cpu-c m)))))
+                      (t (setf (cpu-a m) (cpu-rd m (cpu-fetch16 m))))))
+             (3 (case y (0 (setf (cpu-pc m) (cpu-fetch16 m)))
+                  (1 (let* ((op (cpu-fetch m)) (x (ash op -6)) (y (logand 7 (ash op -3))) (z (logand op 7)) (v (cpu-get m z)))
+                       (ecase x (0 (cpu-put m z (cpu-rotate m y v)))
+                         (1 (cpu-flags m (not (logbitp y v)) nil t (cpu-cy m)))
+                         (2 (cpu-put m z (logandc2 v (ash 1 y))))
+                         (3 (cpu-put m z (logior v (ash 1 y)))))))
+                  (6 (setf (cpu-ime m) nil)) (7 (setf (cpu-ime m) t)) (t (bad))))
+             (4 (if (< y 4) (let ((a (cpu-fetch16 m))) (when (cpu-cond m y) (cpu-push m (cpu-pc m)) (setf (cpu-pc m) a))) (bad)))
+             (5 (cond ((not odd) (cpu-push m (if (= p 3) (+ (* 256 (cpu-a m)) (if (cpu-z m) 128 0) (if (cpu-n m) 64 0) (if (cpu-hf m) 32 0) (if (cpu-cy m) 16 0)) (cpu-get16 m p))))
+                      ((= p 0) (let ((a (cpu-fetch16 m))) (cpu-push m (cpu-pc m)) (setf (cpu-pc m) a)))
+                      (t (bad))))
+             (6 (cpu-alu m y (cpu-fetch m)))
+             (7 (cpu-push m (cpu-pc m)) (setf (cpu-pc m) (* y 8)))))))))
+
+(defun rom-symbol (rom name) (cdr (assoc name (gameboy::%rom-symbols rom) :test #'string=)))
+
+(defun run-rom (rom &optional (limit 3000000))
+  "Run ROM until MAIN returns; the processor."
+  (let* ((mem (make-array 65536 :initial-element #xA5)) (m (%cpu mem)) (stop (rom-symbol rom "stop")))
+    (replace mem (gameboy::%rom-bytes rom))
+    (loop repeat limit
+          do (when (= (cpu-pc m) stop) (return-from run-rom m))
+             (cpu-step m))
+    (error "MAIN did not return")))
+
+(defun rom-peek (m rom name &optional (offset 0)) (cpu-rd m (+ (rom-symbol rom name) offset)))
+(defun rom-peek16 (m rom name &optional (offset 0)) (+ (rom-peek m rom name offset) (* 256 (rom-peek m rom name (+ offset 1)))))
+
+(defmacro with-test-game (&body definitions)
+  "Build the game made by DEFINITIONS; returns the ROM."
+  `(let ((gameboy::*game* nil)) (defgame test) ,@definitions (build-rom)))
+
+(defmacro result-of (type form &rest definitions)
+  "The value FORM, of TYPE, has in a game with DEFINITIONS, as an unsigned number."
+  `(let* ((rom (with-test-game (defram result ,type) ,@definitions (defroutine main () (setf result ,form)))) (m (run-rom rom)))
+     ,(if (member (symbol-name type) '("U8" "I8" "BOOL") :test #'string=) '(rom-peek m rom "RESULT") '(rom-peek16 m rom "RESULT"))))
+
+(defmacro message-of (&body definitions)
+  "The message of the error building the game made by DEFINITIONS gives."
+  `(handler-case (progn (with-test-game ,@definitions) nil) (gb-error (e) (princ-to-string e))))
+(defun has (part text) (and text (search part text) t))
+
+;;; ---- the assembler ---------------------------------------------------------------------------------------------------------------
+
+(defun asm-bytes (&rest instructions)
+  (let ((gameboy::*%symbols* (make-hash-table :test 'equal)) (gameboy::*%frames* (make-hash-table)) (rom (make-array 1024 :initial-element 0)))
+    (coerce (subseq rom 0 (values (gameboy::%link (gameboy::%norm instructions) 0 1024 rom))) 'list)))
+
+(deftest gameboy-assembler-encodings
+  (is-equal '(#x00 #x76 #xF3 #xFB #xC9 #xD9) (asm-bytes '(nop) '(halt) '(di) '(ei) '(ret) '(reti)))
+  (is-equal '(#x78 #x46 #x70 #x3E 5 #x36 7) (asm-bytes '(ld a b) '(ld b (hl)) '(ld (hl) b) '(ld a 5) '(ld (hl) 7)))
+  (is-equal '(#x01 #x34 #x12 #x31 0 #xE0 #xF9) (asm-bytes '(ld bc #x1234) '(ld sp #xE000) '(ld sp hl)))
+  (is-equal '(#x2A #x32 #x0A #x12 #xF2 #xE2) (asm-bytes '(ld a (hl+)) '(ld (hl-) a) '(ld a (bc)) '(ld (de) a) '(ld a (c)) '(ld (c) a)))
+  (is-equal '(#xF0 #x44 #xEA 0 #xC0 #xFA 0 #xC0) (asm-bytes '(ld a (mem #xFF44)) '(ld (mem #xC000) a) '(ld a (mem #xC000))))
+  (is-equal '(#x80 #xCE 1 #x96 #x9F #xE6 15 #xA9 #xB6 #xFE 9) (asm-bytes '(add a b) '(adc 1) '(sub (hl)) '(sbc a) '(and 15) '(xor c) '(or (hl)) '(cp 9)))
+  (is-equal '(#x34 #x3D #x13 #x2B #x09 #xF5 #xE1) (asm-bytes '(inc (hl)) '(dec a) '(inc de) '(dec hl) '(add hl bc) '(push af) '(pop hl)))
+  (is-equal '(#xCB #x37 #xCB #x3C #xCB #x7E #xCB #x81 #xCB #xC7) (asm-bytes '(swap a) '(srl h) '(bit 7 (hl)) '(res 0 c) '(set 0 a)))
+  (is-equal '(#xC3 0 1 #xDA 0 1 #xE9 #xCD 0 1 #xC8 #xFF) (asm-bytes '(jp #x100) '(jp c #x100) '(jp (hl)) '(call #x100) '(ret z) '(rst #x38)))
+  (is-equal '(#x18 #xFE) (asm-bytes '(:label "x") '(jr "x")))
+  (is (handler-case (progn (asm-bytes '(ld b (bc))) nil) (gb-error () t)))
+  (is (handler-case (progn (asm-bytes '(ld a 300)) nil) (gb-error () t))))
+
+(deftest gameboy-jumps-grow-when-they-must
+  (flet ((jump (gap) (apply #'asm-bytes (append '((:jmp nil "far")) (loop repeat gap collect '(nop)) '((:label "far"))))))
+    (is-equal '(#x18 127) (subseq (jump 127) 0 2))
+    (is-equal '(#xC3 131 0) (subseq (jump 128) 0 3))))
+
+(deftest gameboy-header
+  (let* ((rom (gameboy::%rom-bytes (with-test-game (defroutine main ()))))
+         (x 0) (sum 0))
+    (is-equal 32768 (length rom))
+    (is-equal '(0 #xC3 #x50 1 #xCE #xED) (coerce (subseq rom #x100 #x106) 'list))
+    (is-equal "TEST" (map 'string #'code-char (subseq rom #x134 #x138)))
+    (loop for i from #x134 to #x14C do (setq x (logand (- x (aref rom i) 1) 255)))
+    (is-equal x (aref rom #x14D))
+    (dotimes (i 32768) (unless (<= #x14E i #x14F) (incf sum (aref rom i))))
+    (is-equal (logand sum #xFFFF) (+ (* 256 (aref rom #x14E)) (aref rom #x14F)))))
+
+;;; ---- the language ----------------------------------------------------------------------------------------------------------------
+
+(deftest gameboy-arithmetic-and-types
+  (is-equal 44 (result-of u8 (+ x 100) (defram x u8 200)))
+  (is-equal 300 (result-of u16 (+ (u16 x) 100) (defram x u8 200)))
+  (is-equal 65535 (result-of i16 (+ x w) (defram x i8 -3) (defram w i16 2)))
+  (is-equal 98 (result-of u16 (+ w d) (defram w u16 100) (defram d i8 -2)))
+  (is-equal (* 256 21) (result-of ufix (+ p v 1/2) (defram p ufix 20) (defram v fix 0.5)))
+  (is-equal 384 (result-of fix (* a b) (defram a fix -1.5) (defram b fix -1)))
+  (is-equal (- 65536 384) (result-of fix (* a -3) (defram a fix 0.5)))
+  (is-equal 250 (result-of i8 (int f) (defram f fix -5.5)))
+  (is-equal 42 (result-of u8 (if (and (> x 3) (not (= x 9)) (or (< x 2) (<= x 5))) 42 7) (defram x u8 5)))
+  (is-equal 1 (result-of bool (< x -1) (defram x i8 -2)))
+  (is-equal 3 (result-of u8 (u8 (abs x)) (defram x i8 -3))))
+
+(deftest gameboy-loops-and-exits
+  (is-equal 45 (result-of u8 (let ((s 0)) (dotimes (i 10) (incf s i)) s)))
+  (is-equal 256 (result-of u16 (let ((s u16 0)) (dotimes (i 256) (incf s)) s)))
+  (is-equal 0 (result-of u16 (let ((s u16 0)) (dotimes (i n) (incf s)) s) (defram n u8 0)))
+  (is-equal 300 (result-of u16 (let ((s u16 0)) (dotimes (i 300) (incf s)) s)))
+  (is-equal 7 (result-of u8 (let ((i 0)) (loop (when (= i 7) (return)) (incf i)) i)))
+  ;; an exit from the middle of an expression that has saved something on the stack
+  (is-equal 9 (result-of u8 (f 3) (defram a (array u8 4) '(1 2 3 4))
+                (defroutine f ((x u8)) (:returns u8) (+ (aref a (g x)) (if (= x 3) (return-from f 9) (g 1))))
+                (defroutine g ((x u8)) (:returns u8) x)))
+  (is-equal 30 (result-of u8 (case x (1 10) ((2 3) 30) (t 50)) (defram x u8 3)))
+  (is-equal 50 (result-of u8 (case (+ x 5) (1 10) ((2 3) 30) (t 50)) (defram x u8 3))))
+
+(deftest gameboy-calls-keep-their-arguments
+  ;; the inner calls use the memory the outer call's arguments go to
+  (is-equal 1 (result-of u8 (sub3 (sub3 9 2 1) (sub3 4 1 1) (sub3 5 2 0)) (defroutine sub3 ((a u8) (b u8) (c u8)) (:returns u8) (- a b c))))
+  (is-equal 1234 (result-of u16 (second-of (second-of 5 7) (second-of 9 1234)) (defroutine second-of ((a u16) (b u16)) (:returns u16) b))))
+
+(deftest gameboy-tables-arrays-and-macros
+  (is-equal 60 (result-of u8 (aref squares-of i) (defram i u8 3) (defdata squares-of u8 (loop for i below 5 collect (+ (* i i 6) 6)))))
+  (is-equal 1000 (result-of u16 (aref m j 1) (defram j u8 1) (defdata m (array u16 2 2) '((1 2) (3 1000)))))
+  (is-equal 77 (result-of u16 (progn (setf (aref a i) 70) (incf (aref a i) 7) (aref a 2)) (defram i u8 2) (defram a (array u16 4))))
+  (is-equal 12 (result-of u8 (twice (+ x 1)) (defram x u8 5) (defgbmacro twice (f) `(+ ,f ,f))))
+  (is-equal 5 (result-of u8 (length five) (defdata five u8 (list 1 2 3 4 5)))))
+
+(deftest gameboy-pools
+  (is-equal 25 (result-of u8 (let ((s 0))
+                               (spawn ball :x 10 :dx 1) (spawn ball :x 20) (spawn ball :x 15)
+                               (despawn ball 0)
+                               (do-pool (i ball) (incf s (int (ball-x i))))
+                               (when (= (spawn ball :x 1) 0) (when (= (spawn ball) 255) (decf s 10)))
+                               s)
+                 (defpool ball 3 (x ufix) (dx fix)))))
+
+(deftest gameboy-library
+  (let* ((rom (with-test-game (deftiles brick "########" "#......#" "#......#" "#......#" "#......#" "#......#" "#......#" "########")
+                (defmap room ((#\# brick) (#\. 0)) "#.#" ".#.")
+                (defroutine main ()
+                  (print-at 2 1 "HI") (print-number 5 1 407 5) (draw-map room 0 4)
+                  (put-sprite 3 20 30 brick +flip-x+)
+                  (wait-frame) (wait-frame))))
+         (m (run-rom rom)))
+    (flet ((bytes (a n) (loop for i below n collect (cpu-rd m (+ a i)))))
+      (is-equal '(72 73 0 48 48 52 48 55) (bytes #x9822 8))
+      (is-equal '(128 0 128) (bytes #x9880 3))
+      (is-equal '(0 128 0) (bytes #x98A0 3))
+      (is-equal '(46 28 128 #x20) (bytes #xFE0C 4))
+      (is-equal '(255 255 129 129) (bytes #x8800 4))
+      (is-equal 0 (rom-peek m rom "%QUEUED")))))
+
+(deftest gameboy-unused-routines-are-left-out
+  (let ((rom (with-test-game (defroutine used ()) (defroutine unused () (no-such-thing)) (defroutine main () (used)))))
+    (is (rom-symbol rom "USED"))
+    (is (not (rom-symbol rom "UNUSED")))
+    (is (not (rom-symbol rom "PRINT-AT")))))
+
+(deftest gameboy-frames-do-not-overlap
+  (let* ((rom (with-test-game (defram out (array u8 3))
+                (defroutine main () (let ((x 1)) (setf (aref out 0) (outer 5) (aref out 1) x)))
+                (defroutine outer ((a u8)) (:returns u8) (let ((k 7)) (inner 100) (+ a k)))
+                (defroutine inner ((b u8)) (let ((q (+ b 1))) (setf (aref out 2) q)))))
+         (m (run-rom rom)))
+    (is-equal '(12 1 101) (loop for i below 3 collect (rom-peek m rom "OUT" i)))))
+
+(deftest gameboy-errors-say-what-to-do
+  (is (has "MAIN" (message-of (defram x u8))))
+  (is (has "fixed places: F calls G calls F" (message-of (defroutine main () (f)) (defroutine f () (g)) (defroutine g () (f)))))
+  (is (has "convert it with (u8" (message-of (defram w u16) (defram b u8) (defroutine main () (setf b w)))))
+  (is (has "In MAIN" (message-of (defroutine main () (setf nothing 1)))))
+  (is (has "0 is not false" (message-of (defram b u8) (defroutine main () (when b (setf b 1))))))
+  (is (has "does not fit" (message-of (defram b u8) (defroutine main () (setf b 256)))))
+  (is (has "using (u16" (message-of (defram b u8) (defroutine main () (poke (+ #x9C00 b) 1)))))
+  (is (has "In (say \"Hi You\"): Too long" (message-of (defgbmacro say (text) (error "Too long")) (defroutine main () (if t (say "Hi You"))))))
+  (is (has "2 arguments, not 1" (message-of (defroutine f ((a u8) (b u8))) (defroutine main () (f 1)))))
+  (is (has "outside" (message-of (defram a (array u8 4)) (defroutine main () (setf (aref a 4) 1)))))
+  (is (has "in the ROM" (message-of (defdata a u8 '(1 2)) (defroutine main () (setf (aref a 1) 1)))))
+  (is (has "too big" (message-of (defdata big u8 (make-list 33000 :initial-element 1)) (defroutine main ()))))
+  (is (has "run-time library" (message-of (defroutine print-at ()) (defroutine main ()))))
+  (is (has "both by MAIN and by an interrupt" (message-of (defroutine main () (f 1)) (defroutine f ((x u8))) (defroutine tick () (:interrupt :vblank) (f 2))))))
+
+(deftest gameboy-tiles-from-a-picture
+  (let ((image (make-image 8 8 (rgb 255 255 255))) (file "build/gameboy-test.png"))
+    (image-fill-rect image 0 0 2 8 (rgb 0 0 0))
+    (image-fill-rect image 2 0 1 8 (rgb 100 100 100))
+    (write-png-file file image)
+    (let ((gameboy::*game* nil))
+      (defgame test)
+      (eval `(deftiles picture (:png ,file)))
+      (is-equal '(#xC0 #xE0 #xC0 #xE0) (subseq (car (gameboy::%game-tiles gameboy::*game*)) 0 4)))
+    (delete-file file)))
+
+(deftest gameboy-written-files-and-listing
+  (let* ((file "build/gameboy-test.gb") (rom (with-test-game (defram speed u8) (defroutine main () (setf speed 3)))) (sym "build/gameboy-test.sym"))
+    (is (has "bytes of code" (with-output-to-string (*standard-output*) (write-rom file :rom rom))))
+    (with-open-file (i file :direction :input) (is-equal 32768 (file-length i)))
+    (is (with-open-file (i sym :direction :input) (loop for l = (read-line i nil) while l thereis (has " SPEED" l))))
+    (is (has "ld [SPEED], a" (with-output-to-string (s) (rom-listing rom 'main s))))
+    (delete-file file) (delete-file sym)))
+
+(deftest gameboy-manual
+  (is (find-document :gameboy-manual)))
+
+;;; ---- random expressions ----------------------------------------------------------------------------------------------------------
+;;; Each expression is made twice, for the Game Boy and for Lisp, where WRAP does what the type's size does.
+
+(defun wrap (ty n)
+  (let* ((bits (if (member ty '(u8 i8)) 8 16)) (r (logand n (- (ash 1 bits) 1))))
+    (if (and (member ty '(i8 i16 fix)) (logbitp (- bits 1) r)) (- r (ash 1 bits)) r)))
+
+(defvar *seed* 1)
+(defun rnd (n) (setq *seed* (mod (+ (* *seed* 1103515245) 12345) 2147483648)) (mod (ash *seed* -8) n))
+(defun pick (l) (nth (rnd (length l)) l))
+(defun random-value (ty) (wrap ty (if (= (rnd 3) 0) (pick '(0 1 2 -1 127 128 129 255 256 257 32767 32768 32769 65535)) (rnd 65536))))
+(defun literal (ty v) (if (member ty '(fix ufix)) (/ v 256) v))
+
+(defparameter *types* '(u8 i8 u16 i16 fix ufix))
+(defun var-name (ty kind) (intern (format nil "~A-~A" ty kind)))
+
+(defun random-expression (ty depth vars)
+  "An expression of type TY and the Lisp form with the same value (fixed-point numbers as integers)."
+  (flet ((sub (&optional other) (multiple-value-list (random-expression (or other ty) (- depth 1) vars))))
+    (if (or (= depth 0) (= (rnd 8) 0))
+        (let ((v (random-value ty)))
+          (case (rnd 5)
+            (0 (values (list (var-name ty 'id) (literal ty v)) v))
+            (1 (values (list ty (literal ty v)) v))
+            (2 (values (list 'aref (var-name ty 'table) 'one) (cdr (assoc (var-name ty 'table) vars))))
+            (t (let ((n (var-name ty (pick '(local global))))) (values n (cdr (assoc n vars)))))))
+        (let ((fix (member ty '(fix ufix))) (bits (if (member ty '(u8 i8)) 8 16)))
+          (case (rnd 11)
+            ((0 1 2) (let ((op (pick '(+ - logand logior logxor))) (a (sub)) (b (sub)))
+                       (values (list op (car a) (car b)) `(wrap ',ty (,op ,(cadr a) ,(cadr b))))))
+            (3 (let ((a (sub)) (b (sub)))
+                 (values (list '* (car a) (car b)) `(wrap ',ty ,(if fix `(truncate (* ,(cadr a) ,(cadr b)) 256) `(* ,(cadr a) ,(cadr b)))))))
+            (4 (let ((k (- (rnd (* 2 bits)) bits)) (a (sub))) (values (list 'ash (car a) k) `(wrap ',ty (ash ,(cadr a) ,k)))))
+            (5 (let ((a (sub)) (n (sub 'u8)) (left (= (rnd 2) 0)))
+                 (values (list 'ash (car a) (if left `(logand ,(car n) 7) `(- (logand ,(car n) 7))))
+                         `(wrap ',ty (ash ,(cadr a) ,(if left `(logand ,(cadr n) 7) `(- (logand ,(cadr n) 7))))))))
+            ((6 7) (let* ((cty (pick *types*)) (op (pick '(= /= < > <= >=))) (c (sub cty)) (d (if (= (rnd 3) 0) (let ((v (random-value cty))) (list (literal cty v) v)) (sub cty))) (a (sub)) (b (sub)))
+                     (values `(if (,op ,(car c) ,(car d)) ,(car a) ,(car b)) `(if (,op ,(cadr c) ,(cadr d)) ,(cadr a) ,(cadr b)))))
+            (8 (let* ((from (pick *types*)) (a (sub from)) (from-fix (member from '(fix ufix))))
+                 (values (list ty (car a)) `(wrap ',ty ,(cond ((eq (and fix t) (and from-fix t)) (cadr a)) (fix `(* 256 ,(cadr a))) (t `(ash ,(cadr a) -8)))))))
+            (9 (if fix (sub-values (sub))
+                   (let ((op (pick '(truncate rem))) (a (sub)) (b (sub)))
+                     (values `(,op ,(car a) (logior ,(car b) 1)) `(wrap ',ty (,op ,(cadr a) (logior ,(cadr b) 1)))))))
+            (t (let ((op (pick '(min max))) (a (sub)) (b (sub))) (values (list op (car a) (car b)) (list op (cadr a) (cadr b))))))))))
+(defun sub-values (l) (values (car l) (cadr l)))
+
+(defun random-game (seed count)
+  "Define a game that computes COUNT random expressions into OUT; returns the Lisp forms and the source, for reports."
+  (setq *seed* seed)
+  (eval '(defgame random :font nil))
+  (let ((vars nil) (lets nil) (forms nil))
+    (eval `(defram out (array u16 ,count)))
+    (eval '(defram one u8 1))
+    (dolist (ty *types*)
+      (let ((g (random-value ty)) (l (random-value ty)) (e (random-value ty)))
+        (setq vars (list* (cons (var-name ty 'global) g) (cons (var-name ty 'local) l) (cons (var-name ty 'table) e) vars))
+        (push (list (var-name ty 'local) ty (literal ty l)) lets)
+        (eval `(defram ,(var-name ty 'global) ,ty ,(literal ty g)))
+        (eval `(defram ,(var-name ty 'table) (array ,ty 3) ',(list (literal ty 1) (literal ty e) 0)))
+        (eval `(defroutine ,(var-name ty 'id) ((x ,ty)) (:returns ,ty) (let ((y x)) y)))))
+    (dotimes (i count)
+      (let ((ty (pick *types*)))
+        (multiple-value-bind (gb lisp) (random-expression ty (+ 1 (rnd 3)) vars)
+          (let ((raw (if (member ty '(fix ufix)) `(raw ,gb) gb)))
+            (eval `(defroutine ,(intern (format nil "T~D" i)) () (let ,lets (setf (aref out ,i) (u16 ,raw)))))
+            (push (list i lisp gb) forms)))))
+    (eval `(defroutine main () ,@(loop for i below count collect (list (intern (format nil "T~D" i))))))
+    (nreverse forms)))
+
+(defun random-game-differences (seed count)
+  (let* ((gameboy::*game* nil) (*package* (find-package "GB-USER")) (forms (random-game seed count)) (rom (build-rom)) (m (run-rom rom)))
+    (loop for (i lisp gb) in forms
+          for want = (logand 65535 (eval lisp)) for got = (rom-peek16 m rom "OUT" (* 2 i))
+          unless (= want got) collect (list :seed seed :number i :form gb :lisp want :game-boy got))))
+
+(deftest gameboy-random-expressions-agree-with-lisp
+  (dolist (seed '(1 2 3 4)) (is-equal nil (random-game-differences seed 50))))
+
+(deftest gameboy-example-games-build
+  ;; every game of the guide "Writing Game Boy Games in NeoGenera", and each step of its tutorial
+  (dolist (name '("bricks" "stars" "patrol" "hopper" "crates" "ember"
+                  "tutorial/step1" "tutorial/step2" "tutorial/step3" "tutorial/step4" "tutorial/step5"))
+    (load (format nil "examples/gameboy/~A.lisp" name))
+    (is (= 32768 (length (gameboy::%rom-bytes (build-rom)))))))

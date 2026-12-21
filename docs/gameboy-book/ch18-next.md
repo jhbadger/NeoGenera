@@ -1,0 +1,52 @@
+# Part VI: Afterwards {.unnumbered}
+
+# 18. Your Own Game
+
+*In this chapter: a way to begin, what to do when you reach the limits, and how to let others play.*
+
+## A way to begin
+
+Don't start with an empty file. Start with the game in this book that is closest to your idea, and change it until it is yours.
+
+1. **Write the sentence.** "You are a lighthouse keeper and guide ships with a beam."
+2. **Make the verb**, with squares for pictures. One evening. If it isn't a little bit fun already, change the verb, not the pictures.
+3. **Add losing, winning and starting again.** Now it is a game. Give it to somebody.
+4. **Make three levels**, or three minutes: something easy, something new, something hard. Three are enough to show whether there are twenty in it.
+5. **Draw, and make noises.** It is tempting to do this first. It's more fun later, when you know what will stay.
+6. **Take something out.** There is always something.
+
+## Pictures from elsewhere
+
+If you'd rather draw with a paint program than with `#` and `.`, `deftiles` reads PNG files:
+
+```lisp
+(deftiles hero (:png "hero.png"))
+```
+
+The brightest pixels become the lightest shade. The width and the height must be multiples of eight, and the drawing should have only four greys.
+
+## The limits you may meet
+
+**The tiles run out** (128). Look for tiles that are the same, or the same when flipped. If a title picture and the game don't need to be there at the same time, `set-byte` can replace tiles while the screen is off, but you will have to work out the addresses yourself.
+
+**The time runs out.** Not everything has to happen in each frame. Let half of the enemies think in even frames and the other half in odd ones; nobody will see it. Replace multiplications by tables. For the innermost piece of a slow routine there is `defcode`, which takes assembly language.
+
+**The room runs out** (32 KB). Larger cartridges switch *banks* of memory in and out, and the Tool Kit doesn't do that yet. Before you wish for it, look at what takes up the room. It is nearly always maps, and maps can be packed: a row that says *twelve times grass* takes two bytes.
+
+**The game should be remembered.** Without a battery there is an older way, the password. Pack what matters into a few bytes, show them as letters, and let the player type them in. In Ember that would be the experience, the gold, the potions and eight yes-or-no answers.
+
+**Music.** `play-tone` and `play-noise` are for effects. The console can play three notes at the same time and noise. A simple player is a table of notes and a countdown, called once in each frame, and that is a good project. The sound registers have their usual names, `rnr11` and so on, and `:doc gameboy-manual` lists what the language gives you.
+
+## Letting others play
+
+The `.gb` file is all there is. It runs in an emulator on nearly anything with a screen, including telephones. With a *flash cartridge*, a cartridge whose contents you can write yourself, it should also run on a real Game Boy.
+
+> **Gotcha** "Should." The games in this book have been tested on two accurate emulators, but not on the console itself. Its screen is slower than yours, too, and smears whatever moves fast. If you make a game for the real thing, try it there early, and in bad light.
+
+Put your name on the title screen. Say what you used and whose work you built on. If you show the game to somebody, remember Chapter 9: hand it over, and say nothing.
+
+## One last thing
+
+The people who made games for this console in 1989 had the same screen, the same two buttons, and often the same 32 kilobytes. They did not have an environment in which a level can be solved before it is played, or a thousand battles fought between two sips of tea. What they had was the question that you have now too: *what does the player do, and why is it fun?*
+
+Press START.

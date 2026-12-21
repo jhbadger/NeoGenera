@@ -39,6 +39,29 @@
     (is-equal '(3 6) (funcall f 3)))
   (signals-error (funcall (compile nil '(lambda (a b) a)) 1)))
 
+;; Parameters are bound one at a time: a default form sees the parameters before its own, and outer variables otherwise.
+(deftest lambda-list-defaults-see-only-earlier-parameters
+  (is-equal 5 (%compile-eval '(let ((x 5)) (funcall (lambda (&optional (x x)) x)))))
+  (is-equal 6 (%compile-eval '(let ((x 5)) (flet ((f (&optional (x (+ x 1))) x)) (f)))))
+  (is-equal 7 (%compile-eval '(let ((x 5)) (funcall (lambda (&optional (x x)) x) 7))))
+  (is-equal nil (%compile-eval '(let ((x 5)) (funcall (lambda (&optional (x x)) x) nil))))
+  (is-equal '(5 1) (%compile-eval '(let ((b 5)) (funcall (lambda (&optional (a b) (b 1)) (list a b))))))
+  (is-equal '(5 5) (%compile-eval '(let ((b 5)) (funcall (lambda (&optional (a b) (b a)) (list a b))))))
+  (is-equal '(5 nil) (%compile-eval '(let ((r 5)) (funcall (lambda (&optional (a r) &rest r) (list a r))))))
+  (is-equal '(1 (2 3)) (%compile-eval '(let ((r 5)) (funcall (lambda (&optional (a r) &rest r) (list a r)) 1 2 3))))
+  (is-equal '(5 nil) (%compile-eval '(let ((p 5)) (funcall (lambda (&optional (a p p)) (list a p))))))
+  (is-equal '(8 t) (%compile-eval '(let ((p 5)) (funcall (lambda (&optional (a p p)) (list a p)) 8))))
+  (is-equal '(7 t) (%compile-eval '(funcall (lambda (&optional (a 1 ap) (b ap)) (list a b)) 7)))
+  (is-equal 5 (%compile-eval '(let ((x 5)) (funcall (funcall (lambda (&optional (x (lambda () x))) x))))))
+  (is-equal 5 (%compile-eval '(let ((x 5)) (macrolet ((m () 'x)) (funcall (lambda (&optional (x (m))) x))))))
+  (is-equal 6 (%compile-eval '(let ((x 5)) (funcall (lambda (&optional (x x)) (declare (fixnum x)) (+ x 1))))))
+  (is-equal '(5 5 1) (%compile-eval '(let ((a 5)) (funcall (lambda (&optional (x a) &key (y a) &aux (a 1)) (list x y a))))))
+  ;; a special variable is bound before the defaults after it are evaluated
+  (is-equal '(3 3 3) (%compile-eval '(funcall (lambda (*ct-special* &optional (y *ct-special*) (z (ct-read-special))) (list y z (ct-read-special))) 3)))
+  (is-equal '(4 4) (%compile-eval '(funcall (lambda (&optional (*ct-special* 4) (y (ct-read-special))) (list y (ct-read-special))))))
+  (is-equal '(3 3) (%compile-eval '(funcall (lambda (*ct-special* &key (y (ct-read-special)) &aux (z (ct-read-special))) (list y z)) 3)))
+  (is-equal '(:global :global) (%compile-eval '(list (funcall (lambda (&optional (*ct-special* *ct-special*)) (ct-read-special))) (ct-read-special)))))
+
 (deftest closures
   (let ((counter (%compile-eval '(let ((n 0)) (lambda () (setq n (+ n 1)) n)))))
     (is-equal '(1 2 3) (list (funcall counter) (funcall counter) (funcall counter))))
