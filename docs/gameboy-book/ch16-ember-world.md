@@ -12,7 +12,7 @@ Most of what a game like this needs is symmetrical: trees, people from the front
 
 {{ember.lisp mirrored-tiles slime-picture}}
 
-That is an ordinary Lisp macro. `deftiles` receives whole rows and doesn't know the difference. Half the drawing, half the mistakes, and the slime is perfectly round.
+That is an ordinary Lisp macro. `deftiles` receives whole rows and doesn't know the difference. Half the drawing, half the mistakes, and the slime is perfectly round. (The Tile Designer can do the same while you draw: `m` turns on its mirror.)
 
 ## A language for the ground
 

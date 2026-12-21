@@ -56,6 +56,42 @@ A game can define 128 tiles. They are loaded before `main` starts, pictures wide
 
 Lisp code that computes a table can ask for the value of a constant or the number of a tile with `(game-constant 'name)`.
 
+## The Tile Designer
+
+`:Design Tiles` opens a window for drawing tiles; so does `F9 A`. A name and a size can follow, as in `:Design Tiles hero 16x16`. From Lisp it is
+`(gb:design-tiles 'hero 16 16)`. In the editor, `C-c C-t` with the cursor in a `deftiles` form opens that drawing.
+
+The size can be any multiple of 8 each way. **Size** offers 8x8, 8x16, 16x8, 16x16, 24x24 and 32x32, and *Other...* asks for another, such as `24x40`.
+A drawing keeps its top left corner when its size changes. One that is larger than the window scrolls. Lines mark the borders of the 8x8 tiles, and the
+drawing is also shown in small, repeated when there is room, which shows whether a background tile joins up with itself.
+
+With the mouse, the left button draws, the right one erases and the middle one takes the shade under it. Lines and boxes are dragged. The buttons
+have these keys:
+
+| Key | Action |
+|---|---|
+| arrows, Space | move the cursor; use the tool there (a line or box takes a Space at each end, Escape gives it up) |
+| `d` | pen down: the arrow keys draw as they move |
+| `0` `1` `2` `3`, `i` | choose the shade; take the shade under the cursor |
+| `x` | erase the pixel under the cursor |
+| `p` `l` `b` `f` | pen, line, box, fill |
+| `m` | mirror: everything drawn also appears on the other side (left-right, top-bottom, both, off) |
+| `h` `v` `t` | flip left-right, flip top-bottom, turn a quarter to the right |
+| Shift and arrows | shift the drawing; what leaves on one side comes in on the other |
+| `u` `r` `c` | undo, redo, clear |
+| `s` `n` `g` | size, name, tile borders on or off |
+| `o` | open other tiles, from the source in the editor or from the game being built |
+| `w` | write to the editor |
+| `y` | copy the `deftiles` form, for `C-y` in the editor or another program |
+| `a` | add to the game being built |
+| `q` | close; asks for a second `q` if the drawing has changes that were not written or copied |
+
+*Write to editor* replaces the `deftiles` form of the same name in the game's source, or adds one if there is none. If the number of rows is unchanged,
+comments in the form stay. It is one change to undo in the editor, and the file is only written when you save it there.
+
+*Add to game* changes the game in memory and not its source, so that the next `write-rom` or `play-rom` shows the drawing. Tiles that
+are defined again with the same number of tiles keep their numbers. This also goes for a `deftiles` form evaluated again in the editor.
+
 ## Types
 
 | Type | Values |

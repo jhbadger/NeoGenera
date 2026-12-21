@@ -84,6 +84,7 @@
 (load "tests/lisp/ansi-additions-tests.lisp")
 (load "tests/lisp/epub-tests.lisp")
 (load "tests/lisp/gameboy-tests.lisp")
+(load "tests/lisp/gameboy-designer-tests.lisp")
 (in-package :cl)
 (let ((ok (run-tests)))
   (exit (if ok 0 1)))

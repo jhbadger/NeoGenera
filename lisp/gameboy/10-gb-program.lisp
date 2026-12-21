@@ -12,6 +12,7 @@
   (order nil)                ; objects in reverse order of definition
   (tiles nil)                ; byte lists of the tiles loaded at the start, in reverse
   (next-tile 128)
+  (pictures nil)             ; (name first-tile width height) for each DEFTILES
   (library nil))             ; names the run-time library defines
 
 (defstruct (%object (:constructor %make-object)) name type dims rom value label address)
@@ -157,16 +158,39 @@
 
 (defun %define-tiles (name rows)
   (let* ((g (%the-game))
-         (tiles (if (eq (car rows) :png)
-                    (%tiles-from-image (read-png-file (cadr rows)))
-                    (let ((w (length (car rows))))
+         (image (and (eq (car rows) :png) (read-png-file (cadr rows))))
+         (width (if image (image-width image) (length (car rows)))) (height (if image (image-height image) (length rows)))
+         (key (%key name)) (old (assoc key (%game-pictures g)))
+         (tiles (if image
+                    (%tiles-from-image image)
+                    (let ((w width))
                       (dolist (r rows) (unless (= (length r) w) (%fail "The rows of the tiles ~A have different lengths" name)))
                       (%tiles-from-pixels w (length rows) (lambda (x y) (%pixel-value (char (nth y rows) x)))))))
-         (first (%game-next-tile g)))
+         ;; defined again with as many tiles, it keeps its numbers, so trying out a drawing does not use up the 128
+         (again (and old (= (length tiles) (floor (* (caddr old) (cadddr old)) 64))))
+         (first (if again (cadr old) (%game-next-tile g))))
     (when (> (+ first (length tiles)) 256) (%fail "Too many tiles: ~A does not fit in the 128 a game can define" name))
-    (setf (%game-next-tile g) (+ first (length tiles)))
-    (dolist (tile tiles) (push tile (%game-tiles g)))
-    (%define-const name first)))
+    (%define-const name first)
+    (if again
+        (let ((all (%game-tiles g)))            ; the last tile comes first
+          (loop for tile in tiles for n from first
+                do (setf (nth (- (%game-next-tile g) 1 n) all) tile)))
+        (progn (setf (%game-next-tile g) (+ first (length tiles)))
+               (dolist (tile tiles) (push tile (%game-tiles g)))))
+    (setf (%game-pictures g) (cons (list key first width height) (remove old (%game-pictures g))))
+    name))
+
+(defun %tile-rows (name)
+  "The tiles NAME of the current game as the strings that would draw them."
+  (destructuring-bind (key first width height) (or (assoc (%key name) (%game-pictures (%the-game))) (%fail "This game has no tiles ~A" name))
+    (declare (ignore key))
+    (let ((tiles (coerce (reverse (%game-tiles (%the-game))) 'vector)) (across (floor width 8)))
+      (loop for y below height
+            collect (let ((row (make-string width)))
+                      (dotimes (x width row)
+                        (let* ((tile (aref tiles (+ (- first 128) (* across (floor y 8)) (floor x 8)))) (line (mod y 8)) (bit (- 7 (mod x 8)))
+                               (lo (nth (* 2 line) tile)) (hi (nth (+ 1 (* 2 line)) tile)))
+                          (setf (char row x) (char ".-+#" (+ (logand 1 (ash lo (- bit))) (* 2 (logand 1 (ash hi (- bit))))))))))))))
 
 (defun %define-map (name legend rows)
   "A map drawn with characters: LEGEND is a list of (character tile), a tile being a number or a constant."

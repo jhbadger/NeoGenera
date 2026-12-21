@@ -20,6 +20,12 @@ The console never draws a pixel. It draws *tiles*: pictures of 8 by 8 pixels in 
 
 The four shades are written `.` `-` `+` `#`, from lightest to darkest. `star` becomes a number: the place of the tile among the ones your game has. A picture that is wider or higher is cut into tiles for you, left to right and then top to bottom, and the name is the number of the first.
 
+You don't have to type the rows. Put the cursor in the form and press `C-c C-t`, and the drawing opens in the *Tile Designer*:
+
+![The Tile Designer, with the star in large and, on the right, as a pattern](images/designer.png)
+
+The left mouse button draws and the right one erases; `0` to `3` choose the shade. From the keyboard, the arrows move and Space draws. `w` writes the drawing back into your source. `:Design Tiles hero 16x16` starts a new one, and **Size** changes the size of any drawing: 8x8, 8x16, 16x16, or whatever multiple of eight you like. `:doc gameboy-manual` lists the other keys.
+
 You have 128 tiles of your own, and another set that is used for the font. Tiles 32 to 126 are the letters, by their character codes, which is why printing a word on this console is nothing but placing tiles.
 
 Tiles reach the screen in two ways.
@@ -79,6 +85,6 @@ There are no lists, no closures, no garbage collector in the finished game, and 
 
 ### Exercises
 
-1. Draw a tile of your own initial. Which is harder, making it recognisable or making it look good?
+1. Draw a tile of your own initial, in the Tile Designer or by typing. Which is harder, making it recognisable or making it look good?
 2. How many tiles does a full-screen picture need, if no two parts are alike? How many do you have?
 3. A `u8` holds 250. What does it hold after `(incf x 10)`?

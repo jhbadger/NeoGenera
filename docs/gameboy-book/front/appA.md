@@ -10,7 +10,7 @@ The complete reference is `:doc gameboy-manual`.
 | `(defconst name value)` | a constant, computed by Lisp |
 | `(defram name type value)` | a variable |
 | `(defdata name type value)` | a table in the cartridge, computed by Lisp |
-| `(deftiles name rows...)` or `(deftiles name (:png "file"))` | tiles |
+| `(deftiles name rows...)` or `(deftiles name (:png "file"))` | tiles; `C-c C-t` or `:Design Tiles` draws them in a window |
 | `(defmap name ((#\# tile)...) rows...)` | a map of tiles |
 | `(defroutine name ((x u8)...) (:returns type) body...)` | a routine |
 | `(defpool name count (field type)...)` | a pool |

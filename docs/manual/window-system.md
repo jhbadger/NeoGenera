@@ -10,7 +10,7 @@ colour themes and a Genera-style status line.
 | F6 or Meta-o | next window |
 | F7 or Meta-t | re-tile: horizontal, vertical, main and stack, grid |
 | F8 | next colour theme: classic, green, amber, mono |
-| F9, then a letter | **select** an activity, like Genera's SELECT key: `L` Listener, `E` Editor, `P` Peek, `F` Files, `D` Documentation, `I` Inspector, `S` Settings |
+| F9, then a letter | **select** an activity, like Genera's SELECT key: `L` Listener, `E` Editor, `P` Peek, `F` Files, `D` Documentation, `I` Inspector, `S` Settings, `A` Game Boy tile art |
 | F10 | quit: asks first (and mentions modified buffers and background processes); F10 again or `y` quits, any other key cancels |
 | F11 | **copy/paste**: show the focused window alone and give the mouse to the terminal, to select and copy its text; any key returns |
 

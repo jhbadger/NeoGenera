@@ -17,7 +17,7 @@ Don't start with an empty file. Start with the game in this book that is closest
 
 ## Pictures from elsewhere
 
-If you'd rather draw with a paint program than with `#` and `.`, `deftiles` reads PNG files:
+If you'd rather draw with a paint program than with the Tile Designer, `deftiles` reads PNG files:
 
 ```lisp
 (deftiles hero (:png "hero.png"))

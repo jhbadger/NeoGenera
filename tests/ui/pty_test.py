@@ -281,6 +281,24 @@ def games_session():
     check("Space drops the piece and scores", s.wait_for("Score  ") and not s.term.has("Score  0 "))
     check("F10 quits while a game runs", clean_exit(quit_session(s)))
 
+def designer_session():
+    """The Game Boy Tile Designer: opened by its command and by F9 A, drawn in with real mouse reports."""
+    s = Session(30, 100)
+    s.wait_for("CL-USER>")
+    s.send(":Design Tiles hero 16x16\r")
+    check(":Design Tiles NAME SIZE opens a designer", s.wait_for("16x16: 4 tiles") and s.term.has("hero"))
+    r, c = s.locate("[]")                                        # the cursor, on the pixel 0, 0
+    s.send("\x1b[<0;%d;%dM" % (c + 1, r + 1) + "\x1b[<32;%d;%dM" % (c + 7, r + 4) + "\x1b[<0;%d;%dm" % (c + 7, r + 4))
+    s.pump(0.5)
+    check("dragging the mouse draws and moves the cursor", s.locate("[]") == (r + 3, c + 6) and s.term.has("hero *"))
+    s.send("y"); s.pump(0.3)
+    check("copying the design marks it as kept", s.term.has("Copied") and not s.term.has("hero *"))
+    s.send("q"); s.pump(0.3)
+    check("q closes the designer", not s.term.has("16x16: 4 tiles"))
+    s.send("\x1b[20~"); s.pump(0.3); s.send("a")
+    check("F9 A opens an empty 8x8 design", s.wait_for("8x8: 1 tile"))
+    check("F10 quits from the designer", clean_exit(quit_session(s)))
+
 def paste_session():
     """Bracketed paste and F11 (give the mouse to the terminal for its own copy and paste)."""
     s = Session(30, 100)
@@ -427,6 +445,7 @@ def main():
     paste_session()
     demo_session()
     games_session()
+    designer_session()
     print("\n%d failure(s)" % len(failures))
     if failures:
         print("--- final screen ---"); print(final_screen)
