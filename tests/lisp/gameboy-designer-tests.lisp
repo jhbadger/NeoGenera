@@ -50,6 +50,19 @@
     (dotimes (i 12) (%td-keys wm "<right>" "<down>"))
     (is-equal '(7 7) (list (td-cx w) (td-cy w)))))
 
+(deftest tile-designer-space-clears-a-drawn-pixel
+  (multiple-value-bind (wm w) (%td-setup)
+    (%td-keys wm "SPC") (is-equal 3 (td-pixel w 0 0))
+    (%td-keys wm "SPC") (is-equal 0 (td-pixel w 0 0))
+    (%td-keys wm "u") (is-equal 3 (td-pixel w 0 0))
+    (%td-keys wm "1" "SPC") (is-equal 0 (td-pixel w 0 0))       ; whatever its shade
+    (%td-keys wm "SPC") (is-equal 1 (td-pixel w 0 0))
+    (%td-keys wm "c" "m" "SPC") (is-equal 2 (%td-count w 1))    ; and its mirror image
+    (%td-keys wm "SPC") (is-equal 64 (%td-count w 0))
+    ;; the mouse still draws over a drawn pixel, and so does a fill
+    (%td-keys wm "m" "m" "m" "3") (%td-mouse wm w 0 '(2 2)) (%td-mouse wm w 0 '(2 2)) (is-equal 3 (td-pixel w 2 2))
+    (%td-keys wm "f" "2" "SPC") (is-equal 2 (td-pixel w 2 2))))
+
 (deftest tile-designer-draws-with-the-mouse
   (multiple-value-bind (wm w) (%td-setup)
     ;; a fast drag leaves no gaps, and is one step of undo
@@ -218,7 +231,7 @@
   (multiple-value-bind (wm w) (%td-setup)
     (%td-keys wm "SPC" "q") (is (member w (wm-windows wm))) (is (search "Close again" (wm-message wm)))
     (is (search "changed tiles" (window-quit-warning w)))
-    (%td-keys wm "SPC" "q") (is (member w (wm-windows wm)))            ; a change since: asks again
+    (%td-keys wm "<right>" "SPC" "q") (is (member w (wm-windows wm)))  ; a change since: asks again
     (%td-keys wm "q") (is (not (member w (wm-windows wm)))))
   (multiple-value-bind (wm w) (%td-setup)
     (%td-keys wm "SPC" "y") (is (not (td-modified-p w))) (is (search "(deftiles tiles" (current-kill 0)))

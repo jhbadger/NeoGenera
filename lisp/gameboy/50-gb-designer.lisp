@@ -345,9 +345,9 @@ at the end.  Returns :REPLACED or :ADDED."
 ;;; ---- drawing with the tools --------------------------------------------------------------------------------------------------------
 
 (defun td-use-tool (w x y shade)
-  "Use the tool at X, Y, as the space bar does: a line or a box takes two uses."
+  "Use the tool at X, Y, as the space bar does: the pen clears a pixel that is already drawn; a line or a box takes two uses."
   (case (td-tool w)
-    (:pen (td-checkpoint w) (td-set w x y shade))
+    (:pen (td-checkpoint w) (td-set w x y (if (zerop (td-pixel w x y)) shade 0)))
     (:fill (td-checkpoint w) (td-fill w x y shade))
     (t (if (td-anchor w)
            (let ((points (%td-shape w x y)))

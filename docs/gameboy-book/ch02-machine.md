@@ -24,7 +24,7 @@ You don't have to type the rows. Put the cursor in the form and press `C-c C-t`,
 
 ![The Tile Designer, with the star in large and, on the right, as a pattern](images/designer.png)
 
-The left mouse button draws and the right one erases; `0` to `3` choose the shade. From the keyboard, the arrows move and Space draws. `w` writes the drawing back into your source. `:Design Tiles hero 16x16` starts a new one, and **Size** changes the size of any drawing: 8x8, 8x16, 16x16, or whatever multiple of eight you like. `:doc gameboy-manual` lists the other keys.
+The left mouse button draws and the right one erases; `0` to `3` choose the shade. From the keyboard, the arrows move and Space draws, or clears a pixel that is already there. `w` writes the drawing back into your source. `:Design Tiles hero 16x16` starts a new one, and **Size** changes the size of any drawing: 8x8, 8x16, 16x16, or whatever multiple of eight you like. `:doc gameboy-manual` lists the other keys.
 
 You have 128 tiles of your own, and another set that is used for the font. Tiles 32 to 126 are the letters, by their character codes, which is why printing a word on this console is nothing but placing tiles.
 

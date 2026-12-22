@@ -70,7 +70,7 @@ have these keys:
 
 | Key | Action |
 |---|---|
-| arrows, Space | move the cursor; use the tool there (a line or box takes a Space at each end, Escape gives it up) |
+| arrows, Space | move the cursor; use the tool there. The pen draws, or clears a pixel that is already drawn; a line or box takes a Space at each end, and Escape gives it up |
 | `d` | pen down: the arrow keys draw as they move |
 | `0` `1` `2` `3`, `i` | choose the shade; take the shade under the cursor |
 | `x` | erase the pixel under the cursor |
