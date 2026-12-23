@@ -35,6 +35,15 @@ The brightest pixels become the lightest shade. The width and the height must be
 
 **The game should be remembered.** Write `defsave` instead of `defram` for the variables that matter, `(save-game)` where the player rests, and `(load-game)` at the start. In Ember that would be the experience, the gold, the potions and eight yes-or-no answers. It is an evening's work, and a good first change to make to somebody else's game.
 
+**It should be in colour.** The Game Boy Color of 1998 plays the old cartridges and has colours for new ones. Write `(defgame name :color t)`, define a few palettes and give them to your tiles, and nothing else in the game has to change:
+
+```lisp
+(defpalette leaves "#D0F090" "#80C848" "#308838" "#104020")
+(deftiles hedge (:palette leaves) ".-++-++-" ...)
+```
+
+The same cartridge still runs on the old console, in greys. So design it in greys first: if you can't tell the lantern that is lit from the one that isn't without colour, neither can some of your players with it. `examples/gameboy/lanterns.lisp` is a small game to take apart, and `:doc gameboy-manual` has the rest.
+
 **Music.** `play-tone` and `play-noise` are for effects. The console can play three notes at the same time and noise. A simple player is a table of notes and a countdown, called once in each frame, and that is a good project. The sound registers have their usual names, `rnr11` and so on, and `:doc gameboy-manual` lists what the language gives you.
 
 ## Letting others play

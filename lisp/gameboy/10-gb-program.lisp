@@ -8,18 +8,24 @@
 
 (defstruct (%game (:constructor %make-game))
   title font (size 32)       ; SIZE is that of the cartridge in KB
+  (color nil)                ; T: colours on a Game Boy Color; :ONLY: the header says that it needs one
+  (palettes nil) (tile-colors nil) ; and the number of the palette of each tile that is always there
   (consts (make-hash-table)) (objects (make-hash-table)) (macros (make-hash-table)) (routines (make-hash-table))
   (order nil)                ; objects in reverse order of definition
   (tiles nil)                ; byte lists of the tiles loaded at the start, in reverse
   (next-tile 128)
-  (pictures nil)             ; (name first-tile width height set) for each DEFTILES
+  (pictures nil)             ; (name first-tile width height set palettes) for each DEFTILES
   (tilesets nil)             ; the sets of tiles LOAD-TILES loads
   (library nil))             ; names the run-time library defines
 
 (defstruct (%object (:constructor %make-object)) name type dims rom value label address near saved)
 
-;; the tiles of a set are numbered from 255 down, each new picture before the others: TILES starts with the tile number NEXT
-(defstruct (%tileset (:constructor %make-tileset (name))) name (next 256) (tiles nil))
+;; the tiles of a set are numbered from 255 down, each new picture before the others: TILES starts with the tile number NEXT, and COLORS
+;; has the number of the palette of each
+(defstruct (%tileset (:constructor %make-tileset (name))) name (next 256) (tiles nil) (colors nil))
+
+;; COLORS are lists of red, green and blue; a SPARE palette is shown only after LOAD-PALETTE, in place of the one with its NUMBER
+(defstruct (%palette (:constructor %make-palette)) name number colors background sprites spare)
 
 (defstruct (%routine (:constructor %make-routine))
   name params returns interrupt body asm
@@ -180,15 +186,18 @@
     (when (< (%tileset-next s) (%game-next-tile *game*))
       (%fail "Too many tiles: those of the set ~A and those that are always there do not fit in the 128 a game can show" (%tileset-name s)))))
 
-(defun %define-tiles (name rows &optional set)
-  "ROWS is a list of strings or (:PNG file); SET names the set of tiles they belong to, if any."
+(defun %define-tiles (name rows &optional set palettes)
+  "ROWS is a list of strings or (:PNG file); SET names the set of tiles they belong to, if any, and PALETTES are names too."
   (let* ((g (%the-game))
          (image (and (eq (car rows) :png) (read-png-file (cadr rows))))
          (width (if image (image-width image) (length (car rows)))) (height (if image (image-height image) (length rows)))
          (key (%key name)) (old (assoc key (%game-pictures g)))
          (holder (and set (or (%tileset set) (car (push (%make-tileset (%key set)) (%game-tilesets g))))))
+         (inks (mapcar #'%need-palette palettes)) (chosen inks) ; the palettes, and that of each tile
          (tiles (if image
-                    (%tiles-from-image image)
+                    (if inks
+                        (multiple-value-bind (tiles each) (%tiles-in-palettes image inks) (setq chosen each) tiles)
+                        (%tiles-from-image image))
                     (let ((w width))
                       (dolist (r rows) (unless (= (length r) w) (%fail "The rows of the tiles ~A have different lengths" name)))
                       (%tiles-from-pixels w (length rows) (lambda (x y) (%pixel-value (char (nth y rows) x)))))))
@@ -197,6 +206,8 @@
          (first (cond (again (cadr old)) (set (- (%tileset-next holder) (length tiles))) (t (%game-next-tile g)))))
     (when (> (+ first (length tiles)) 256) (%fail "Too many tiles: ~A does not fit in the 128 a game can define" name))
     (when (< first 128) (%fail "Too many tiles: ~A does not fit in the 128 a set can have" name))
+    (when (find key (%game-palettes g) :key #'%palette-name) (%fail "~A is already the name of a palette; give the tiles their own" name))
+    (when (and (cdr inks) (not image)) (%fail "Tiles drawn with characters have one palette; only a picture can choose among several"))
     (%define-const name first)
     (cond ((and again set)
            (loop for tile in tiles for n from (- first (%tileset-next holder)) do (setf (nth n (%tileset-tiles holder)) tile)))
@@ -207,14 +218,19 @@
           (set (setf (%tileset-next holder) first (%tileset-tiles holder) (append tiles (%tileset-tiles holder))))
           (t (setf (%game-next-tile g) (+ first (length tiles)))
              (dolist (tile tiles) (push tile (%game-tiles g)))))
+    (when (%game-color g)
+      (let ((numbers (loop for nil in tiles collect (if chosen (%palette-number (if image (pop chosen) (car chosen))) 0))))
+        (cond ((null set) (replace (%game-tile-colors g) numbers :start1 first))
+              (again (replace (%tileset-colors holder) numbers :start1 (- first (%tileset-next holder))))
+              (t (setf (%tileset-colors holder) (append numbers (%tileset-colors holder)))))))
     (let ((*game* g)) (%check-tile-numbers))
-    (setf (%game-pictures g) (cons (list key first width height (and set (%key set))) (remove old (%game-pictures g))))
+    (setf (%game-pictures g) (cons (list key first width height (and set (%key set)) (mapcar #'%key palettes)) (remove old (%game-pictures g))))
     name))
 
 (defun %tile-rows (name)
   "The tiles NAME of the current game as the strings that would draw them."
-  (destructuring-bind (key first width height set) (or (assoc (%key name) (%game-pictures (%the-game))) (%fail "This game has no tiles ~A" name))
-    (declare (ignore key))
+  (destructuring-bind (key first width height set palettes) (or (assoc (%key name) (%game-pictures (%the-game))) (%fail "This game has no tiles ~A" name))
+    (declare (ignore key palettes))
     (let ((tiles (coerce (if set (%tileset-tiles (%tileset set)) (reverse (%game-tiles (%the-game)))) 'vector))
           (base (if set (%tileset-next (%tileset set)) 128)) (across (floor width 8)))
       (loop for y below height
@@ -275,11 +291,13 @@
 
 ;;; ---- the defining macros -------------------------------------------------------------------------------------------------------
 
-(defmacro defgame (name &key (title (string name)) (font t) (size 32))
+(defmacro defgame (name &key (title (string name)) (font t) (size 32) color)
   "Start a new game called NAME: the definitions that follow belong to it, until the next DEFGAME.  TITLE goes in the cartridge header
 (15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64 or 128.
-In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM."
-  `(progn (%start-game ,title ,font ,size) ',name))
+In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM.
+With :COLOR T the game has colours on a Game Boy Color, and greys on the original; see DEFPALETTE.  :COLOR :ONLY is the same, but marks
+the cartridge as one that is only for the Game Boy Color."
+  `(progn (%start-game ,title ,font ,size ,color) ',name))
 
 (defmacro defconst (name value &optional documentation)
   "A constant of the game.  VALUE is evaluated by Lisp when the game is defined, so any Lisp function can compute it."
@@ -305,12 +323,21 @@ list (possibly nested) or vector of the elements.  In a cartridge of more than 3
 reading it is faster."
   `(%define-data ',name ',type ,value ,near))
 
+(defun %tile-options (rows)
+  "The set, the palettes and the rest of ROWS, the part of a DEFTILES form after the name."
+  (let ((set nil) (palettes nil))
+    (loop while (and (consp (car rows)) (member (caar rows) '(:set :palette)))
+          do (let ((o (pop rows))) (if (eq (car o) :set) (setq set (cadr o)) (setq palettes (cdr o)))))
+    (values set palettes rows)))
+
 (defmacro deftiles (name &rest rows)
   "One or more 8x8 tiles, drawn as strings of the four shades . - + # (or 0 1 2 3), or read from a picture with (:PNG \"file.png\").
 NAME becomes the number of the first; the others follow, left to right and top to bottom.  The tiles are loaded when the game starts,
-unless (:SET set) comes before the rows: then (LOAD-TILES set) loads them, with the others of that set, in place of another set's."
-  (let ((set (and (consp (car rows)) (eq (caar rows) :set) (cadr (pop rows)))))
-    `(%define-tiles ',name ',(if (and (consp (car rows)) (eq (caar rows) :png)) (car rows) rows) ',set)))
+unless (:SET set) comes before the rows: then (LOAD-TILES set) loads them, with the others of that set, in place of another set's.
+In a game with colours, (:PALETTE name) before the rows says which DEFPALETTE they have.  The pixels of a picture then get the closest of
+its colours, and with (:PALETTE a b...) each tile of a picture has the palette that suits it best."
+  (multiple-value-bind (set palettes rows) (%tile-options rows)
+    `(%define-tiles ',name ',(if (and (consp (car rows)) (eq (caar rows) :png)) (car rows) rows) ',set ',palettes)))
 
 (defmacro defmap (name legend &rest rows)
   "A map of tiles drawn as strings.  LEGEND lists (character tile), each tile a number or a name made by DEFTILES."

@@ -254,3 +254,21 @@
     (%td-keys wm "SPC" "w"))
   (let ((wm (make-wm 30 100)))
     (wm-select-activity wm #\A) (is (typep (wm-focus wm) 'tile-designer))))
+
+(deftest tile-designer-keeps-the-palette
+  (let* ((rows (loop repeat 8 collect "...#....")) (gameboy::*game* nil)
+         (source (format nil "(deftiles rose (:palette petals) (:set cave)~{~%  ~S~})~%" rows)) (b (make-buffer "s" source)) (form (car (%td-forms source))))
+    (is-equal "PETALS" (string (nth 5 form)))
+    (multiple-value-bind (wm w) (%td-setup)
+      (declare (ignorable wm))
+      (td-load w (car form) (nth 3 form) b (nth 4 form) (nth 5 form))
+      (is (search "(deftiles rose (:set cave) (:palette petals)" (tile-design-text w)))
+      (is (eq *td-shades* (%td-colors w)))                   ; no game has that palette yet
+      (eval '(progn (gameboy:defgame test :color t) (gameboy:defpalette petals gameboy::white gameboy::pink gameboy::red "#102030")))
+      (is-equal (rgb 16 32 48) (svref (%td-colors w) 3))
+      (td-define w)
+      (is-equal 1 (car (gameboy::%tileset-colors (gameboy::%tileset :cave))))
+      (td-load w "other" rows)
+      (is-equal nil (td-palette w))
+      (td-open w "rose")
+      (is-equal "petals" (td-palette w)))))

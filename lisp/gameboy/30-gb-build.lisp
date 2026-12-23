@@ -124,10 +124,15 @@ the end of the RAM used."
 (defun %startup (interrupts)
   "The start-up code; INTERRUPTS is the value of the interrupt-enable register."
   `((:label "start") (:di) (:ld :sp #xE000)
+    ,@(when (%game-color *game*) '((:ld :e :a)))                                    ; 11 on a Game Boy Color
     (:label "start.wait") (:ld :a (:mem #xFF44)) (:cp 144) (:jmp :c "start.wait")   ; the screen may only be turned off in vertical blank
     (:xor :a) (:ld (:mem #xFF40) :a)
     (:ld :hl #xC000) (:ld :bc #x1FF0) (:call "%CLEAR") (:ld :hl #x8000) (:ld :bc #x2000) (:call "%CLEAR")
     (:ld :hl #xFE00) (:ld :bc 160) (:call "%CLEAR") (:ld :hl #xFF80) (:ld :bc 127) (:call "%CLEAR")
+    ,@(when (%game-color *game*)
+        '((:ld :a :e) (:cp #x11) (:jmp :nz "start.greys")
+          (:ld :a 1) (:ld (:mem "COLOR-SCREEN") :a) (:ld (:mem #xFF4F) :a) (:ld :hl #x8000) (:ld :bc #x2000) (:call "%CLEAR")
+          (:xor :a) (:ld (:mem #xFF4F) :a) (:label "start.greys")))
     (:ld :hl "dma") (:ld :de #xFF80) (:ld :bc 10) (:call "%COPY")
     ,@(when (%game-font *game*) (%load-tiles-code "font" #x8200 (* 95 16)))
     ,@(when (%game-tiles *game*) (%load-tiles-code "tiles" #x8800 (* 16 (length (%game-tiles *game*)))))
@@ -135,6 +140,7 @@ the end of the RAM used."
     (:ld :a #xE4) (:ld (:mem #xFF47) :a) (:ld (:mem #xFF48) :a) (:ld (:mem #xFF49) :a)
     (:ld :a #x80) (:ld (:mem #xFF26) :a) (:ld :a #x77) (:ld (:mem #xFF24) :a) (:ld :a #xFF) (:ld (:mem #xFF25) :a)
     ,@(%initial-values)
+    ,@(when (%game-color *game*) '((:ld :hl "%COLORS") (:ld :de "%SHOWN") (:ld :bc 128) (:call "%COPY") (:call "%SHOW-COLORS")))
     (:xor :a) (:ld (:mem #xFF0F) :a) (:ld :a ,interrupts) (:ld (:mem #xFFFF) :a)
     (:ld :a #x93) (:ld (:mem #xFF40) :a)
     (:ei) (:call "MAIN")
@@ -157,9 +163,18 @@ the end of the RAM used."
   "Once a frame: copy the sprite table, change the tiles SET-TILE asked for, set the scroll registers, call the game's routine."
   `((:label "vblank") (:push :af) (:push :bc) (:push :de) (:push :hl)
     (:call #xFF80)
+    ,@(when (%game-color *game*)                  ; new colours take as long as many tiles, which wait for the next frame then
+        '((:ld :a (:mem "%NEW-COLORS")) (:or :a) (:jmp :z "vblank.queue")
+          (:xor :a) (:ld (:mem "%NEW-COLORS") :a) (:call "%SHOW-COLORS") (:jmp nil "vblank.scroll") (:label "vblank.queue")))
     (:ld :a (:mem "%QUEUED")) (:or :a) (:jmp :z "vblank.scroll")
-    (:ld :b :a) (:ld :hl "%QUEUE")
-    (:label "vblank.next") (:ld :a (:hl+)) (:ld :e :a) (:ld :a (:hl+)) (:ld :d :a) (:ld :a (:hl+)) (:ld (:de) :a) (:dec :b) (:jmp :nz "vblank.next")
+    ,@(if (%game-color *game*)
+          ;; the stack pointer reads the queue, or 40 tiles with their attributes would take too long
+          '((:ld :b :a) (:ld (:mem "%STACK") :sp) (:ld :sp "%QUEUE") (:ld :c #x4F) (:xor :a)
+            (:label "vblank.next") (:pop :hl) (:pop :de) (:ld (:hl) :e) (:inc :a) (:ld (:c) :a) (:ld (:hl) :d) (:dec :a) (:ld (:c) :a)
+            (:dec :b) (:jmp :nz "vblank.next")
+            (:ld :hl "%STACK") (:ld :a (:hl+)) (:ld :h (:hl)) (:ld :l :a) (:ld :sp :hl))
+          '((:ld :b :a) (:ld :hl "%QUEUE")
+            (:label "vblank.next") (:ld :a (:hl+)) (:ld :e :a) (:ld :a (:hl+)) (:ld :d :a) (:ld :a (:hl+)) (:ld (:de) :a) (:dec :b) (:jmp :nz "vblank.next")))
     (:xor :a) (:ld (:mem "%QUEUED") :a)
     (:label "vblank.scroll")
     (:ld :a (:mem "SCROLL-X")) (:ld (:mem #xFF43) :a) (:ld :a (:mem "SCROLL-Y")) (:ld (:mem #xFF42) :a)
@@ -175,10 +190,14 @@ the end of the RAM used."
 (defun %tileset-object (set)
   (%bytes-object (format nil "~A.tiles" (%tileset-name set)) (apply #'append (%tileset-tiles set))))
 
+(defun %tileset-colors-object (set)
+  (let ((o (%bytes-object (format nil "~A.palettes" (%tileset-name set)) (%tileset-colors set)))) (setf (%object-near o) t) o))
+
 (defun %rom-tables ()
   "The tables of the game, and its tiles and letters, which only the start-up code reads.  Two lists."
   (values (append (remove-if-not #'%object-rom (reverse (%game-order *game*)))
-                  (mapcar #'%tileset-object (reverse (%game-tilesets *game*))))
+                  (mapcar #'%tileset-object (reverse (%game-tilesets *game*)))
+                  (when (%game-color *game*) (mapcar #'%tileset-colors-object (reverse (%game-tilesets *game*)))))
           (append (when (%game-font *game*) (list (%bytes-object "font" (%font-bytes))))
                   (when (%game-tiles *game*) (list (%bytes-object "tiles" (apply #'append (reverse (%game-tiles *game*)))))))))
 
@@ -219,7 +238,7 @@ bytes that are left."
           (setf (aref used b) (+ (aref used b) n)))))
     (loop for b from 2 below banks sum (- 16384 (aref used b)))))
 
-(defparameter *%home-routines* '(:%copy :%far-byte :%far-word :%far-copy) "Routines that work while another bank is in the window.")
+(defparameter *%home-routines* '(:%copy :%far-byte :%far-word :%far-copy :%show-colors) "Routines that work while another bank is in the window.")
 
 ;;; ---- the ROM ---------------------------------------------------------------------------------------------------------------------------
 
@@ -231,9 +250,10 @@ bytes that are left."
     (maphash (lambda (n r) (declare (ignore n)) (setf (%routine-state r) nil)) (%game-routines *game*))
     (let* ((handlers (%interrupt-routines)) (names (mapcar #'%routine-name handlers))
            (hook (find :vblank handlers :key #'%routine-interrupt))
-           (routines (%reachable (append '(:main :%copy :%clear) names)))
+           (roots (append '(:main :%copy :%clear) (when (%game-color *game*) '(:%show-colors))))
+           (routines (%reachable (append roots names)))
            (home (and banked (remove-if-not (lambda (r) (member (%routine-name r) *%home-routines*)) routines)))
-           (ram-end (%place-all-frames '(:main :%copy :%clear) handlers (%place-ram)))
+           (ram-end (%place-all-frames roots handlers (%place-ram)))
            (*%context* nil))
       (when (> ram-end *%ram-limit*) (%fail "The variables need ~D bytes more memory than there is" (- ram-end *%ram-limit*)))
       (dolist (i *%interrupts*)
@@ -266,7 +286,7 @@ bytes that are left."
                   (%link (list (list :jp (%interrupt-entry h))) (cadr (assoc (%routine-interrupt h) *%interrupts*)) #x100 rom)))
               (%link '((:nop) (:jp #x150)) #x100 #x104 rom)
               (loop for a from #x134 to #x14F do (setf (aref rom a) 0))
-              (%write-header rom (%game-title *game*) (and (%saved-objects) t))
+              (%write-header rom (%game-title *game*) (and (%saved-objects) t) (%game-color *game*))
               (let ((symbols nil))
                 (maphash (lambda (k v) (push (cons k v) symbols)) *%symbols*)
                 (%make-rom :title (%game-title *game*) :bytes rom :symbols (sort symbols (lambda (a b) (if (= (cdr a) (cdr b)) (string< (car a) (car b)) (< (cdr a) (cdr b)))))
@@ -278,6 +298,7 @@ bytes that are left."
   (let* ((*game* (%the-game)) (*%context* nil) (*%far* nil) (*%pinned* nil) (main (%find-routine :main)) (everything (and *%move-everything* (%banked-p))))
     (unless (and main (null (%routine-params main)) (not (%routine-interrupt main)))
       (%fail "A game needs a routine MAIN with no parameters, where it starts"))
+    (when (%game-color *game*) (%prepare-colors))
     ;; Reading a table in another bank takes other code, and which tables may be moved is known when all has been compiled: so compile,
     ;; move what does not fit, and compile again.  Every round moves something, or fails.
     (loop

@@ -7,7 +7,9 @@
 
 (defstruct (cpu (:constructor %cpu (mem))) mem (pc #x100) (sp #xFFFE) (a 1) (b 0) (c 0) (d 0) (e 0) (h 0) (l 0) (z nil) (n nil) (hf nil) (cy nil) (ime nil) (steps 0)
   ;; a cartridge with a mapper: its bytes, the bank at 4000, its battery-backed memory and whether that is switched on
-  (rom nil) (bank 1) (ram nil) (ram-on nil))
+  (rom nil) (bank 1) (ram nil) (ram-on nil)
+  ;; a Game Boy Color: the second bank of video memory, and the 128 bytes of the palettes
+  (vram nil) (colors nil))
 
 (defun cpu-rd (m a)
   (let ((a (logand a #xFFFF)))
@@ -27,6 +29,11 @@
           ((< a #x8000) (error "Write to ROM at ~X" a))
           ((<= #xA000 a #xBFFF) (when (and (cpu-ram m) (cpu-ram-on m)) (setf (aref (cpu-ram m) (- a #xA000)) (logand v 255))))
           ((= a #xFF46) (dotimes (i 160) (setf (aref (cpu-mem m) (+ #xFE00 i)) (aref (cpu-mem m) (+ (* v 256) i)))))
+          ((and (cpu-vram m) (<= #x8000 a #x9FFF) (= 1 (logand 1 (aref (cpu-mem m) #xFF4F)))) (setf (aref (cpu-vram m) (- a #x8000)) (logand v 255)))
+          ((and (cpu-vram m) (member a '(#xFF69 #xFF6B)))  ; each write goes to the next byte
+           (let ((at (aref (cpu-mem m) (- a 1))))
+             (setf (aref (cpu-colors m) (+ (logand at 63) (if (= a #xFF6B) 64 0))) (logand v 255)
+                   (aref (cpu-mem m) (- a 1)) (logior #x80 (logand (+ at 1) 63)))))
           (t (setf (aref (cpu-mem m) a) (logand v 255))))))
 (defun cpu-fetch (m) (prog1 (cpu-rd m (cpu-pc m)) (setf (cpu-pc m) (logand (+ (cpu-pc m) 1) #xFFFF))))
 (defun cpu-fetch16 (m) (let ((lo (cpu-fetch m))) (+ lo (* 256 (cpu-fetch m)))))
@@ -125,10 +132,13 @@
 
 (defun rom-symbol (rom name) (cdr (assoc name (gameboy::%rom-symbols rom) :test #'string=)))
 
-(defun run-rom (rom &key (limit 3000000) every ram power)
+(defun run-rom (rom &key (limit 3000000) every ram power color)
   "Run ROM until MAIN returns; the processor.  EVERY so many instructions there is a vertical blank, besides those HALT waits for.
-RAM is the cartridge's battery-backed memory.  With POWER, stop after that many instructions."
+RAM is the cartridge's battery-backed memory.  With POWER, stop after that many instructions.
+With COLOR the console is a Game Boy Color."
   (let* ((mem (make-array 65536 :initial-element #xA5)) (m (%cpu mem)) (stop (rom-symbol rom "stop")) (bytes (gameboy::%rom-bytes rom)) (n 0))
+    (when color (setf (cpu-a m) #x11 (cpu-vram m) (make-array 8192 :initial-element #xA5) (cpu-colors m) (make-array 128 :initial-element #xA5)
+                      (aref mem #xFF4F) #xFE))         ; the first bank, as the console's own program leaves it
     (replace mem (subseq bytes 0 32768))
     (unless (= 0 (aref bytes #x147)) (setf (cpu-rom m) bytes (cpu-ram m) ram))
     (loop repeat (or power limit)
@@ -583,6 +593,118 @@ tables are in the ROM, and an interrupt routine reads one of them."
   (let ((rom (build-rom)))
     (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
     (is (> (- (* 96 1024) (gameboy::%rom-bank-free rom)) 32768))))                       ; more than a 64 KB one has
+
+;;; ---- colours -----------------------------------------------------------------------------------------------------------------------
+
+(defmacro with-color-game (options &body definitions)
+  `(let ((gameboy::*game* nil)) (defgame test :color t ,@options) ,@(mapcar (lambda (d) `(eval ',d)) definitions) (build-rom)))
+(defmacro color-message (&body definitions)
+  `(handler-case (progn (with-color-game () ,@definitions (defroutine main ())) nil) (gb-error (e) (princ-to-string e))))
+(defun colors-shown (m number)
+  "The four colours of palette NUMBER, 8 to 15 being those of sprites."
+  (loop for i below 4 for at = (+ (* 8 number) (* 2 i)) collect (+ (aref (cpu-colors m) at) (* 256 (aref (cpu-colors m) (+ at 1))))))
+
+(defparameter *painted*
+  '((defpalette grass "#FFFFFF" (0 255 0) green black)
+    (defpalette flame (:only background) white yellow red black)
+    (defpalette coat (:only sprites) white "#0000FF" red black)
+    (defpalette grass-night (:for grass) "#000000" "#0000FF" blue black)
+    (deftiles turf (:palette grass) "########" "########" "########" "########" "########" "########" "########" "########")
+    (deftiles fire (:palette flame) "########" "########" "########" "########" "########" "########" "########" "########")
+    (deftiles man (:palette coat) "########" "########" "########" "########" "########" "########" "########" "########")
+    (deftiles wall (:set inside) (:palette flame) "########" "########" "########" "########" "########" "########" "########" "########")
+    (deftiles tree (:palette grass) (:set outside) "########" "########" "########" "########" "########" "########" "########" "########")
+    (defmap field ((#\t turf) (#\f fire) (#\. 0)) "tf." ".ft")
+    (defram seen bool)
+    (defroutine main ()
+      (screen-off)
+      (load-tiles inside) (set-tile 0 5 wall) (load-tiles outside) (set-tile 1 5 tree)
+      (screen-on)
+      (draw-map field 0 0) (print-at 4 0 "A") (set-colored-tile 6 0 turf (logior flame +flip-x+ +behind+))
+      (set-byte #x9C00 fire)
+      (put-sprite 0 10 10 man) (put-sprite 1 10 10 man (logior +flip-y+ 5))
+      (setf seen color-screen)
+      (wait-frame) (wait-frame))))
+
+(deftest gameboy-colors-of-tiles
+  (dolist (size '(32 128))
+    (let* ((rom (eval `(with-color-game (:size ,size) ,@*painted*))) (m (run-rom rom :color t)))
+      (flet ((tiles (a n) (loop for i below n collect (cpu-rd m (+ a i)))) (attributes (a n) (loop for i below n collect (aref (cpu-vram m) (- (+ a i) #x8000)))))
+        (is-equal #x80 (aref (gameboy::%rom-bytes rom) #x143))
+        (is-equal 1 (rom-peek m rom "SEEN"))
+        (is-equal '(128 129 0 0 65 0 128) (tiles #x9800 7))
+        (is-equal '(1 2 0 0 0 0 #xA2) (attributes #x9800 7))
+        (is-equal '(0 2 1) (attributes #x9820 3))
+        (is-equal '(2 1) (attributes #x98A0 2))              ; the same tile number, in two sets
+        (is-equal '(129) (tiles #x9C00 1)) (is-equal '(2) (attributes #x9C00 1))
+        (is-equal '(26 18 130 2 26 18 130 #x45) (tiles #xFE00 8))
+        (is-equal '(#x7FFF #x03E0) (subseq (colors-shown m 1) 0 2))
+        (is-equal '(#x7FFF #x03E0) (subseq (colors-shown m 9) 0 2)) ; grass is also there for sprites
+        (is-equal '(#x7FFF #x03E0) (subseq (colors-shown m 9) 0 2))
+        (is-equal '(#x7FFF #x7C00) (subseq (colors-shown m 10) 0 2))   ; number 2 is flame in the background and coat in sprites
+        (is-equal '(#x7FFF #x56B5 #x294A 0) (colors-shown m 0))))
+    ;; the original console has one bank of video memory: the tiles must survive
+    (let* ((rom (eval `(with-color-game (:size ,size) ,@*painted*))) (m (run-rom rom)))
+      (is-equal 0 (rom-peek m rom "SEEN"))
+      (is-equal '(128 129 0 0 65 0 128) (loop for i below 7 collect (cpu-rd m (+ #x9800 i)))))))
+
+(deftest gameboy-changing-colors
+  (flet ((shown (n &rest body)
+           (let ((rom (eval `(with-color-game () ,@(butlast *painted*) (defroutine main () ,@body (wait-frame) (wait-frame))))))
+             (colors-shown (run-rom rom :color t) n))))
+    (is-equal '(0 #x7C00) (subseq (shown 1 '(load-palette grass-night)) 0 2))
+    (is-equal '(0 #x7C00) (subseq (shown 9 '(load-palette grass-night)) 0 2))
+    (is-equal '(#x7FFF #x03E0) (subseq (shown 1 '(load-palette grass-night) '(load-palette grass)) 0 2))
+    (is-equal (list #x7FFF #x001F) (subseq (shown 1 '(set-color grass 1 (rgb 255 0 0))) 0 2))
+    (is-equal '(0 0 0 0) (shown 1 '(set-brightness 0)))
+    (is-equal '(#x7FFF #x7FFF #x7FFF #x7FFF) (shown 1 '(set-brightness 8)))
+    (is-equal (list (+ 15 (* 32 15) (* 1024 15)) (* 32 15)) (subseq (shown 1 '(set-brightness 2)) 0 2))
+    (is-equal (list #x7FFF (+ 15 (* 32 31) (* 1024 15))) (subseq (shown 1 '(set-brightness 6)) 0 2))
+    ;; dimmed first and changed afterwards comes to the same
+    (is-equal (shown 1 '(load-palette grass-night) '(set-brightness 3)) (shown 1 '(set-brightness 3) '(load-palette grass-night)))
+    ;; a tile without a palette gets one while the game runs
+    (let* ((rom (with-color-game () (defpalette ink red red red red) (defroutine main () (set-tile-palette 48 10 ink) (print-at 0 0 "A7") (wait-frame) (wait-frame))))
+           (m (run-rom rom :color t)))
+      (is-equal '(0 1) (coerce (subseq (cpu-vram m) #x1800 #x1802) 'list)))
+    ;; on the original console, greys
+    (let ((m (run-rom (with-color-game () (defroutine main () (set-brightness 5))))))
+      (is-equal '(#x90 #x90 #x90) (list (cpu-rd m #xFF47) (cpu-rd m #xFF48) (cpu-rd m #xFF49))))))
+
+(deftest gameboy-palette-numbers-and-errors
+  (let ((gameboy::*game* nil))
+    (defgame test :color t)
+    (eval '(progn (defpalette a (:only sprites) white white white white) (defpalette b white white white white) (defpalette c (:only background) white white white white)
+                  (defpalette d (:for b) black black black black) (defpalette b black black black black) (defpalette default red red red red)))
+    (is-equal '(1 2 1 2 0) (mapcar #'game-constant '(a b c d default))))
+  (is (has "Too many palettes" (color-message (defpalette a red red red red) (defpalette b red red red red) (defpalette c red red red red) (defpalette d red red red red)
+                                 (defpalette e red red red red) (defpalette f red red red red) (defpalette g red red red red) (defpalette h red red red red))))
+  (is (has "has 4 colours" (color-message (defpalette a red red red))))
+  (is (has "not a colour" (color-message (defpalette a red red red "#12345"))))
+  (is (has "not a palette" (color-message (deftiles x (:palette nowhere) "........"))))
+  (is (has "something else" (color-message (deftiles x "........" "........" "........" "........" "........" "........" "........" "........") (defpalette x red red red red))))
+  (is (has "name of a palette" (color-message (defpalette x red red red red) (deftiles x "........" "........" "........" "........" "........" "........" "........" "........"))))
+  (is (has ":color t" (message-of (eval '(defpalette a red red red red)) (defroutine main ()))))
+  ;; without colours the header and the library stay as they were
+  (is-equal 0 (aref (gameboy::%rom-bytes (with-test-game (defroutine main ()))) #x143))
+  (is-equal #xC0 (aref (gameboy::%rom-bytes (let ((gameboy::*game* nil)) (defgame test :color :only) (defroutine main ()) (build-rom))) #x143)))
+
+(deftest gameboy-pictures-choose-their-palettes
+  (let ((image (make-image 16 8 (rgb 255 0 0))) (file "build/gameboy-color-test.png"))
+    (image-fill-rect image 8 0 8 8 (rgb 0 0 250))
+    (image-fill-rect image 8 0 8 1 (rgb 0 0 90))
+    (write-png-file file image)
+    (let ((gameboy::*game* nil))
+      (defgame test :color t)
+      (eval `(progn (defpalette warm white "#FFFF00" "#FF0000" "#400000") (defpalette cold white "#00FFFF" "#0000FF" "#000060")
+                    (deftiles both (:palette warm cold) (:png ,file))))
+      (is-equal '(1 2) (coerce (subseq (gameboy::%game-tile-colors gameboy::*game*) 128 130) 'list))
+      (is-equal '("++++++++########" "++++++++++++++++") (subseq (gameboy::%tile-rows 'both) 0 2)))
+    (delete-file file)))
+
+(deftest gameboy-lanterns-builds
+  (load "examples/gameboy/lanterns.lisp")
+  (let ((rom (build-rom)))
+    (is-equal '(#x80 0 0 0) (list (aref (gameboy::%rom-bytes rom) #x143) (aref (gameboy::%rom-bytes rom) #x147) (aref (gameboy::%rom-bytes rom) #x148) (aref (gameboy::%rom-bytes rom) #x149)))))
 
 (deftest gameboy-twinbrook-builds
   ;; loading it checks its rooms, doors, texts and songs against each other, and reads greyscale PNG files packed by another program

@@ -1,7 +1,7 @@
 # The Game Boy Tool Kit
 
 The Game Boy Tool Kit writes Game Boy games. You describe a game in a small typed Lisp, and `write-rom` compiles it to a
-cartridge file (`.gb`) of 32, 64 or 128 KB for the original Game Boy, which any emulator or flash cartridge can run. The Tool Kit does not play the
+cartridge file (`.gb`) of 32, 64 or 128 KB for the original Game Boy, in colour on a Game Boy Color if you like, which any emulator or flash cartridge can run. The Tool Kit does not play the
 game itself; use an emulator such as RetroArch, mGBA, SameBoy or BGB.
 
 The language looks like Lisp but compiles straight to the console's processor. There are no lists, closures or garbage collector in the
@@ -33,14 +33,14 @@ functions, and tables are computed by Lisp code.
 `main`. Evaluating a definition again replaces it, so you can change one routine in the editor and call `write-rom` again. Routines that
 `main` never reaches are left out of the ROM and are not checked for errors.
 
-`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook* (its instruction booklet is `twinbrook/manual.pdf`). The guide *Writing Game Boy Games in NeoGenera*,
+`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `lanterns`, which is in colour, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook* (its instruction booklet is `twinbrook/manual.pdf`). The guide *Writing Game Boy Games in NeoGenera*,
 `docs/gameboy-book/Writing-Game-Boy-Games.epub`, is a tutorial that builds one of them step by step, and explains the design of the others.
 
 ## Definitions
 
 | Form | What it defines |
 |---|---|
-| `(defgame name :title "TITLE" :font t :size 32)` | a new game; the title in the cartridge header has at most 15 characters; the size is 32, 64 or 128 KB |
+| `(defgame name :title "TITLE" :font t :size 32 :color nil)` | a new game; the title in the cartridge header has at most 15 characters; the size is 32, 64 or 128 KB; `:color t` is for [colour](#colour) |
 | `(defconst name value)` | a constant; `value` is evaluated by Lisp |
 | `(defram name type value)` | a variable in memory, zero if `value` is omitted |
 | `(defsave name type value)` | a variable that `save-game` keeps when the console is switched off |
@@ -49,6 +49,8 @@ functions, and tables are computed by Lisp code.
 | `(deftiles name "..##...." ...)` | 8x8 tiles, drawn with `.` `-` `+` `#` or `0` `1` `2` `3`; `name` is the number of the first |
 | `(deftiles name (:png "file.png"))` | tiles from a picture (any PNG that is not interlaced); the brightest pixels are colour 0 |
 | `(deftiles name (:set forest) ...)` | tiles that are only there after `(load-tiles forest)` |
+| `(defpalette name "#FFFFFF" "#80C848" "#308838" "#104020")` | four colours, in a game with `:color t` |
+| `(deftiles name (:palette leaves) ...)` | tiles that are shown in those colours |
 | `(defmap name ((#\# wall) (#\. 0)) "##.#" ...)` | a map of tiles drawn as strings |
 | `(defroutine name ((a u8) (b fix)) (:returns u8) body...)` | a routine |
 | `(defcode name ((a u8)) instructions...)` | a routine in assembly language |
@@ -86,7 +88,7 @@ have these keys:
 | `o` | open other tiles, from the source in the editor or from the game being built |
 | `w` | write to the editor |
 | `y` | copy the `deftiles` form, for `C-y` in the editor or another program |
-| `a` | add to the game being built |
+| `a` | add to the game being built; if that game has the palette of the tiles, they are drawn in its colours |
 | `q` | close; asks for a second `q` if the drawing has changes that were not written or copied |
 
 *Write to editor* replaces the `deftiles` form of the same name in the game's source, or adds one if there is none. If the number of rows is unchanged,
@@ -212,6 +214,51 @@ More room does not mean more tiles at once. Give the tiles of each place a set, 
 Sets are numbered from 255 down and other tiles from 128 up, and the largest set and the other tiles together cannot be more than 128. Loading is fast while the screen is off;
 while it is on, it takes up to 52 frames.
 
+## Colour
+
+With `(defgame name :color t)` a game is in colour on a Game Boy Color, and in the usual greys on the original. It is the same cartridge, and
+mostly the same program: colours belong to *tiles*, and whatever draws a tile draws it in its colours.
+
+```lisp
+(defgame garden :color t)
+
+(defpalette leaves "#D0F090" "#80C848" "#308838" "#104020")
+(defpalette coat (:only sprites) white "#F8C898" "#C83830" "#281828")
+
+(deftiles hedge    (:palette leaves) ".-++-++-" ...)
+(deftiles gardener (:palette coat)   "..####.." ...)
+```
+
+After that, `set-tile`, `fill-tiles`, `draw-map` and `put-sprite` need no change. `examples/gameboy/lanterns.lisp` is a complete game whose garden goes from
+day to dusk to night.
+
+A palette has four colours, from that of `.` to that of `#`. A colour is `"#RRGGBB"`, a list `(red green blue)` from 0 to 255, or one of `white black gray
+light-gray dark-gray red orange yellow green cyan blue purple pink brown cream`. The console shows 32 steps of each, so similar colours may come out the same. In a sprite the
+first colour is transparent.
+
+The console has **8 palettes for the background and 8 for sprites**. A palette is in both, unless you write `(:only background)` or `(:only sprites)`
+before its colours, which leaves more room. One is there already: `default`, four greys, for the letters and for tiles without a palette. Define `default` yourself to colour the text.
+
+| Form | Effect |
+|---|---|
+| `color-screen` | a `bool`: is this a Game Boy Color? |
+| `(defpalette dusk (:for leaves) ...)`, `(load-palette dusk)` | other colours for the tiles of `leaves`; `(load-palette leaves)` brings the first ones back |
+| `(set-color leaves 2 (rgb 255 0 0))` | change one colour, 0 to 3; `rgb` takes numbers, not variables |
+| `(set-brightness n)` | 0 is black, 4 normal and 8 white, for fading in and out. It works on both consoles; on the original it sets `rbgp`, `robp0` and `robp1`, 4 being `#xE4` |
+| `(set-colored-tile x y tile attributes)` | a tile in another palette than its own; `attributes` is the name of a palette, combined by `logior` with `+flip-x+`, `+flip-y+` or `+behind+`, which for a tile means in front of all sprites |
+| `(put-sprite n x y tile (logior coat +flip-x+))` | the same for a sprite; without a palette among the flags, or with number 0, it has the tile's |
+| `(set-tile-palette tile count palette)` | from now on `count` tiles from `tile` have that palette. What is on the screen keeps its colours until it is drawn again |
+| `(double-speed)` | make the processor twice as fast, on a Game Boy Color only. Frames and sound stay as they are; the timer runs twice as fast |
+
+* `rbgp`, `robp0`, `robp1` and `+palette-1+` have no effect in colour. To fade, use `set-brightness`; to make something flash, give `put-sprite` another palette.
+* `poke` into video memory writes a tile without its colours. `set-byte` does both, also for the window's map at `#x9C00`.
+* New colours appear in the next frame. Tiles waiting to be drawn then wait one frame longer. While the brightness is not 4, each change of a colour takes a whole frame of computing.
+* A picture from a PNG file gets the closest colours of its palette. With several, `(deftiles view (:palette sky leaves sand) (:png "view.png"))`, each tile of the
+  picture has the one that suits it best. The Tool Kit does not make up palettes from a picture.
+* In a game that needs colour, write `:color :only`, which marks the cartridge as one for the Game Boy Color. An original console still starts it, so ask
+  `color-screen` and say so on the screen.
+* Colour takes about 590 bytes of variables and 400 to 600 of code.
+
 ## Assembly language
 
 ```lisp
@@ -244,5 +291,5 @@ Outside `gb-user`, use the prefix `gb:`, as in `(gb:write-rom "game.gb")`. Names
 ## Limits
 
 * Cartridges have at most 128 KB, and 32 KB of code.
-* The original Game Boy only: a Game Boy Color runs the games in its compatibility colours.
+* Of the Game Boy Color, the second 256 tiles, the additional memory and the fast copying of video memory are not used by the library; the registers `rvbk`, `rsvbk` and `rhdma1` to `rhdma5` are available. Without `:color`, a Game Boy Color shows a game in its compatibility colours.
 * The sound routines play single tones and noise; there is no music player. The sound registers are available.

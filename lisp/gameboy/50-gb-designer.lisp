@@ -13,6 +13,15 @@
 (in-package :cl)
 
 (defparameter *td-shades* (vector (rgb 224 236 196) (rgb 148 180 108) (rgb 72 108 68) (rgb 18 32 22)) "The colours the four shades are shown in.")
+
+(defun %td-colors (w)
+  "The colours the shades of W are shown in: those of its palette, if the game being built has it."
+  (let ((p (and (td-palette w) gameboy::*game* (gameboy::%find-palette (intern (string-upcase (td-palette w)) "KEYWORD")))))
+    (if p (map 'vector (lambda (c) (apply #'rgb c)) (gameboy::%palette-colors p)) *td-shades*)))
+
+(defun %td-ink (color)
+  "Black or white, whichever can be read on COLOR."
+  (if (> (+ (* 3 (logand (ash color -16) 255)) (* 6 (logand (ash color -8) 255)) (logand color 255)) 1280) (rgb 20 30 20) (rgb 235 245 215)))
 (defparameter *td-marks* ".-+#" "The characters DEFTILES uses for the four shades.")
 (defparameter *td-sizes* '((8 8) (8 16) (16 8) (16 16) (24 24) (32 32)) "The sizes offered in the menu.")
 (defparameter *td-tools* '((:pen . "Pen") (:line . "Line") (:box . "Box") (:fill . "Fill")))
@@ -36,6 +45,7 @@
    (saved :initform nil :accessor td-saved)             ; the text of the design when it was last put somewhere
    (closing :initform nil :accessor td-closing)         ; asked once to close with unsaved changes
    (set :initform nil :accessor td-set-name)            ; the set of tiles it belongs to, or NIL
+   (palette :initform nil :accessor td-palette)         ; the name of its palette, or NIL
    (buffer :initform nil :accessor td-buffer)           ; the editor buffer the design came from
    (prompt :initform nil :accessor td-prompt)))         ; (label text function) while a line of text is being typed
 
@@ -52,11 +62,11 @@
 (defun td-pixel (w x y) (svref (td-pixels w) (+ (* y (td-width w)) x)))
 (defun td-inside-p (w x y) (and (< -1 x (td-width w)) (< -1 y (td-height w))))
 
-(defun %td-state (w) (list (td-name w) (td-width w) (td-height w) (copy-seq (td-pixels w)) (td-buffer w) (td-set-name w)))
+(defun %td-state (w) (list (td-name w) (td-width w) (td-height w) (copy-seq (td-pixels w)) (td-buffer w) (td-set-name w) (td-palette w)))
 
 (defun %td-restore (w state)
-  (destructuring-bind (name width height pixels buffer set) state
-    (setf (td-name w) name (td-width w) width (td-height w) height (td-pixels w) (copy-seq pixels) (td-buffer w) buffer (td-set-name w) set
+  (destructuring-bind (name width height pixels buffer set &optional palette) state
+    (setf (td-name w) name (td-width w) width (td-height w) height (td-pixels w) (copy-seq pixels) (td-buffer w) buffer (td-set-name w) set (td-palette w) palette
           (td-cx w) (min (td-cx w) (- width 1)) (td-cy w) (min (td-cy w) (- height 1)) (td-anchor w) nil (td-stroke w) nil)))
 
 (defun td-checkpoint (w)
@@ -169,11 +179,11 @@
 
 (defun tile-design-text (w)
   "The DEFTILES form of the design."
-  (format nil "(deftiles ~A~@[ (:set ~A)~]~{~%  ~S~})" (td-name w) (td-set-name w) (tile-design-rows w)))
+  (format nil "(deftiles ~A~@[ (:set ~A)~]~@[ (:palette ~A)~]~{~%  ~S~})" (td-name w) (td-set-name w) (td-palette w) (tile-design-rows w)))
 
 (defun td-modified-p (w) (string/= (td-saved w) (tile-design-text w)))
 
-(defun td-load (w name rows &optional buffer set)
+(defun td-load (w name rows &optional buffer set palette)
   "Show the tiles NAME drawn as the strings ROWS."
   (let* ((height (length rows)) (width (length (car rows))) (problem (%td-check-size width height)))
     (when problem (error "~A: ~A" name problem))
@@ -181,7 +191,7 @@
     (let ((pixels (make-array (* width height) :initial-element 0)) (i 0))
       (dolist (r rows) (loop for c across r do (setf (svref pixels i) (gameboy::%pixel-value c)) (setq i (+ i 1))))
       (td-checkpoint w)
-      (%td-restore w (list (string-downcase (string name)) width height pixels buffer (and set (string-downcase (string set)))))
+      (%td-restore w (list (string-downcase (string name)) width height pixels buffer (and set (string-downcase (string set))) (and palette (string-downcase (string palette)))))
       (setf (td-saved w) (tile-design-text w) (td-view-x w) 0 (td-view-y w) 0)
       (td-fit w))))
 
@@ -192,7 +202,7 @@
 ;;; ---- DEFTILES forms in the source ----------------------------------------------------------------------------------------------
 
 (defun %td-forms (text)
-  "The DEFTILES forms that start a line of TEXT and are drawn with strings: (name start end rows set), in order."
+  "The DEFTILES forms that start a line of TEXT and are drawn with strings: (name start end rows set palette), in order."
   (let ((forms nil) (i 0) (pkg (find-package "GB-USER")))
     (loop
       (let ((at (search "(deftiles" text :start2 i :test #'char-equal)))
@@ -201,10 +211,10 @@
         (when (or (= at 0) (char= (char text (- at 1)) #\Newline))
           (let ((form (and (sexp-end text at) (%read-at text at pkg))))
             (when (and (consp form) (consp (cdr form)) (symbolp (cadr form)))
-              (let* ((rows (cddr form)) (set (and (consp (car rows)) (eq (caar rows) :set) (cadr (pop rows)))))
+              (multiple-value-bind (set palettes rows) (gameboy::%tile-options (cddr form))
                 (when (and rows (every #'stringp rows))
                   (setq i (sexp-end text at))
-                  (push (list (symbol-name (cadr form)) at i rows set) forms))))))))))
+                  (push (list (symbol-name (cadr form)) at i rows set (car palettes)) forms))))))))))
 
 (defun %td-string-spans (text start end)
   "Where the strings of the form between START and END are, without their quotes; comments are skipped."
@@ -231,8 +241,8 @@ at the end.  Returns :REPLACED or :ADDED."
     (buf-undo-boundary buffer)
     (prog1
         (if old
-            (destructuring-bind (name start end old-rows set) old
-              (declare (ignore name set))
+            (destructuring-bind (name start end old-rows set palette) old
+              (declare (ignore name set palette))
               (if (= (length rows) (length old-rows))
                   ;; as many rows as before: only the strings change, so the author's layout and comments stay
                   (loop for span in (reverse (%td-string-spans text start end)) for row in (reverse rows)
@@ -280,7 +290,8 @@ at the end.  Returns :REPLACED or :ADDED."
   "Define the tiles in the game being built, so that the next WRITE-ROM or PLAY-ROM uses them."
   (handler-case
       (progn (gameboy::%define-tiles (intern (string-upcase (td-name w)) "KEYWORD") (tile-design-rows w)
-                                    (and (td-set-name w) (intern (string-upcase (td-set-name w)) "KEYWORD")))
+                                    (and (td-set-name w) (intern (string-upcase (td-set-name w)) "KEYWORD"))
+                                    (and (td-palette w) (list (intern (string-upcase (td-palette w)) "KEYWORD"))))
              (td-message w "~A is now in the game being built (~A), but not in its source" (td-name w) (gameboy::%game-title gameboy::*game*)))
     (error (e) (td-message w "~A" e))))
 
@@ -289,20 +300,20 @@ at the end.  Returns :REPLACED or :ADDED."
   (and gameboy::*game* (sort (mapcar (lambda (s) (symbol-name (car s))) (gameboy::%game-pictures gameboy::*game*)) #'string<)))
 
 (defun %td-choices (w)
-  "The tiles that can be opened: (name rows buffer), those of the source in the editor and then the others of the game."
+  "The tiles that can be opened: (name rows buffer set palette), those of the source in the editor and then the others of the game."
   (multiple-value-bind (ed buffer) (if (window-wm w) (%td-target w) (values nil nil))
     (declare (ignore ed))
-    (let ((l (and buffer (mapcar (lambda (f) (list (car f) (nth 3 f) buffer (nth 4 f))) (%td-forms (buffer-string buffer))))))
+    (let ((l (and buffer (mapcar (lambda (f) (list (car f) (nth 3 f) buffer (nth 4 f) (nth 5 f))) (%td-forms (buffer-string buffer))))))
       (append l (loop for n in (%td-game-tiles)
                       unless (find n l :key #'car :test #'string-equal)
-                        collect (list n (gameboy::%tile-rows (intern n "KEYWORD")) nil
-                                      (nth 4 (assoc (intern n "KEYWORD") (gameboy::%game-pictures gameboy::*game*)))))))))
+                        collect (let ((p (assoc (intern n "KEYWORD") (gameboy::%game-pictures gameboy::*game*))))
+                                  (list n (gameboy::%tile-rows (intern n "KEYWORD")) nil (nth 4 p) (car (nth 5 p)))))))))
 
 (defun td-open (w name)
   "Open the tiles NAME from the source or the game; if there are none, start a design of that name."
   (let ((c (find (string name) (%td-choices w) :key #'car :test #'string-equal)))
     (if c
-        (td-load w (car c) (cadr c) (caddr c) (cadddr c))
+        (td-load w (car c) (cadr c) (caddr c) (cadddr c) (nth 4 c))
         (progn (td-rename w (string name)) (td-message w "~A is new" (td-name w))))))
 
 (defun td-rename (w name)
@@ -474,12 +485,12 @@ at the end.  Returns :REPLACED or :ADDED."
   (let* ((cols (max 1 (min (td-width w) (floor (- iw +td-panel+ 3) 2)))) (rows (max 1 (min (td-height w) (- ih 1))))
          (vx (max 0 (min (td-view-x w) (- (td-width w) cols)))) (vy (max 0 (min (td-view-y w) (- (td-height w) rows))))
          (shape (and (td-anchor w) (loop for p in (%td-shape w (td-cx w) (td-cy w)) append (%td-images w (car p) (cdr p)))))
-         (shape-shade (if (td-stroke w) (car (td-stroke w)) (td-shade w))))
+         (shape-shade (if (td-stroke w) (car (td-stroke w)) (td-shade w))) (colors (%td-colors w)))
     (setf (td-view-x w) vx (td-view-y w) vy (td-origin w) (list 1 1 cols rows))
     (dotimes (r rows)
       (dotimes (c cols)
         (let* ((x (+ vx c)) (y (+ vy r)) (shade (if (member (cons x y) shape :test #'equal) shape-shade (td-pixel w x y)))
-               (cursor (and (= x (td-cx w)) (= y (td-cy w)))) (bg (svref *td-shades* shade))
+               (cursor (and (= x (td-cx w)) (= y (td-cy w)))) (bg (svref colors shade))
                (line (rgb 90 130 210))
                (left (and (td-grid w) (> x 0) (zerop (mod x 8)))) (under (and (td-grid w) (= 7 (mod y 8)) (< y (- (td-height w) 1)))))
           (if cursor
@@ -493,12 +504,12 @@ at the end.  Returns :REPLACED or :ADDED."
 
 (defun %td-draw-preview (w screen row col bottom right)
   "The picture in its own proportions, two pixels to a cell, repeated as often as there is room (at most twice each way)."
-  (let* ((wd (td-width w)) (ht (td-height w)) (across (min 2 (floor (- right col) wd))) (down (min 2 (floor (* 2 (- bottom row)) ht))))
+  (let* ((colors (%td-colors w)) (wd (td-width w)) (ht (td-height w)) (across (min 2 (floor (- right col) wd))) (down (min 2 (floor (* 2 (- bottom row)) ht))))
     (when (and (> across 0) (> down 0))
       (dotimes (r (floor (* down ht) 2))
         (dotimes (c (* across wd))
-          (screen-put screen (+ row r) (+ col c) #x2580 (svref *td-shades* (td-pixel w (mod c wd) (mod (* 2 r) ht)))
-                      (svref *td-shades* (td-pixel w (mod c wd) (mod (+ 1 (* 2 r)) ht))) 0)))
+          (screen-put screen (+ row r) (+ col c) #x2580 (svref colors (td-pixel w (mod c wd) (mod (* 2 r) ht)))
+                      (svref colors (td-pixel w (mod c wd) (mod (+ 1 (* 2 r)) ht))) 0)))
       t)))
 
 (defmethod game-draw-text ((w tile-designer) screen ix iy iw ih)
@@ -517,7 +528,7 @@ at the end.  Returns :REPLACED or :ADDED."
           (let ((col (+ px (* s 6))) (on (= s (td-shade w))))
             (when (<= (+ ix col 5) limit)
               (screen-draw-string screen (+ iy row) (+ ix col) (format nil (if on "<~D~A>" " ~D~A ") s (char *td-marks* s))
-                                  (if (< s 2) (rgb 20 30 20) (rgb 235 245 215)) (svref *td-shades* s) (if on +bold+ 0))
+                                  (%td-ink (svref (%td-colors w) s)) (svref (%td-colors w) s) (if on +bold+ 0))
               (setf (game-buttons w) (cons (list row col (+ col 4) s (format nil "draw with shade ~D" s)) (game-buttons w)))))))
       (setq row 5)
       (apply #'buttons (mapcar (lambda (tool) (list (cdr tool) (car tool) (eq (td-tool w) (car tool)))) *td-tools*))
@@ -563,7 +574,7 @@ at the end.  Returns :REPLACED or :ADDED."
   (let* ((b (ed-buffer ed)) (at (point-offset b)) (form (find-if (lambda (f) (<= (cadr f) at (caddr f))) (%td-forms (buffer-string b)))))
     (if form
         (let ((w (open-tile-designer (window-wm ed))))
-          (td-load w (car form) (nth 3 form) b (nth 4 form))
+          (td-load w (car form) (nth 3 form) b (nth 4 form) (nth 5 form))
           (setf (td-undo w) nil))
         (ed-message* ed "The cursor is not in a DEFTILES form drawn with strings (:Design Tiles starts a new one)"))))
 

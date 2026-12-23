@@ -17,7 +17,7 @@
 (defpackage :gameboy
   (:nicknames :gb)
   (:use :common-lisp)
-  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool #:deftexts #:defsave
+  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool #:deftexts #:defsave #:defpalette
            #:build-rom #:write-rom #:rom-listing #:play-rom #:*emulator* #:game-constant #:design-tiles #:gb-error #:gb-error-message))
 
 (defpackage :gb-user (:use :common-lisp :gameboy))
@@ -200,9 +200,9 @@ code ends after LIMIT, the result is that of TOO-BIG, a function of the number o
     #xDC #xCC #x6E #xE6 #xDD #xDD #xD9 #x99 #xBB #xBB #x67 #x63 #x6E #x0E #xEC #xCC #xDD #xDC #x99 #x9F #xBB #xB9 #x33 #x3E)
   "The bytes at 0104 that the Game Boy's boot ROM compares with its own; it will not start a cartridge without them.")
 
-(defun %write-header (rom title &optional battery)
+(defun %write-header (rom title &optional battery color)
   "Fill in the header at 0104-014F, checksums last.  32 KB without a BATTERY needs no mapper; everything else is an MBC5 cartridge,
-with 8 KB of battery-backed memory when BATTERY is true."
+with 8 KB of battery-backed memory when BATTERY is true.  COLOR is that of the game."
   (let ((banks (floor (length rom) 16384)))
     (setf (aref rom #x147) (cond (battery #x1B) ((> banks 2) #x19) (t 0))
           (aref rom #x148) (- (integer-length banks) 2)
@@ -210,6 +210,7 @@ with 8 KB of battery-backed memory when BATTERY is true."
   (let ((a #x104)) (dolist (b *%logo*) (setf (aref rom a) b a (+ a 1))))
   (dotimes (i (min 15 (length title)))
     (let ((c (char-code (char-upcase (char title i))))) (setf (aref rom (+ #x134 i)) (if (<= 32 c 95) c 32))))
+  (when color (setf (aref rom #x143) (if (eq color :only) #xC0 #x80)))
   (setf (aref rom #x14A) 1 (aref rom #x14B) #x33 (aref rom #x144) 48 (aref rom #x145) 48)
   (let ((x 0))
     (loop for a from #x134 to #x14C do (setq x (logand (- x (aref rom a) 1) 255)))

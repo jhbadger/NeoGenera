@@ -248,4 +248,5 @@
     "lisp/gameboy/25-gb-generate.lisp"
     "lisp/gameboy/30-gb-build.lisp"
     "lisp/gameboy/40-gb-library.lisp"
+    "lisp/gameboy/45-gb-color.lisp"
     "lisp/gameboy/50-gb-designer.lisp"))
