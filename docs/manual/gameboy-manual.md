@@ -33,7 +33,7 @@ functions, and tables are computed by Lisp code.
 `main`. Evaluating a definition again replaces it, so you can change one routine in the editor and call `write-rom` again. Routines that
 `main` never reaches are left out of the ROM and are not checked for errors.
 
-`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook*. The guide *Writing Game Boy Games in NeoGenera*,
+`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook* (its instruction booklet is `twinbrook/manual.pdf`). The guide *Writing Game Boy Games in NeoGenera*,
 `docs/gameboy-book/Writing-Game-Boy-Games.epub`, is a tutorial that builds one of them step by step, and explains the design of the others.
 
 ## Definitions

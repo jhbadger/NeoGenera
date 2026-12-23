@@ -3,6 +3,8 @@
 ;;;; Load it from the main directory of NeoGenera and write the ROM with (gb:write-rom "twinbrook.gb").  The arrows walk; A talks, reads and swings the ruler; B throws the tennis ball,
 ;;;; once it is found; START says what to do next.  Facing a snow board or the logbook, A measures the snow, and that saves the game.
 ;;;;
+;;;; The player's booklet is twinbrook/manual.pdf, made from twinbrook/manual/manual.html by make-pdf.swift beside it (macOS).
+;;;;
 ;;;; The file has five parts: the pictures, the words, the places, the engine, and the story, which ties them together.  Pictures come
 ;;;; from the PNG files in the directory twinbrook/.  Words, places, pictures and music are tables; most of them go to other banks.
 
