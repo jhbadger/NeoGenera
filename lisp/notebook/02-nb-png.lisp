@@ -216,11 +216,11 @@ of the image, when DATA is rows of pixels; 0 for none)."
     path))
 
 (defun read-png-file (path)
-  "The IMAGE in the PNG file PATH."
+  "The IMAGE in the PNG file PATH, of any colour type but not interlaced; what is transparent becomes white."
   (let ((bytes (%png-buffer)))
     (with-open-file (in path :element-type '(unsigned-byte 8))
       (loop (let ((b (read-byte in nil nil))) (if b (%png-put bytes b) (return)))))
-    (png-decode-image bytes)))
+    (%ep-png-decode bytes 1)))                          ; the EPUB reader's decoder, which knows every kind of PNG
 
 ;;; ---- base64 -------------------------------------------------------------------------------------------------------------
 

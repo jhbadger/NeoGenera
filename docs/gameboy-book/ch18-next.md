@@ -31,7 +31,7 @@ The brightest pixels become the lightest shade. The width and the height must be
 
 **The time runs out.** Not everything has to happen in each frame. Let half of the enemies think in even frames and the other half in odd ones; nobody will see it. Replace multiplications by tables. For the innermost piece of a slow routine there is `defcode`, which takes assembly language.
 
-**The room runs out** (32 KB). `(defgame name :size 128)` makes a larger cartridge, and the Tool Kit moves maps, tables and tiles to where there is room; `examples/gameboy/atlas.lisp` has eight worlds of 12 KB each. The code itself must still fit in 32 KB, and so must texts in quotes, but those can go in a table with `deftexts`. Before you reach for it, ask whether the game needs to be larger or only better.
+**The room runs out** (32 KB). `(defgame name :size 128)` makes a larger cartridge, and the Tool Kit moves maps, tables and tiles to where there is room; `examples/gameboy/atlas.lisp` has eight worlds of 12 KB each, and `examples/gameboy/twinbrook.lisp` is a complete action adventure of that size, with 44 rooms, talking faces, story pictures, music and saved games. The code itself must still fit in 32 KB, and so must texts in quotes, but those can go in a table with `deftexts`. Before you reach for it, ask whether the game needs to be larger or only better.
 
 **The game should be remembered.** Write `defsave` instead of `defram` for the variables that matter, `(save-game)` where the player rests, and `(load-game)` at the start. In Ember that would be the experience, the gold, the potions and eight yes-or-no answers. It is an evening's work, and a good first change to make to somebody else's game.
 

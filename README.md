@@ -54,7 +54,7 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   fixed-point numbers, tiles and maps drawn in the source, sprites, pools, sound, inline SM83 assembly, macros and tables computed by
   Lisp while the game is built. `:Design Tiles` opens a window for drawing tiles of any size.
   Cartridges have 32, 64 or 128 KB and can save the game. See `:doc gameboy-manual`, `examples/23-gameboy.lisp` and the game `examples/gameboy/bricks.lisp`.
-  The guide [Writing Game Boy Games in NeoGenera](docs/gameboy-book/Writing-Game-Boy-Games.epub) starts with a tutorial and covers action, puzzle and RPG design.
+  The guide [Writing Game Boy Games in NeoGenera](docs/gameboy-book/Writing-Game-Boy-Games.epub) starts with a tutorial and covers action, puzzle and RPG design. `examples/gameboy/twinbrook.lisp` is a whole action adventure, after a novel.
 * **The Wolfram Language reader.** The symbolic mathematics in Wolfram notation (`Integrate[x^2, x]`, `Solve[...]`, `DSolve[...]`), with assignments, definitions with patterns, pure
   functions, `Table` and the list functions, and `Plot`, `ListPlot` and `Plot3D`; `:wl` in the Listener and `wolfram` cells in notebooks. See `:doc wolfram-manual`.
 * **Statice.** The Symbolics object database: entity types and typed attributes, persistent storage (snapshot plus log, crash safe),

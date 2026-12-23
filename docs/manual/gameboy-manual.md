@@ -33,7 +33,7 @@ functions, and tables are computed by Lisp code.
 `main`. Evaluating a definition again replaces it, so you can change one routine in the editor and call `write-rom` again. Routines that
 `main` never reaches are left out of the ROM and are not checked for errors.
 
-`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, and `atlas`, which fills a 128 KB cartridge. The guide *Writing Game Boy Games in NeoGenera*,
+`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook*. The guide *Writing Game Boy Games in NeoGenera*,
 `docs/gameboy-book/Writing-Game-Boy-Games.epub`, is a tutorial that builds one of them step by step, and explains the design of the others.
 
 ## Definitions
@@ -47,7 +47,7 @@ functions, and tables are computed by Lisp code.
 | `(defdata name type value)` | a table in the ROM; `value` is a list or vector computed by Lisp |
 | `(deftexts name "..." ...)` | a table of texts, for `print-text` and `text-char` |
 | `(deftiles name "..##...." ...)` | 8x8 tiles, drawn with `.` `-` `+` `#` or `0` `1` `2` `3`; `name` is the number of the first |
-| `(deftiles name (:png "file.png"))` | tiles from a picture; the brightest pixels are colour 0 |
+| `(deftiles name (:png "file.png"))` | tiles from a picture (any PNG that is not interlaced); the brightest pixels are colour 0 |
 | `(deftiles name (:set forest) ...)` | tiles that are only there after `(load-tiles forest)` |
 | `(defmap name ((#\# wall) (#\. 0)) "##.#" ...)` | a map of tiles drawn as strings |
 | `(defroutine name ((a u8) (b fix)) (:returns u8) body...)` | a routine |

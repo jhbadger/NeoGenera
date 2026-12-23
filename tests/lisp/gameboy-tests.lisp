@@ -584,6 +584,14 @@ tables are in the ROM, and an interrupt routine reads one of them."
     (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
     (is (> (- (* 96 1024) (gameboy::%rom-bank-free rom)) 32768))))                       ; more than a 64 KB one has
 
+(deftest gameboy-twinbrook-builds
+  ;; loading it checks its rooms, doors, texts and songs against each other, and reads greyscale PNG files packed by another program
+  (load "examples/gameboy/twinbrook.lisp")
+  (is-equal '(160 144) (let ((title (read-png-file "examples/gameboy/twinbrook/title.png"))) (list (image-width title) (image-height title))))
+  (let ((rom (build-rom)))
+    (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
+    (is (> (- (* 96 1024) (gameboy::%rom-bank-free rom)) 32768))))
+
 (deftest gameboy-example-games-build
   ;; every game of the guide "Writing Game Boy Games in NeoGenera", and each step of its tutorial
   (dolist (name '("bricks" "stars" "patrol" "hopper" "crates" "ember"
