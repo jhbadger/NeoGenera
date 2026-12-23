@@ -1,7 +1,7 @@
 # The Game Boy Tool Kit
 
 The Game Boy Tool Kit writes Game Boy games. You describe a game in a small typed Lisp, and `write-rom` compiles it to a
-32 KB cartridge file (`.gb`) for the original Game Boy, which any emulator or flash cartridge can run. The Tool Kit does not play the
+cartridge file (`.gb`) of 32, 64 or 128 KB for the original Game Boy, which any emulator or flash cartridge can run. The Tool Kit does not play the
 game itself; use an emulator such as RetroArch, mGBA, SameBoy or BGB.
 
 The language looks like Lisp but compiles straight to the console's processor. There are no lists, closures or garbage collector in the
@@ -33,26 +33,29 @@ functions, and tables are computed by Lisp code.
 `main`. Evaluating a definition again replaces it, so you can change one routine in the editor and call `write-rom` again. Routines that
 `main` never reaches are left out of the ROM and are not checked for errors.
 
-`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`. The guide *Writing Game Boy Games in NeoGenera*,
+`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, and `atlas`, which fills a 128 KB cartridge. The guide *Writing Game Boy Games in NeoGenera*,
 `docs/gameboy-book/Writing-Game-Boy-Games.epub`, is a tutorial that builds one of them step by step, and explains the design of the others.
 
 ## Definitions
 
 | Form | What it defines |
 |---|---|
-| `(defgame name :title "TITLE" :font t)` | a new game; the title in the cartridge header has at most 15 characters |
+| `(defgame name :title "TITLE" :font t :size 32)` | a new game; the title in the cartridge header has at most 15 characters; the size is 32, 64 or 128 KB |
 | `(defconst name value)` | a constant; `value` is evaluated by Lisp |
 | `(defram name type value)` | a variable in memory, zero if `value` is omitted |
+| `(defsave name type value)` | a variable that `save-game` keeps when the console is switched off |
 | `(defdata name type value)` | a table in the ROM; `value` is a list or vector computed by Lisp |
+| `(deftexts name "..." ...)` | a table of texts, for `print-text` and `text-char` |
 | `(deftiles name "..##...." ...)` | 8x8 tiles, drawn with `.` `-` `+` `#` or `0` `1` `2` `3`; `name` is the number of the first |
 | `(deftiles name (:png "file.png"))` | tiles from a picture; the brightest pixels are colour 0 |
+| `(deftiles name (:set forest) ...)` | tiles that are only there after `(load-tiles forest)` |
 | `(defmap name ((#\# wall) (#\. 0)) "##.#" ...)` | a map of tiles drawn as strings |
 | `(defroutine name ((a u8) (b fix)) (:returns u8) body...)` | a routine |
 | `(defcode name ((a u8)) instructions...)` | a routine in assembly language |
 | `(defgbmacro name (args) body...)` | a macro, written in ordinary Lisp |
 | `(defpool name count (field type)...)` | a pool of things such as enemies or shots |
 
-A game can define 128 tiles. They are loaded before `main` starts, pictures wider or higher than 8 pixels being cut into tiles left to right and top to bottom.
+A game can show 128 tiles of its own at a time; those in sets take turns (see [Larger cartridges](#larger-cartridges)). They are loaded before `main` starts, pictures wider or higher than 8 pixels being cut into tiles left to right and top to bottom.
 
 Lisp code that computes a table can ask for the value of a constant or the number of a tile with `(game-constant 'name)`.
 
@@ -142,6 +145,10 @@ A text such as `"Hello"` is the address of its characters, a `u16`, which is wha
 | `(hide-sprite n)`, `(hide-sprites)` | |
 | `(set-tile x y tile)` | change a tile of the background, 32 by 32 tiles of which 20 by 18 show |
 | `(fill-tiles x y width height tile)`, `(draw-map map x y)`, `(clear-screen)` | |
+| `(print-text x y texts i)`, `(text-char texts i n)` | print text `i` of a table made by `deftexts`; its character `n`, 0 after the last |
+| `(copy-table table array)` | copy a whole table to a variable |
+| `(load-tiles set)` | put a set of tiles in place of another |
+| `(save-game)`, `(load-game)`, `(saved-game-p)`, `(erase-save)` | see [Saving](#saving) |
 | `(print-at x y "text")`, `(print-number x y n digits)` | characters 32 to 126 are the tiles with those numbers |
 | `scroll-x`, `scroll-y` | variables: the pixel of the background shown at the top left |
 | `(screen-off)`, `(screen-on)` | drawing a whole screen is much faster with the screen off |
@@ -157,6 +164,53 @@ The hardware registers are byte variables with their usual names: `rlcdc`, `rbgp
 
 `(defroutine name () (:interrupt kind) ...)` runs at the interrupts `vblank`, `stat`, `timer`, `serial` or `joypad`. Such a routine must be
 short, and it cannot call a routine with variables that the main program also calls.
+
+## Saving
+
+Variables defined with `defsave` instead of `defram` can be kept in the cartridge, in memory with a battery:
+
+```lisp
+(defsave gold u16 10)
+(defsave has-key bool)
+
+(defroutine main ()
+  (if (load-game) (print-at 0 0 "WELCOME BACK") (print-at 0 0 "A NEW GAME"))
+  ...
+  (when (pressed start) (save-game)))
+```
+
+`(save-game)` stores all of them. `(load-game)` brings them back and is true, or leaves them alone and is false if nothing good was saved.
+`(saved-game-p)` only asks, and `(erase-save)` forgets. A save has at most 4,092 bytes.
+
+There are two copies of a save, with checksums, and the good one is written last, so whenever the power goes one of them is whole. If you change the names, types or
+order of the `defsave` variables, saves of the older version are not loaded.
+
+Emulators keep the battery's memory in a file beside the ROM, usually `.sav` or `.srm`. An emulator's own save states work with every game and need none of this.
+
+## Larger cartridges
+
+`(defgame name :size 64)` or `:size 128` makes a larger cartridge. `examples/gameboy/atlas.lisp` is one of 128 KB. The console sees only 32 KB at a time; the rest are *banks* that
+take turns. The Tool Kit keeps the code in the first 32 KB and moves tables, maps, texts and tiles that do not fit to the other banks: first tiles and
+letters, then the largest tables. `write-rom` says which were moved. `aref`, `draw-map`, `print-text`, `text-char`, `load-tiles` and
+`copy-table` find them where they are, also in interrupt routines.
+
+* **Code stays within 32 KB**, together with texts in quotes. For a game with many words, use `deftexts`.
+* A table is not moved if the game uses its address, with `address-of` or in assembly code, or if it is defined with `:near t` at the end of its `defdata`.
+* One table can have at most 16 KB to be moved. Split a larger world into several maps.
+* Reading an element of a moved table takes about 33 machine cycles more. For a table that is read many times in a frame, use `:near t`, or
+  copy it to a variable with `copy-table`.
+
+More room does not mean more tiles at once. Give the tiles of each place a set, and load it on the way in:
+
+```lisp
+(deftiles tree  (:set forest) "..####.." ...)
+(deftiles rock  (:set cave)   ".######." ...)
+
+(load-tiles cave)
+```
+
+Sets are numbered from 255 down and other tiles from 128 up, and the largest set and the other tiles together cannot be more than 128. Loading is fast while the screen is off;
+while it is on, it takes up to 52 frames.
 
 ## Assembly language
 
@@ -189,6 +243,6 @@ Outside `gb-user`, use the prefix `gb:`, as in `(gb:write-rom "game.gb")`. Names
 
 ## Limits
 
-* Cartridges are 32 KB, with no memory bank switching and no battery-backed saves.
+* Cartridges have at most 128 KB, and 32 KB of code.
 * The original Game Boy only: a Game Boy Color runs the games in its compatibility colours.
 * The sound routines play single tones and noise; there is no music player. The sound registers are available.

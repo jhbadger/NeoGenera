@@ -52,7 +52,8 @@ mathematics, statistics and bioinformatics. Version **1.1.0**. A scripted tour r
   editor. See `:doc zil-manual` and `examples/22-zil.lisp`.
 * **The Game Boy Tool Kit.** Write Game Boy games in a small statically typed Lisp and turn them into cartridge ROMs for any emulator:
   fixed-point numbers, tiles and maps drawn in the source, sprites, pools, sound, inline SM83 assembly, macros and tables computed by
-  Lisp while the game is built. `:Design Tiles` opens a window for drawing tiles of any size. See `:doc gameboy-manual`, `examples/23-gameboy.lisp` and the game `examples/gameboy/bricks.lisp`.
+  Lisp while the game is built. `:Design Tiles` opens a window for drawing tiles of any size.
+  Cartridges have 32, 64 or 128 KB and can save the game. See `:doc gameboy-manual`, `examples/23-gameboy.lisp` and the game `examples/gameboy/bricks.lisp`.
   The guide [Writing Game Boy Games in NeoGenera](docs/gameboy-book/Writing-Game-Boy-Games.epub) starts with a tutorial and covers action, puzzle and RPG design.
 * **The Wolfram Language reader.** The symbolic mathematics in Wolfram notation (`Integrate[x^2, x]`, `Solve[...]`, `DSolve[...]`), with assignments, definitions with patterns, pure
   functions, `Table` and the list functions, and `Plot`, `ListPlot` and `Plot3D`; `:wl` in the Listener and `wolfram` cells in notebooks. See `:doc wolfram-manual`.

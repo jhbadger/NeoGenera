@@ -27,6 +27,10 @@
       (:const (if (%word-p n) (%emit (list :ld :hl x)) (%load-a x)))
       (:var (if (%word-p n) (progn (%emit (list :ld :hl x)) (%load-word)) (%emit (list :ld :a (list :mem x)))))
       ((:elt :ind) (%gen-address n) (if (%word-p n) (%load-word) (%emit '(:ld :a (:hl)))))
+      ;; the address in HL, the bank in A
+      (:far (if (eq (car y) :var) (%emit (list :ld :hl (caddr y))) (%gen-address y))
+            (%gen x)
+            (%emit-helper (if (%word-p n) :%far-word :%far-byte)))
       (:set (%gen-set n t))
       (:bin (if (%word-p n) (%gen-word ty x y (car (cddddr n))) (%gen-byte ty x y (car (cddddr n)))))
       (:un (%gen y)                                                              ; (:un type :cpl a)

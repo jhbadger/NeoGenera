@@ -26,6 +26,23 @@
 (defun %tone-register (hz)
   (let ((n (round (- 2048 (/ 131072 (rational hz)))))) (if (<= 0 n 2047) n (%fail "The Game Boy cannot play ~A Hz (64 is the lowest)" hz))))
 
+(defun %text-starts (texts)
+  (let ((starts (intern (format nil "~A-STARTS" texts) :keyword)))
+    (unless (%find-object starts) (%fail "~A is not a table made by DEFTEXTS" texts))
+    starts))
+
+(defun %save-layout ()
+  "Where the variables of DEFSAVE start, how many bytes they are and a signature, which changes when any of them does, so that a
+game never loads what another version saved."
+  (let ((saved (%saved-objects)) (n 0) (signature 1))
+    (unless saved (%fail "There is nothing to save: DEFSAVE defines the variables SAVE-GAME keeps"))
+    (dolist (o saved)
+      (setq n (+ n (%object-bytes o)))
+      (loop for c across (format nil "~A ~A ~S;" (%object-label o) (symbol-name (%object-type o)) (%object-dims o))
+            do (setq signature (mod (+ (* signature 31) (char-code c)) 65521))))
+    (when (> n 4092) (%fail "The variables of DEFSAVE have ~D bytes, and a save holds 4092" n))
+    (list (list :%address (%object-name (car saved))) n (+ signature 1))))
+
 (defparameter *%library*
   '(;; the sprite table must be first: the hardware copies it from a multiple of 256
     (defram oam (array u8 160))
@@ -38,6 +55,29 @@
       next (ld a (hl+)) (ld (de) a) (inc de) (dec bc) (ld a b) (or c) (jr nz next) (ret))
     (defcode %clear ()                            ; BC bytes at HL; also runs before there is a stack to speak of
       next (xor a) (ld (hl+) a) (dec bc) (ld a b) (or c) (jr nz next) (ret))
+
+    ;; ---- other banks of the ROM ----
+    ;; Bank 1 is in the window at 4000 except while one of these reads another.  %BANK says which it is, and is stored first, so that
+    ;; an interrupt routine can put back the bank it found.  These three must be below 4000 themselves.
+    (defcode %far-byte ()                         ; A = the byte at HL in bank A
+      (ld (mem %bank) a) (ld (mem #x2000) a) (ld l (hl)) (ld a 1) (ld (mem %bank) a) (ld (mem #x2000) a) (ld a l) (ret))
+    (defcode %far-word ()                         ; HL = the word at HL in bank A
+      (ld (mem %bank) a) (ld (mem #x2000) a) (ld a (hl+)) (ld h (hl)) (ld l a) (ld a 1) (ld (mem %bank) a) (ld (mem #x2000) a) (ret))
+    (defcode %far-copy ((bank u8) (from u16) (to u16) (n u16))
+      (ld a (mem from)) (ld l a) (ld a (mem (+ from 1))) (ld h a) (ld a (mem to)) (ld e a) (ld a (mem (+ to 1))) (ld d a)
+      (ld a (mem n)) (ld c a) (ld a (mem (+ n 1))) (ld b a)
+      (ld a (mem bank)) (ld (mem %bank) a) (ld (mem #x2000) a) (call %copy)
+      (ld a 1) (ld (mem %bank) a) (ld (mem #x2000) a) (ret))
+    (defcode %near-copy ((from u16) (to u16) (n u16))
+      (ld a (mem from)) (ld l a) (ld a (mem (+ from 1))) (ld h a) (ld a (mem to)) (ld e a) (ld a (mem (+ to 1))) (ld d a)
+      (ld a (mem n)) (ld c a) (ld a (mem (+ n 1))) (ld b a) (jp %copy))
+    (defgbmacro copy-table (table array)
+      (let* ((from (%need-object table)) (to (%need-object array)) (n (%object-bytes from)))
+        (when (%object-rom to) (%fail "~A is in the ROM and cannot be changed" array))
+        (unless (<= n (%object-bytes to)) (%fail "~A has ~D bytes and ~A only ~D" table n array (%object-bytes to)))
+        (if (%far-p from)
+            (list :%far-copy (list :%bank-of table) (list :%address table) (list :%address array) n)
+            (list :%near-copy (list :%address table) (list :%address array) n))))
 
     ;; ---- arithmetic the processor lacks ----
     (defcode %mul8 ()                             ; A = A * C
@@ -105,8 +145,27 @@
       (dotimes (j height) (dotimes (i width) (set-tile (+ x i) (+ y j) tile))))
     (defroutine %draw-map ((address u16) (x u8) (y u8) (width u8) (height u8))
       (dotimes (j height) (dotimes (i width) (set-tile (+ x i) (+ y j) (peek address)) (incf address))))
+    (defroutine %draw-far-map ((bank u8) (address u16) (x u8) (y u8) (width u8) (height u8))
+      (dotimes (j height) (dotimes (i width) (set-tile (+ x i) (+ y j) (%far-peek bank address)) (incf address))))
     (defgbmacro draw-map (map x y)
-      (list '%draw-map (list 'address-of map) x y (list 'array-dimension map 1) (list 'array-dimension map 0)))
+      (let ((size (list x y (list :array-dimension map 1) (list :array-dimension map 0))))
+        (if (%far-p (%need-object map))
+            (list* :%draw-far-map (list :%bank-of map) (list :%address map) size)
+            (list* :%draw-map (list :%address map) size))))
+    (defroutine %load-tiles ((from u16) (to u16) (n u16))
+      (if (logtest rlcdc #x80)
+          (while (> n 0) (set-byte to (peek from)) (incf to) (incf from) (decf n))
+          (%near-copy from to n)))
+    (defroutine %load-far-tiles ((bank u8) (from u16) (to u16) (n u16))
+      (if (logtest rlcdc #x80)
+          (while (> n 0) (set-byte to (%far-peek bank from)) (incf to) (incf from) (decf n))
+          (%far-copy bank from to n)))
+    (defgbmacro load-tiles (set)
+      (let ((o (%tileset-object (or (%tileset set) (%fail "~A is not a set of tiles; DEFTILES makes one with (:set ~(~A~))" set set))))
+            (to (+ #x8000 (* 16 (%tileset-next (%tileset set))))))
+        (if (%far-p o)
+            (list :%load-far-tiles (list :%bank-of-label (%object-label o)) (list :%label (%object-label o)) to (%object-bytes o))
+            (list :%load-tiles (list :%label (%object-label o)) to (%object-bytes o)))))
     (defroutine clear-screen () (fill-tiles 0 0 20 18 0))
 
     ;; ---- text ----
@@ -117,6 +176,51 @@
         (decf digits)
         (set-tile (+ x digits) y (+ 48 (u8 (rem n 10))))
         (setf n (truncate n 10))))
+
+    (defroutine %print-far ((bank u8) (x u8) (y u8) (text u16))
+      (let ((c (%far-peek bank text))) (while (/= c 0) (set-tile x y c) (incf x) (incf text) (setf c (%far-peek bank text)))))
+    (defgbmacro print-text (x y texts i)
+      (let ((from (list :+ (list :%address texts) (list :aref (%text-starts texts) i))))
+        (if (%far-p (%need-object texts)) (list :%print-far (list :%bank-of texts) x y from) (list :print-at x y from))))
+    (defgbmacro text-char (texts i n) (list :aref texts (list :+ (list :aref (%text-starts texts) i) n)))
+
+    ;; ---- saving, in the cartridge's battery-backed memory ----
+    ;; Two copies, each a signature that depends on what is saved, a checksum and the bytes.  Whenever the power goes, one is whole.
+    (defroutine %save-copy ((to u16) (from u16) (n u16) (signature u16))
+      (let ((s1 (lo signature)) (s2 (hi signature)) (at u16 (+ to 4)))
+        (setf (peek16 to) 0)
+        (dotimes (i n) (let ((v (peek from))) (poke at v) (incf s1 v) (incf s2 s1)) (incf from) (incf at))
+        (poke (+ to 2) s1) (poke (+ to 3) s2)
+        (setf (peek16 to) signature)))
+    (defroutine %good-copy ((at u16) (n u16) (signature u16)) (:returns bool)
+      (let ((s1 (lo signature)) (s2 (hi signature)) (from u16 (+ at 4)))
+        (dotimes (i n) (incf s1 (peek from)) (incf s2 s1) (incf from))
+        (and (= (peek16 at) signature) (= (peek (+ at 2)) s1) (= (peek (+ at 3)) s2))))
+    (defroutine %open-save () (poke 0 10) (poke #x4000 0))
+    (defroutine %close-save () (poke 0 0))
+    (defroutine %save-game ((from u16) (n u16) (signature u16))
+      (%open-save)
+      ;; the good copy is written last
+      (if (%good-copy #xA000 n signature)
+          (progn (%save-copy #xB000 from n signature) (%save-copy #xA000 from n signature))
+          (progn (%save-copy #xA000 from n signature) (%save-copy #xB000 from n signature)))
+      (%close-save))
+    (defroutine %find-save ((n u16) (signature u16)) (:returns u16)
+      (%open-save)
+      (cond ((%good-copy #xA000 n signature) #xA000) ((%good-copy #xB000 n signature) #xB000) (t 0)))
+    (defroutine %load-game ((to u16) (n u16) (signature u16)) (:returns bool)
+      (let* ((from (%find-save n signature)) (found (/= from 0)))
+        (when found
+          (incf from 4)
+          (dotimes (i n) (poke to (peek from)) (incf to) (incf from)))
+        (%close-save)
+        found))
+    (defroutine %saved-game-p ((n u16) (signature u16)) (:returns bool)
+      (let ((from (%find-save n signature))) (%close-save) (/= from 0)))
+    (defroutine erase-save () (%open-save) (setf (peek16 #xA000) 0 (peek16 #xB000) 0) (%close-save))
+    (defgbmacro save-game () (cons :%save-game (%save-layout)))
+    (defgbmacro load-game () (cons :%load-game (%save-layout)))
+    (defgbmacro saved-game-p () (cons :%saved-game-p (cdr (%save-layout))))
 
     ;; ---- sprites ----
     (defcode %put-sprite ((n u8) (x u8) (y u8) (tile u8) (flags u8))
@@ -161,10 +265,12 @@
   `(list ,@(loop for d in *%library* when (eq (car d) 'defgbmacro) collect `(cons ',(cadr d) (lambda ,(caddr d) ,@(cdddr d))))))
 (defparameter *%library-macros* (%library-macros))
 
-(defun %start-game (title font)
-  (setq *game* (%make-game :title title :font font))
+(defun %start-game (title font &optional (size 32))
+  (unless (member size '(32 64 128)) (%fail "A cartridge has 32, 64 or 128 KB, not ~S" size))
+  (setq *game* (%make-game :title title :font font :size size))
   (let ((*%loading-library* t))
     (dolist (h *%hardware*) (%define-hardware (car h) (cadr h)))
+    (%define-hardware :%bank "%BANK")              ; BUILD-ROM gives it a place if the game has other banks
     (dolist (d *%library*)
       (case (car d)
         (defram (%define-ram (cadr d) (caddr d) nil nil))

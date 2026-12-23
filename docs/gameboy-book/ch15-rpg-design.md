@@ -22,7 +22,7 @@ If one link is missing the wheel stops. If gold buys nothing worth having, nobod
 
 ## How big?
 
-The famous role-playing games of the Game Boy came on cartridges four to thirty times the size of ours, with a battery to save the game. A quest for our 32 KB, played in one sitting, has to be *short*. Think of a short story, not of a novel. Ember has three places, three kinds of monster and a dragon, six people, three chests. A script that knows the way needs under four minutes. A person who doesn't should expect a good deal longer.
+The famous role-playing games of the Game Boy came on cartridges four to thirty times the size of ours, with a battery to save the game. A quest for 32 KB, played in one sitting, has to be *short*. Think of a short story, not of a novel. Ember has three places, three kinds of monster and a dragon, six people, three chests. A script that knows the way needs under four minutes. A person who doesn't should expect a good deal longer.
 
 Short is a chance. Every person can say something worth hearing. Every chest can matter. You can cut everything that is there "because these games have it".
 
@@ -61,7 +61,7 @@ That is small, but no row is always right. MP that you spend on a bat you won't 
 
 ## Losing
 
-What should it cost? If it costs nothing, danger is a word. If it costs an hour, people stop, and with a game that can't be saved an hour is all they have. In Ember the hero wakes up in the village with half of the gold. What you have *learnt* and what you have *found* stay yours. So even a lost fight was worth something, and you try again in a minute.
+What should it cost? If it costs nothing, danger is a word. If it costs an hour, people stop, and with a game that isn't saved an hour is all they have. In Ember the hero wakes up in the village with half of the gold. What you have *learnt* and what you have *found* stay yours. So even a lost fight was worth something, and you try again in a minute.
 
 ## Numbers
 

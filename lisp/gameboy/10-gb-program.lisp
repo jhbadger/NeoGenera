@@ -7,15 +7,19 @@
 (in-package :gameboy)
 
 (defstruct (%game (:constructor %make-game))
-  title font
+  title font (size 32)       ; SIZE is that of the cartridge in KB
   (consts (make-hash-table)) (objects (make-hash-table)) (macros (make-hash-table)) (routines (make-hash-table))
   (order nil)                ; objects in reverse order of definition
   (tiles nil)                ; byte lists of the tiles loaded at the start, in reverse
   (next-tile 128)
-  (pictures nil)             ; (name first-tile width height) for each DEFTILES
+  (pictures nil)             ; (name first-tile width height set) for each DEFTILES
+  (tilesets nil)             ; the sets of tiles LOAD-TILES loads
   (library nil))             ; names the run-time library defines
 
-(defstruct (%object (:constructor %make-object)) name type dims rom value label address)
+(defstruct (%object (:constructor %make-object)) name type dims rom value label address near saved)
+
+;; the tiles of a set are numbered from 255 down, each new picture before the others: TILES starts with the tile number NEXT
+(defstruct (%tileset (:constructor %make-tileset (name))) name (next 256) (tiles nil))
 
 (defstruct (%routine (:constructor %make-routine))
   name params returns interrupt body asm
@@ -104,9 +108,9 @@
 
 (defun %object-count (o) (if (%object-dims o) (reduce #'* (%object-dims o)) 1))
 
-(defun %define-ram (name type value value-p)
+(defun %define-ram (name type value value-p &optional saved)
   (multiple-value-bind (ty dims) (%parse-object-type type)
-    (let ((o (%make-object :name (%key name) :type ty :dims dims :label (symbol-name (%key name)))))
+    (let ((o (%make-object :name (%key name) :type ty :dims dims :saved saved :label (symbol-name (%key name)))))
       (when value-p
         (let ((l (mapcar (lambda (v) (%encode-number v ty)) (%flatten value))))
           (unless (<= (length l) (%object-count o)) (%fail "~A has ~D initial values for ~D elements" name (length l) (%object-count o)))
@@ -114,14 +118,24 @@
       (%add-object o)
       name)))
 
-(defun %define-data (name type value)
+(defun %define-data (name type value &optional near)
   (let ((values (%flatten value)))
     (multiple-value-bind (ty dims) (%parse-object-type type)
-      (let ((o (%make-object :name (%key name) :type ty :dims (or dims (list (length values))) :rom t :label (symbol-name (%key name))
+      (let ((o (%make-object :name (%key name) :type ty :dims (or dims (list (length values))) :rom t :near near :label (symbol-name (%key name))
                              :value (mapcar (lambda (v) (%encode-number v ty)) values))))
         (unless (= (length values) (%object-count o)) (%fail "~A has ~D values for ~D elements" name (length values) (%object-count o)))
         (%add-object o)
         name))))
+
+(defun %define-texts (name texts)
+  "The TEXTS one after the other, each ended by a zero, and the table NAME-STARTS of where they start."
+  (unless texts (%fail "~A has no texts" name))
+  (let ((at 0) (starts nil))
+    (dolist (x texts)
+      (unless (stringp x) (%fail "~S is not a text" x))
+      (push at starts) (setq at (+ at (length x) 1)))
+    (%define-data (intern (format nil "~A-STARTS" (symbol-name name)) :keyword) :u16 (nreverse starts))
+    (%define-data name :u8 (loop for x in texts nconc (append (map 'list #'char-code x) (list 0))))))
 
 (defun %define-hardware (name address &optional (type :u8))
   (%add-object (%make-object :name (%key name) :type type :address address :label address)))
@@ -156,39 +170,57 @@
                                (l (floor (+ (* 299 (ash c -16)) (* 587 (logand (ash c -8) 255)) (* 114 (logand c 255))) 1000)))
                           (- 3 (ash l -6))))))
 
-(defun %define-tiles (name rows)
+(defun %tileset (name)
+  "The set of tiles NAME of the current game, or NIL."
+  (find (%key name) (%game-tilesets (%the-game)) :key #'%tileset-name))
+
+(defun %check-tile-numbers ()
+  "The tiles that are always there grow up from 128 and those of a set down from 255; they must not meet."
+  (dolist (s (%game-tilesets *game*))
+    (when (< (%tileset-next s) (%game-next-tile *game*))
+      (%fail "Too many tiles: those of the set ~A and those that are always there do not fit in the 128 a game can show" (%tileset-name s)))))
+
+(defun %define-tiles (name rows &optional set)
+  "ROWS is a list of strings or (:PNG file); SET names the set of tiles they belong to, if any."
   (let* ((g (%the-game))
          (image (and (eq (car rows) :png) (read-png-file (cadr rows))))
          (width (if image (image-width image) (length (car rows)))) (height (if image (image-height image) (length rows)))
          (key (%key name)) (old (assoc key (%game-pictures g)))
+         (holder (and set (or (%tileset set) (car (push (%make-tileset (%key set)) (%game-tilesets g))))))
          (tiles (if image
                     (%tiles-from-image image)
                     (let ((w width))
                       (dolist (r rows) (unless (= (length r) w) (%fail "The rows of the tiles ~A have different lengths" name)))
                       (%tiles-from-pixels w (length rows) (lambda (x y) (%pixel-value (char (nth y rows) x)))))))
          ;; defined again with as many tiles, it keeps its numbers, so trying out a drawing does not use up the 128
-         (again (and old (= (length tiles) (floor (* (caddr old) (cadddr old)) 64))))
-         (first (if again (cadr old) (%game-next-tile g))))
+         (again (and old (eq (nth 4 old) (and set (%key set))) (= (length tiles) (floor (* (caddr old) (cadddr old)) 64))))
+         (first (cond (again (cadr old)) (set (- (%tileset-next holder) (length tiles))) (t (%game-next-tile g)))))
     (when (> (+ first (length tiles)) 256) (%fail "Too many tiles: ~A does not fit in the 128 a game can define" name))
+    (when (< first 128) (%fail "Too many tiles: ~A does not fit in the 128 a set can have" name))
     (%define-const name first)
-    (if again
-        (let ((all (%game-tiles g)))            ; the last tile comes first
-          (loop for tile in tiles for n from first
-                do (setf (nth (- (%game-next-tile g) 1 n) all) tile)))
-        (progn (setf (%game-next-tile g) (+ first (length tiles)))
-               (dolist (tile tiles) (push tile (%game-tiles g)))))
-    (setf (%game-pictures g) (cons (list key first width height) (remove old (%game-pictures g))))
+    (cond ((and again set)
+           (loop for tile in tiles for n from (- first (%tileset-next holder)) do (setf (nth n (%tileset-tiles holder)) tile)))
+          (again
+           (let ((all (%game-tiles g)))            ; the last tile comes first
+             (loop for tile in tiles for n from first
+                   do (setf (nth (- (%game-next-tile g) 1 n) all) tile))))
+          (set (setf (%tileset-next holder) first (%tileset-tiles holder) (append tiles (%tileset-tiles holder))))
+          (t (setf (%game-next-tile g) (+ first (length tiles)))
+             (dolist (tile tiles) (push tile (%game-tiles g)))))
+    (let ((*game* g)) (%check-tile-numbers))
+    (setf (%game-pictures g) (cons (list key first width height (and set (%key set))) (remove old (%game-pictures g))))
     name))
 
 (defun %tile-rows (name)
   "The tiles NAME of the current game as the strings that would draw them."
-  (destructuring-bind (key first width height) (or (assoc (%key name) (%game-pictures (%the-game))) (%fail "This game has no tiles ~A" name))
+  (destructuring-bind (key first width height set) (or (assoc (%key name) (%game-pictures (%the-game))) (%fail "This game has no tiles ~A" name))
     (declare (ignore key))
-    (let ((tiles (coerce (reverse (%game-tiles (%the-game))) 'vector)) (across (floor width 8)))
+    (let ((tiles (coerce (if set (%tileset-tiles (%tileset set)) (reverse (%game-tiles (%the-game)))) 'vector))
+          (base (if set (%tileset-next (%tileset set)) 128)) (across (floor width 8)))
       (loop for y below height
             collect (let ((row (make-string width)))
                       (dotimes (x width row)
-                        (let* ((tile (aref tiles (+ (- first 128) (* across (floor y 8)) (floor x 8)))) (line (mod y 8)) (bit (- 7 (mod x 8)))
+                        (let* ((tile (aref tiles (+ (- first base) (* across (floor y 8)) (floor x 8)))) (line (mod y 8)) (bit (- 7 (mod x 8)))
                                (lo (nth (* 2 line) tile)) (hi (nth (+ 1 (* 2 line)) tile)))
                           (setf (char row x) (char ".-+#" (+ (logand 1 (ash lo (- bit))) (* 2 (logand 1 (ash hi (- bit))))))))))))))
 
@@ -243,10 +275,11 @@
 
 ;;; ---- the defining macros -------------------------------------------------------------------------------------------------------
 
-(defmacro defgame (name &key (title (string name)) (font t))
+(defmacro defgame (name &key (title (string name)) (font t) (size 32))
   "Start a new game called NAME: the definitions that follow belong to it, until the next DEFGAME.  TITLE goes in the cartridge header
-(15 characters at most).  With :FONT NIL the built-in letters are left out."
-  `(progn (%start-game ,title ,font) ',name))
+(15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64 or 128.
+In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM."
+  `(progn (%start-game ,title ,font ,size) ',name))
 
 (defmacro defconst (name value &optional documentation)
   "A constant of the game.  VALUE is evaluated by Lisp when the game is defined, so any Lisp function can compute it."
@@ -258,15 +291,26 @@
 (evaluated by Lisp when the game is defined; a list for an array) or zero."
   `(%define-ram ',name ',type ,value ,value-p))
 
-(defmacro defdata (name type value)
+(defmacro defsave (name type &optional (value nil value-p))
+  "A variable like those of DEFRAM that SAVE-GAME keeps in the cartridge's battery-backed memory and LOAD-GAME brings back."
+  `(%define-ram ',name ',type ,value ,value-p t))
+
+(defmacro deftexts (name &rest texts)
+  "A table of texts, for PRINT-TEXT and TEXT-CHAR.  NAME-STARTS is the table of where each of them starts."
+  `(%define-texts ',name ',texts))
+
+(defmacro defdata (name type value &key near)
   "A table in the ROM.  TYPE is an element type or (array type dimension...); VALUE, evaluated by Lisp when the game is defined, is a
-list (possibly nested) or vector of the elements."
-  `(%define-data ',name ',type ,value))
+list (possibly nested) or vector of the elements.  In a cartridge of more than 32 KB, NEAR keeps the table beside the code, where
+reading it is faster."
+  `(%define-data ',name ',type ,value ,near))
 
 (defmacro deftiles (name &rest rows)
   "One or more 8x8 tiles, drawn as strings of the four shades . - + # (or 0 1 2 3), or read from a picture with (:PNG \"file.png\").
-NAME becomes the number of the first; the others follow, left to right and top to bottom.  The tiles are loaded when the game starts."
-  `(%define-tiles ',name ',(if (and (consp (car rows)) (eq (caar rows) :png)) (car rows) rows)))
+NAME becomes the number of the first; the others follow, left to right and top to bottom.  The tiles are loaded when the game starts,
+unless (:SET set) comes before the rows: then (LOAD-TILES set) loads them, with the others of that set, in place of another set's."
+  (let ((set (and (consp (car rows)) (eq (caar rows) :set) (cadr (pop rows)))))
+    `(%define-tiles ',name ',(if (and (consp (car rows)) (eq (caar rows) :png)) (car rows) rows) ',set)))
 
 (defmacro defmap (name legend &rest rows)
   "A map of tiles drawn as strings.  LEGEND lists (character tile), each tile a number or a name made by DEFTILES."

@@ -6,11 +6,14 @@ The complete reference is `:doc gameboy-manual`.
 
 | Form | Defines |
 |---|---|
-| `(defgame name :title "TITLE")` | a new game |
+| `(defgame name :title "TITLE" :size 32)` | a new game, of 32, 64 or 128 KB |
 | `(defconst name value)` | a constant, computed by Lisp |
 | `(defram name type value)` | a variable |
+| `(defsave name type value)` | a variable that `save-game` keeps |
 | `(defdata name type value)` | a table in the cartridge, computed by Lisp |
+| `(deftexts name "text"...)` | a table of texts |
 | `(deftiles name rows...)` or `(deftiles name (:png "file"))` | tiles; `C-c C-t` or `:Design Tiles` draws them in a window |
+| `(deftiles name (:set forest) rows...)` | tiles that `(load-tiles forest)` loads |
 | `(defmap name ((#\# tile)...) rows...)` | a map of tiles |
 | `(defroutine name ((x u8)...) (:returns type) body...)` | a routine |
 | `(defpool name count (field type)...)` | a pool |
@@ -42,6 +45,9 @@ The complete reference is `:doc gameboy-manual`.
 | `(fill-tiles x y width height tile)` | fill a rectangle |
 | `(draw-map map x y)` `(clear-screen)` | |
 | `(print-at x y "text")` `(print-number x y n digits)` | |
+| `(print-text x y texts i)` `(text-char texts i n)` | text `i` of a table; its character `n` |
+| `(save-game)` `(load-game)` `(saved-game-p)` `(erase-save)` | the `defsave` variables |
+| `(load-tiles set)` `(copy-table table array)` | |
 | `(screen-off)` `(screen-on)` | for drawing a lot at once |
 | `scroll-x` `scroll-y` | where the screen lies on the background |
 | `(random-byte)` `(random-below n)` | |

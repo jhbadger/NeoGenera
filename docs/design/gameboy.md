@@ -36,6 +36,14 @@ reloads and jumps to jumps. A reload from a numeric address is kept, because tha
 **Video memory.** `set-byte` queues writes (40 of 3 bytes); the vertical-blank handler does the sprite DMA, empties the queue and sets the scroll
 registers, in about 800 of the 1,140 cycles available.
 
+**Banks.** Bank 1 is in the window at `4000` except while `%far-byte`, `%far-word` or `%far-copy` reads another one, and these are below `4000`. So code, near tables and
+addresses work as in 32 KB, and only the reading of a *moved* table is compiled differently (the node `:far`). Which tables have to move depends on the size of the code and the code on
+which have moved, so `build-rom` compiles, moves as much as was too much (`%move-tables`) and compiles again; every round moves something. Tables whose addresses the game uses are pinned, since
+an address without a bank would silently read the wrong bytes. `%BANK` holds the current bank and is written before the mapper, so an interrupt routine, which switches to bank 1, can put back what it found.
+A 32 KB game contains none of this. The mapper is an MBC5.
+
+**Saves.** The `defsave` variables are placed together, so a save is one block with a checksum and a signature made from their names and types. There are two copies and the good one is written last.
+
 **Jumps.** `:jmp` starts as `JR` and grows to `JP` where it must. Growth is monotonic, so the iteration ends.
 
 ## Testing
@@ -45,8 +53,11 @@ expressions and compares the results with Lisp's. The interpreter decodes instru
 misunderstanding, so in development the same ROMs were run in Gambatte and mGBA through the libretro interface: 48 ROMs of 60 expressions
 each agreed in both, as did 51,840 expressions in the interpreter. The example game was played by a script in both.
 
+`*%move-everything*` moves every table that can be moved. With it, random expressions run with an interrupt every 97 instructions, and the example games, played by the same script as the 32 KB ones in both
+emulators, showed the same pictures (with a fixed random seed, and a delay of two frames for the two whose levels take longer to draw). Saves are tested by cutting the power at 45 places.
+
 ## Not done
 
-* Bank switching (the linker has one address space), save memory, Game Boy Color features.
+* Code in more than 32 KB (calls between banks), Game Boy Color features.
 * Register allocation. Locals always live in memory.
 * Music, and compression of tiles or maps.

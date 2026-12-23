@@ -27,13 +27,13 @@ The brightest pixels become the lightest shade. The width and the height must be
 
 ## The limits you may meet
 
-**The tiles run out** (128). Look for tiles that are the same, or the same when flipped. If a title picture and the game don't need to be there at the same time, `set-byte` can replace tiles while the screen is off, but you will have to work out the addresses yourself.
+**The tiles run out** (128). Look for tiles that are the same, or the same when flipped. If a title picture and the game don't need to be there at the same time, put each group in a set, `(deftiles tree (:set forest) ...)`, and call `(load-tiles forest)` when it is wanted.
 
 **The time runs out.** Not everything has to happen in each frame. Let half of the enemies think in even frames and the other half in odd ones; nobody will see it. Replace multiplications by tables. For the innermost piece of a slow routine there is `defcode`, which takes assembly language.
 
-**The room runs out** (32 KB). Larger cartridges switch *banks* of memory in and out, and the Tool Kit doesn't do that yet. Before you wish for it, look at what takes up the room. It is nearly always maps, and maps can be packed: a row that says *twelve times grass* takes two bytes.
+**The room runs out** (32 KB). `(defgame name :size 128)` makes a larger cartridge, and the Tool Kit moves maps, tables and tiles to where there is room; `examples/gameboy/atlas.lisp` has eight worlds of 12 KB each. The code itself must still fit in 32 KB, and so must texts in quotes, but those can go in a table with `deftexts`. Before you reach for it, ask whether the game needs to be larger or only better.
 
-**The game should be remembered.** Without a battery there is an older way, the password. Pack what matters into a few bytes, show them as letters, and let the player type them in. In Ember that would be the experience, the gold, the potions and eight yes-or-no answers.
+**The game should be remembered.** Write `defsave` instead of `defram` for the variables that matter, `(save-game)` where the player rests, and `(load-game)` at the start. In Ember that would be the experience, the gold, the potions and eight yes-or-no answers. It is an evening's work, and a good first change to make to somebody else's game.
 
 **Music.** `play-tone` and `play-noise` are for effects. The console can play three notes at the same time and noise. A simple player is a table of notes and a countdown, called once in each frame, and that is a good project. The sound registers have their usual names, `rnr11` and so on, and `:doc gameboy-manual` lists what the language gives you.
 

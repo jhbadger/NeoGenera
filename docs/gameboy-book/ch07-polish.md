@@ -40,7 +40,7 @@ For every eight stars you catch, the stars fall a little faster and come a littl
 
 {{stars.lisp main}}
 
-The best score is one variable and two lines, and it changes what a lost game means: not *you failed* but *nineteen; the best is twenty-two*. It lives in memory, so it is forgotten when the console is switched off. Cartridges that remember have a battery, which the Tool Kit doesn't support.
+The best score is one variable and two lines, and it changes what a lost game means: not *you failed* but *nineteen; the best is twenty-two*. It lives in memory, so it is forgotten when the console is switched off. Cartridges that remember have a battery. If yours should, write `defsave` instead of `defram`, call `(load-game)` at the start and `(save-game)` when there is a new best.
 
 ![And once more](images/stars-over.png)
 

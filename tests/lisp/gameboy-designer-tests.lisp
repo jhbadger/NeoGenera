@@ -225,6 +225,22 @@
       (td-resize w 16 16) (%td-keys wm "a")                               ; more tiles need new numbers
       (is-equal 131 (gameboy:game-constant 'wide)))))
 
+(deftest tile-designer-keeps-the-set
+  (let* ((rows (loop repeat 8 collect "........")) (source (format nil "(deftiles rock (:set cave)~{~%  ~S~})~%" rows)) (b (make-buffer "s" source)) (form (car (%td-forms source))))
+    (multiple-value-bind (wm w) (%td-setup)
+      (declare (ignore wm))
+      (td-load w (car form) (nth 3 form) b (nth 4 form))
+      (is-equal (string-trim '(#\Newline) source) (tile-design-text w))
+      (td-set w 0 0 3) (td-put-in-buffer w b)
+      (is (search "(deftiles rock (:set cave)" (buffer-string b))) (is (search "\"#.......\"" (buffer-string b)))
+      (td-resize w 8 16) (td-put-in-buffer w b)
+      (is-equal 1 (length (%td-forms (buffer-string b))))
+      (is (search "(deftiles rock (:set cave)" (buffer-string b)))
+      (let ((gameboy::*game* nil))
+        (gameboy::%start-game "T" t)
+        (td-define w)
+        (is-equal 254 (gameboy:game-constant 'rock))))))
+
 (deftest tile-designer-closing
   (multiple-value-bind (wm w) (%td-setup)
     (%td-keys wm "q") (is (not (member w (wm-windows wm)))))           ; nothing to lose

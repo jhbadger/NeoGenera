@@ -38,7 +38,7 @@ A Game Boy was played on buses. Its minute should be about a minute, and it shou
 
 **128 tiles.** *This* is what stops you. A 16 by 16 figure is four tiles, and with two steps of walking in three directions it is twenty-four. Spend tiles on what the player looks at. Use the flips, which are free: the heroes of Hopper and Ember face both ways with one set of pictures.
 
-**No saves.** With this Tool Kit a game is forgotten when the power goes off. So a game should be a good evening at most, or a good five minutes many times. That isn't a poor sort of game.
+**Think twice about saving.** The Tool Kit can do it (`defsave`), but the games in this book are forgotten when the power goes off. So each is a good evening at most, or a good five minutes many times. That isn't a poor sort of game.
 
 ## Difficulty
 

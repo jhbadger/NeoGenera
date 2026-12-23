@@ -17,7 +17,7 @@
 (defpackage :gameboy
   (:nicknames :gb)
   (:use :common-lisp)
-  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool
+  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool #:deftexts #:defsave
            #:build-rom #:write-rom #:rom-listing #:play-rom #:*emulator* #:game-constant #:design-tiles #:gb-error #:gb-error-message))
 
 (defpackage :gb-user (:use :common-lisp :gameboy))
@@ -39,6 +39,7 @@
 
 (defvar *%symbols* nil "Label (a string) -> address, while linking.")
 (defvar *%frames* nil "Routine name -> address of its frame, while linking.")
+(defvar *%banks* nil "Label -> the ROM bank of a table that has been moved out of the first 32 KB, while linking.")
 
 (defun %expr-value (e)
   "The value of the expression E, or NIL if it mentions a label with no address yet."
@@ -49,6 +50,7 @@
            (:frame (let ((base (gethash (cadr e) *%frames*))) (and base (+ base (caddr e)))))
            (:lo (let ((v (%expr-value (cadr e)))) (and v (logand v 255))))
            (:hi (let ((v (%expr-value (cadr e)))) (and v (logand (ash v -8) 255))))
+           (:bank (if *%banks* (gethash (cadr e) *%banks* 1) 1))
            ((:+ :-) (let ((a (%expr-value (cadr e))) (b (%expr-value (caddr e))))
                       (and a b (if (eq (car e) :+) (+ a b) (- a b)))))
            (t (%fail "~S is not an operand" e))))
@@ -74,7 +76,7 @@
 (defun %cc (x) (and x (position x '(:nz :z :nc :c))))
 (defun %mem-p (x) (and (consp x) (eq (car x) :mem)))
 (defun %expr-p (x)
-  (or (integerp x) (stringp x) (and (consp x) (member (car x) '(:+ :- :lo :hi :frame)) t)))
+  (or (integerp x) (stringp x) (and (consp x) (member (car x) '(:+ :- :lo :hi :bank :frame)) t)))
 
 (defparameter *%plain-opcodes*
   '((:nop 0) (:halt #x76) (:stop #x10 0) (:di #xF3) (:ei #xFB) (:daa #x27) (:cpl #x2F) (:scf #x37) (:ccf #x3F)
@@ -145,10 +147,11 @@
 
 ;;; ---- linking ---------------------------------------------------------------------------------------------------------------
 
-(defun %link (items origin limit rom)
+(defun %link (items origin limit rom &optional too-big)
   "Give the labels in ITEMS (instructions and (:label name)) addresses from ORIGIN on and store the code in the byte vector ROM.
 Every :JMP starts as a two-byte JR; those that do not reach become JP, which can only push others out of reach, so repeating until
-nothing changes ends.  Returns the address after the last byte and the list of (address . instruction) for a listing."
+nothing changes ends.  Returns the address after the last byte and the list of (address . instruction) for a listing.  When the
+code ends after LIMIT, the result is that of TOO-BIG, a function of the number of bytes, or an error without one."
   (let ((long (make-hash-table :test 'eq)) (sizes (make-hash-table :test 'eq)) (end origin) (listing nil))
     (dolist (i items)
       (unless (eq (car i) :label) (setf (gethash i sizes) (%encoded-size (%encode i)))))
@@ -165,6 +168,7 @@ nothing changes ends.  Returns the address after the last byte and the list of (
                 (unless (<= -128 d 127)
                   (setf (gethash i long) t (gethash i sizes) 3 changed t))))))
         (unless changed (return))))
+    (when (and too-big (> end limit)) (return-from %link (funcall too-big (- end limit))))
     (when (> end limit)
       (%fail "The game is too big: ~D bytes more than the ~D KB cartridge holds" (- end limit) (floor limit 1024)))
     (let ((pc origin))
@@ -196,8 +200,13 @@ nothing changes ends.  Returns the address after the last byte and the list of (
     #xDC #xCC #x6E #xE6 #xDD #xDD #xD9 #x99 #xBB #xBB #x67 #x63 #x6E #x0E #xEC #xCC #xDD #xDC #x99 #x9F #xBB #xB9 #x33 #x3E)
   "The bytes at 0104 that the Game Boy's boot ROM compares with its own; it will not start a cartridge without them.")
 
-(defun %write-header (rom title)
-  "Fill in the header at 0104-014F of a 32 KB cartridge with no mapper, checksums last."
+(defun %write-header (rom title &optional battery)
+  "Fill in the header at 0104-014F, checksums last.  32 KB without a BATTERY needs no mapper; everything else is an MBC5 cartridge,
+with 8 KB of battery-backed memory when BATTERY is true."
+  (let ((banks (floor (length rom) 16384)))
+    (setf (aref rom #x147) (cond (battery #x1B) ((> banks 2) #x19) (t 0))
+          (aref rom #x148) (- (integer-length banks) 2)
+          (aref rom #x149) (if battery 2 0)))
   (let ((a #x104)) (dolist (b *%logo*) (setf (aref rom a) b a (+ a 1))))
   (dotimes (i (min 15 (length title)))
     (let ((c (char-code (char-upcase (char title i))))) (setf (aref rom (+ #x134 i)) (if (<= 32 c 95) c 32))))

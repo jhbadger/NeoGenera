@@ -4,6 +4,7 @@
 ;;;;
 ;;;;   (:lit nil number)              a number whose type is still open         (:const type expr)      a link-time constant
 ;;;;   (:var type address)            a variable at a fixed address             (:elt type base index)  element INDEX of an array
+;;;;   (:far type bank-node place)    PLACE, an :elt, :var or :ind, in another bank of the ROM
 ;;;;   (:ind type address-node)       memory at a computed address              (:set type place value)
 ;;;;   (:bin type op a b) (:un type op a) (:shift type n a) (:shiftv type direction a count)    (:conv type from a)
 ;;;;   (:cmp :bool op a b) (:and :bool a b) (:or :bool a b) (:not :bool a)
@@ -21,6 +22,15 @@
 (defvar *%blocks* nil "The enclosing blocks: (name exit-label type), innermost first; loops are named NIL.")
 (defvar *%label-count* 0)
 (defvar *%strings* nil "String -> label.")
+(defvar *%far* nil "The labels of the tables that are in other banks of the ROM than the code.")
+(defvar *%pinned* nil "The labels of the tables that cannot be, because the game uses their addresses.")
+
+(defun %far-p (o) (and (member (%object-label o) *%far* :test #'string=) t))
+(defun %pin (o)
+  (when (%object-rom o)
+    (when (%far-p o) (%fail "The address of ~A is used after the table was moved to another bank" (%object-name o)))
+    (pushnew (%object-label o) *%pinned* :test #'string=)))
+(defun %bank-node (o) (list :const :u8 (if (%far-p o) (list :bank (%object-label o)) 1)))
 
 (defun %new-label ()
   (setq *%label-count* (+ *%label-count* 1))
@@ -320,9 +330,10 @@
       (loop for n in (cdr nodes) for d in (cdr dims)
             do (setq total (* total d)
                      index (%arith :+ (%arith :* (if (or (%lit-p index) (<= total 256)) index (%convert index :u16)) (%lit d)) n)))
-      (if (%lit-p index)
-          (list :var (%object-type o) (%expr+ (%object-label o) (* size (caddr index))))
-          (list :elt (%object-type o) (%object-label o) (%index index))))))
+      (let ((place (if (%lit-p index)
+                       (list :var (%object-type o) (%expr+ (%object-label o) (* size (caddr index))))
+                       (list :elt (%object-type o) (%object-label o) (%index index)))))
+        (if (%far-p o) (list :far (%object-type o) (%bank-node o) place) place)))))
 
 (defun %analyze-address (form) (%coerce (%typed (%analyze form)) :u16))
 (defun %make-ind (ty a) (if (eq (car a) :const) (list :var ty (caddr a)) (list :ind ty a)))
@@ -331,16 +342,22 @@
 (%defform :poke (address value) (list :set :u8 (%make-ind :u8 (%analyze-address address)) (%coerce (%analyze value) :u8)))
 (%defform :address-of (name)
   (let ((r (%find-routine name)))
-    (if r (%fail "The address of a routine is not available") (list :const :u16 (%object-label (%need-object name))))))
+    (if r (%fail "The address of a routine is not available") (let ((o (%need-object name))) (%pin o) (list :const :u16 (%object-label o))))))
+;; for the library, which knows what to do with an address in another bank
+(%defform :%address (name) (list :const :u16 (%object-label (%need-object name))))
+(%defform :%label (label) (list :const :u16 label))
+(%defform :%bank-of-label (label) (list :const :u8 (list :bank label)))
+(%defform :%bank-of (name) (%bank-node (%need-object name)))
+(%defform :%far-peek (bank address) (list :far :u8 (%analyze bank) (list :ind :u8 (%analyze-address address))))
 (%defform :length (name) (%lit (%object-count (%need-object name))))
 (%defform :array-dimension (name n) (%lit (or (nth n (%object-dims (%need-object name))) (%fail "~A has no dimension ~A" name n))))
 
 (defun %analyze-place (form)
   (let ((n (%analyze form)))
-    (unless (member (car n) '(:var :elt :ind)) (%fail "~A is not a place that can be set" (%form-text form)))
-    (let ((o (cond ((symbolp form) (and (not (assoc form *%env*)) (%find-object form)))
+        (let ((o (cond ((symbolp form) (and (not (assoc form *%env*)) (%find-object form)))
                    ((eq (car form) :aref) (%find-object (cadr form))))))
       (when (and o (%object-rom o)) (%fail "~A is in the ROM and cannot be changed" (%object-name o))))
+    (unless (member (car n) '(:var :elt :ind)) (%fail "~A is not a place that can be set" (%form-text form)))
     n))
 
 (%defform (:setf :setq) (&rest pairs)
@@ -520,7 +537,7 @@
                      ((cdr (assoc x labels)))
                      (t (let ((local (assoc x *%env*)) (r (%find-routine x)) (o (%find-object x)))
                           (cond (local (%frame-address (caddr local)))
-                                (o (%object-label o))
+                                (o (%pin o) (%object-label o))
                                 (r (pushnew x (%routine-calls *%routine*)) (symbol-name x))
                                 (t (let ((v (gethash x (%game-consts *game*))))
                                      (if (integerp v) v (%fail "~A means nothing in assembly code" x))))))))))
