@@ -45,13 +45,13 @@ A 32 KB game contains none of this. The mapper is an MBC5.
 
 **Saves.** The `defsave` variables are placed together, so a save is one block with a checksum and a signature made from their names and types. There are two copies and the good one is written last.
 
-**Colour belongs to tiles.** The Game Boy Color wants a palette for every cell of the map and every sprite. Asking the programmer for it would change every drawing routine, so `deftiles` names it once, `%tile-colors` maps
+**Colour belongs to tiles.** The Game Boy Color wants a palette for every cell of the map and every sprite. Asking the programmer for it would change every drawing routine, so `deftiles` names it once, `tile-palettes` maps
 tile numbers to palettes at run time (in memory, because `load-tiles` changes it), and `set-byte` and `put-sprite` look it up. `*%color-library*` redefines those routines and is loaded only by `:color`, so other games compile to the same bytes.
 
 A queued write then has 4 bytes, the last being the attributes for the second bank of video memory. The handler reads the queue with the stack pointer, 20 cycles a tile, since the plain loop could not do 40 in time. New palettes (128 bytes, about 580
 cycles) take the place of the queue in their frame. On the original console there is no second bank, and the attribute would overwrite the tile, so `%set-cell` queues the tile number twice there; the handler needs no test.
 
-**Two copies of the colours.** `%colors` is what the game asked for and `%shown` what it looks like at the current brightness, so palettes can change during a fade and nothing is lost by going to black.
+**Two copies of the colours.** `palette-data` is what the game asked for and `%shown` what it looks like at the current brightness, so palettes can change during a fade and nothing is lost by going to black.
 
 **Jumps.** `:jmp` starts as `JR` and grows to `JP` where it must. Growth is monotonic, so the iteration ends.
 

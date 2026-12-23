@@ -1,7 +1,7 @@
 ;;;; 45-gb-color.lisp -- the Game Boy Tool Kit: games in colour on a Game Boy Color, and in greys on the original.
 ;;;;
 ;;;; A palette is four colours.  The console has eight for the background and eight for sprites, and every cell of the background and
-;;;; every sprite uses one.  Here a palette belongs to TILES: (deftiles tree (:palette grass) ...).  %TILE-COLORS, in memory because
+;;;; every sprite uses one.  Here a palette belongs to TILES: (deftiles tree (:palette grass) ...).  TILE-PALETTES, in memory because
 ;;;; LOAD-TILES changes it, has the palette of each of the 256 tiles, and SET-BYTE and PUT-SPRITE look it up, so that everything built
 ;;;; on them draws in colour without being told.  Only games with :COLOR get any of this; the others are compiled as before.
 
@@ -56,10 +56,14 @@
       (let ((number (cond (instead (%palette-number instead)) (kept (%palette-number old)) (t (%free-palette background sprites)))))
         (push (%make-palette :name key :number number :colors colors :background background :sprites sprites :spare (and instead t)) (%game-palettes g))
         (setf (gethash key (%game-consts g)) number)
-        (%define-data (%palette-table key) :u8 (loop for c in colors for w = (%color-word c) collect (logand w 255) collect (ash w -8)) t)))
+        (%define-data (%palette-table key) :u8 (apply #'color-bytes colors) t)))
     name))
 
 (defun %palette-table (key) (intern (format nil "~A.COLORS" (symbol-name key)) :keyword))
+
+(defun color-bytes (&rest colors)
+  "The bytes of COLORS as they are in PALETTE-DATA, two for each, for DEFDATA.  A colour is written as in DEFPALETTE."
+  (loop for c in colors for w = (%color-word (%color c)) collect (logand w 255) collect (ash w -8)))
 
 (defmacro defpalette (name &rest colors)
   "Four colours, from that of the lightest shade to that of the darkest, for DEFTILES with (:palette name).  A colour is \"#RRGGBB\", a list
@@ -69,7 +73,7 @@ own, and (:for other) makes one that (LOAD-PALETTE name) shows in place of OTHER
   `(%define-palette ',name ',colors))
 
 (defun %palette-offsets (name)
-  "Where the palette NAME is in %COLORS, for the background and for sprites; 255 where it isn't."
+  "Where the palette NAME is in PALETTE-DATA, for the background and for sprites; 255 where it isn't."
   (let ((p (%need-palette name)))
     (list (if (%palette-background p) (* 8 (%palette-number p)) 255) (if (%palette-sprites p) (+ 64 (* 8 (%palette-number p))) 255))))
 
@@ -87,8 +91,8 @@ own, and (:for other) makes one that (LOAD-PALETTE name) shows in place of OTHER
 
 (defun %prepare-colors ()
   "The first values of the variables that hold the palettes, and the palette of each tile."
-  (setf (%object-value (%find-object :%colors)) (%first-colors)
-        (%object-value (%find-object :%tile-colors)) (coerce (%game-tile-colors *game*) 'list)))
+  (setf (%object-value (%find-object :palette-data)) (%first-colors)
+        (%object-value (%find-object :tile-palettes)) (coerce (%game-tile-colors *game*) 'list)))
 
 ;;; ---- pictures in colour ------------------------------------------------------------------------------------------------------------------
 
@@ -130,9 +134,9 @@ own, and (:for other) makes one that (LOAD-PALETTE name) shows in place of OTHER
   '((defram color-screen bool)                    ; is this a Game Boy Color?
     ;; What waits for the vertical blank: address, tile and attributes, four bytes for each.
     (defram %queue (array u8 160)) (defram %stack u16)
-    (defram %tile-colors (array u8 256))
+    (defram tile-palettes (array u8 256))
     ;; The colours as the game wants them, and as they are shown, which is something else when they are dimmed.
-    (defram %colors (array u8 128)) (defram %shown (array u8 128)) (defram %new-colors bool) (defram %brightness u8 4) (defram %levels (array u8 32))
+    (defram palette-data (array u8 128)) (defram %shown (array u8 128)) (defram %new-colors bool) (defram %brightness u8 4) (defram %levels (array u8 32))
 
     (defcode %show-colors ()                      ; for the vertical blank; also run by the start-up code
       (ld a #x80) (ld (mem rbcps) a) (ld (mem rocps) a) (ld hl %shown) (ld c #x69) (call half) (ld c #x6B)
@@ -157,33 +161,33 @@ own, and (:for other) makes one that (LOAD-PALETTE name) shows in place of OTHER
             (poke address value)
             (when color-screen (setf rvbk 1) (poke address attributes) (setf rvbk 0)))))
     (defroutine set-byte ((address u16) (value u8))
-      (%set-cell address value (if (>= address #x9800) (aref %tile-colors value) value)))
+      (%set-cell address value (if (>= address #x9800) (aref tile-palettes value) value)))
     (defroutine set-colored-tile ((x u8) (y u8) (tile u8) (attributes u8))
       (%set-cell (+ #x9800 (* (u16 (logand y 31)) 32) (logand x 31)) tile attributes))
     (defroutine set-tile-palette ((tile u8) (count u8) (palette u8))
-      (dotimes (i count) (setf (aref %tile-colors (+ tile i)) palette)))
+      (dotimes (i count) (setf (aref tile-palettes (+ tile i)) palette)))
     (defgbmacro load-tiles (set)
       (let ((load (funcall (cdr (assoc 'load-tiles *%library-macros*)) set)) (s (%tileset set)))
         (list :progn load (list :%near-copy (list :%label (%object-label (%tileset-colors-object s)))
-                                (list :+ (list :%address :%tile-colors) (%tileset-next s)) (length (%tileset-tiles s))))))
+                                (list :+ (list :%address :tile-palettes) (%tileset-next s)) (length (%tileset-tiles s))))))
 
     (defcode %put-sprite ((n u8) (x u8) (y u8) (tile u8) (flags u8))
       (ld a (mem n)) (add a) (add a) (ld l a) (ld h #xC0)
       (ld a (mem y)) (add 16) (ld (hl+) a) (ld a (mem x)) (add 8) (ld (hl+) a) (ld a (mem tile)) (ld (hl+) a)
-      (ld e l) (ld c a) (ld b 0) (ld hl %tile-colors) (add hl bc) (ld b (hl)) (ld l e) (ld h #xC0)
+      (ld e l) (ld c a) (ld b 0) (ld hl tile-palettes) (add hl bc) (ld b (hl)) (ld l e) (ld h #xC0)
       (ld a (mem flags)) (ld c a) (and 7) (ld a c) (jr nz own) (or b)       ; a palette among the flags comes before the tile's
       own (ld (hl) a) (ret))
 
     ;; ---- changing the colours ----
-    (defroutine %update-colors ()
+    (defroutine show-palettes ()
       (if (= %brightness 4)
-          (%near-copy (%address %colors) (%address %shown) 128)
+          (%near-copy (%address palette-data) (%address %shown) 128)
           (progn
             (dotimes (i 32)
               (setf (aref %levels i)
                     (if (< %brightness 4) (ash (* i %brightness) -2) (+ i (ash (* (- 31 i) (- %brightness 4)) -2)))))
             (dotimes (i 64)
-              (let* ((at (* i 2)) (low (aref %colors at)) (high (aref %colors (+ at 1)))
+              (let* ((at (* i 2)) (low (aref palette-data at)) (high (aref palette-data (+ at 1)))
                      (r (aref %levels (logand low 31)))
                      (g (aref %levels (logior (ash low -5) (ash (logand high 3) 3))))
                      (b (aref %levels (logand (ash high -2) 31))))
@@ -192,23 +196,23 @@ own, and (:for other) makes one that (LOAD-PALETTE name) shows in place of OTHER
     (defroutine %load-palette ((from u16) (to u8) (also u8))
       (dotimes (i 8)
         (let ((v (peek (+ from i))))
-          (when (/= to 255) (setf (aref %colors (+ to i)) v))
-          (when (/= also 255) (setf (aref %colors (+ also i)) v))))
-      (%update-colors))
+          (when (/= to 255) (setf (aref palette-data (+ to i)) v))
+          (when (/= also 255) (setf (aref palette-data (+ also i)) v))))
+      (show-palettes))
     (defgbmacro load-palette (palette)
       (list* :%load-palette (list :%address (%palette-table (%palette-name (%need-palette palette)))) (%palette-offsets palette)))
     (defroutine %set-color ((to u8) (also u8) (i u8) (color u16))
       (let ((at (* (logand i 3) 2)))
-        (when (/= to 255) (setf (aref %colors (+ to at)) (lo color) (aref %colors (+ to at 1)) (hi color)))
-        (when (/= also 255) (setf (aref %colors (+ also at)) (lo color) (aref %colors (+ also at 1)) (hi color))))
-      (%update-colors))
+        (when (/= to 255) (setf (aref palette-data (+ to at)) (lo color) (aref palette-data (+ to at 1)) (hi color)))
+        (when (/= also 255) (setf (aref palette-data (+ also at)) (lo color) (aref palette-data (+ also at 1)) (hi color))))
+      (show-palettes))
     (defgbmacro set-color (palette i color) (append (list :%set-color) (%palette-offsets palette) (list i color)))
     (defgbmacro rgb (red green blue) (%color-word (%color (list red green blue))))
     (defroutine set-brightness ((level u8))
       "0 is black, 4 normal and 8 white."
       (setf %brightness (min level 8))
       (if color-screen
-          (%update-colors)
+          (show-palettes)
           (let ((greys (case %brightness (0 #xFF) (1 #xFF) (2 #xFE) (3 #xF9) (4 #xE4) (5 #x90) (6 #x40) (t 0))))
             (setf rbgp greys robp0 greys robp1 greys))))
 

@@ -42,7 +42,7 @@ The brightest pixels become the lightest shade. The width and the height must be
 (deftiles hedge (:palette leaves) ".-++-++-" ...)
 ```
 
-The same cartridge still runs on the old console, in greys. So design it in greys first: if you can't tell the lantern that is lit from the one that isn't without colour, neither can some of your players with it. `examples/gameboy/lanterns.lisp` is a small game to take apart, and `:doc gameboy-manual` has the rest.
+The same cartridge still runs on the old console, in greys. So design it in greys first: if you can't tell the lantern that is lit from the one that isn't without colour, neither can some of your players with it. `examples/gameboy/lanterns.lisp` is a small game to take apart, `examples/gameboy/twinbrook.lisp` a large one that has its palettes in tables, and `:doc gameboy-manual` has the rest.
 
 **Music.** `play-tone` and `play-noise` are for effects. The console can play three notes at the same time and noise. A simple player is a table of notes and a countdown, called once in each frame, and that is a good project. The sound registers have their usual names, `rnr11` and so on, and `:doc gameboy-manual` lists what the language gives you.
 

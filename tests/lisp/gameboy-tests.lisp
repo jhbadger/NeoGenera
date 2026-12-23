@@ -670,6 +670,19 @@ tables are in the ROM, and an interrupt routine reads one of them."
     (let ((m (run-rom (with-color-game () (defroutine main () (set-brightness 5))))))
       (is-equal '(#x90 #x90 #x90) (list (cpu-rd m #xFF47) (cpu-rd m #xFF48) (cpu-rd m #xFF49))))))
 
+(deftest gameboy-palettes-from-tables
+  (is-equal '(#xFF #x7F #x1F 0 0 #x7C) (color-bytes "#FFFFFF" '(255 0 0) "#0000FF"))
+  (let* ((rom (with-color-game (:size 128)
+                (defdata colors (array u8 2 8) (append (color-bytes "#FF0000" "#00FF00" "#0000FF" "#FFFFFF") (color-bytes "#0000FF" "#FFFFFF" "#FF0000" "#000000")))
+                (defroutine main ()
+                  (dotimes (i 8) (setf (aref palette-data (+ 24 i)) (aref colors 0 i) (aref palette-data (+ 64 i)) (aref colors 1 i)))
+                  (setf (aref tile-palettes 65) 3)
+                  (show-palettes) (print-at 0 0 "AB") (wait-frame) (wait-frame))))
+         (m (run-rom rom :color t)))
+    (is-equal '(#x001F #x03E0 #x7C00 #x7FFF) (colors-shown m 3))
+    (is-equal '(#x7C00 #x7FFF #x001F 0) (colors-shown m 8))
+    (is-equal '(3 0) (coerce (subseq (cpu-vram m) #x1800 #x1802) 'list))))
+
 (deftest gameboy-palette-numbers-and-errors
   (let ((gameboy::*game* nil))
     (defgame test :color t)
@@ -712,6 +725,7 @@ tables are in the ROM, and an interrupt routine reads one of them."
   (is-equal '(160 144) (let ((title (read-png-file "examples/gameboy/twinbrook/title.png"))) (list (image-width title) (image-height title))))
   (let ((rom (build-rom)))
     (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
+    (is-equal #x80 (aref (gameboy::%rom-bytes rom) #x143))
     (is (> (- (* 96 1024) (gameboy::%rom-bank-free rom)) 32768))))
 
 (deftest gameboy-example-games-build

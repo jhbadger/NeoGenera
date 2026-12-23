@@ -56,11 +56,13 @@
 
 (defroutine lights ((light u8))
   "0 is white, 3 is normal."
-  (case light
-    (0 (setf rbgp #x00 robp0 #x00))
-    (1 (setf rbgp #x40 robp0 #x40))
-    (2 (setf rbgp #x94 robp0 #x90))
-    (t (setf rbgp #xE4 robp0 #xE0 robp1 #x2C))))
+  (if color-screen
+      (set-brightness (case light (0 8) (1 7) (2 6) (t 4)))
+      (case light
+        (0 (setf rbgp #x00 robp0 #x00))
+        (1 (setf rbgp #x40 robp0 #x40))
+        (2 (setf rbgp #x94 robp0 #x90))
+        (t (setf rbgp #xE4 robp0 #xE0 robp1 #x2C)))))
 (defroutine fade-out () (lights 2) (frames 3) (lights 1) (frames 3) (lights 0) (frames 2))
 (defroutine fade-in () (lights 1) (frames 3) (lights 2) (frames 3) (lights 3))
 
@@ -71,17 +73,25 @@
 (defroutine load-figure ((sheet u8) (first u8) (tile u8) (count u8))
   "COUNT pictures of 16 by 16 of a sheet, from the picture FIRST on, with the screen off."
   (let ((to (tile-address tile)) (from (+ (* (u16 sheet) 256) (* (u16 first) 64))))
-    (dotimes (i (* (u16 count) 64)) (poke to (aref people-art 0 (+ from i))) (incf to))))
+    (dotimes (i (* (u16 count) 64)) (poke to (aref people-art 0 (+ from i))) (incf to)))
+  (dotimes (i (* count 4)) (setf (aref tile-palettes (+ tile i)) (aref people-color sheet (logand (ash i -1) 1)))))
 
 (defroutine load-icons ()
   (dotimes (i 352) (poke (+ #x8800 i) (aref icon-art i)))
   (when (= hero-sheet (sheet-number tamsin))    ; her rolling pin instead of the ruler
     (dotimes (i 64) (poke (+ #x8820 (u16 i)) (aref icon-art (+ (u16 i) 288)))))
-  (load-figure (sheet-number i-bun) 0 +bun+ 1))
+  (set-tile-palette +ball+ 12 0)                ; the ball, the key, the frame, the arrow and the snow
+  (load-figure (sheet-number i-bun) 0 +bun+ 1)
+  (load-palette scarlet)
+  (set-tile-palette +heart+ 2 scarlet)
+  (set-tile-palette +blade+ 4 5))
 
 (defroutine load-face ((face u8))
   "While the screen is on."
-  (dotimes (i 256) (set-byte (+ #x8100 (u16 i)) (aref face-art face i))))
+  (dotimes (i 16)
+    (setf (aref palette-data (+ 48 i)) (aref face-colors face i) (aref tile-palettes (+ 16 i)) (aref face-palettes face i)))
+  (show-palettes)
+  (dotimes (i 256) (set-byte (+ #x8100 (u16 i)) (if color-screen (aref face-art-2 face i) (aref face-art face i)))))
 
 (defroutine load-hero ()
   (let ((sheet (cond ((= stage 3) (sheet-number carry)) ((and (>= stage 15) (< stage 18)) (sheet-number tamsin)) (t (sheet-number tim)))))
@@ -95,7 +105,10 @@
     (when (/= new area)
       (setf area new)
       (dotimes (i 1024) (poke (+ #x8C00 i) (aref area-art new i)))
-      (dotimes (i +pieces+) (setf (aref kinds i) (aref area-kind new i))))))
+      (dotimes (i +pieces+) (setf (aref kinds i) (aref area-kind new i)))
+      (dotimes (i 64) (setf (aref tile-palettes (+ +ground+ i)) (aref area-palettes new i)))
+      (when (and (= new +court+) (< stage 5)) (setf new +areas+))         ; the last row has its colours at night
+      (dotimes (i 40) (setf (aref palette-data (if (< i 32) (+ i 16) (+ i 32))) (aref area-colors new i))))))
 
 (defroutine cast-member ((sheet u8) (count u8)) (:returns u8)
   "The first tile of COUNT pictures of SHEET, which are loaded if they are not there yet."
@@ -175,10 +188,10 @@
         (1 (put-sprite 4 (+ hero-x 4) (- y 14) +blade+) (put-sprite 5 (+ hero-x 4) (- y 6) (+ +blade+ 1)))
         (2 (put-sprite 4 (- hero-x 14) (+ y 5) (+ +blade+ 2)) (put-sprite 5 (- hero-x 6) (+ y 5) (+ +blade+ 3)))
         (t (put-sprite 4 (+ hero-x 14) (+ y 5) (+ +blade+ 3) +flip-x+) (put-sprite 5 (+ hero-x 22) (+ y 5) (+ +blade+ 2) +flip-x+)))))
-  (if (> ball-out 0) (put-sprite 6 ball-x (+ ball-y 16) +ball+) (hide-sprite 6)))
+  (if (> ball-out 0) (put-sprite 6 ball-x (+ ball-y 16) +ball+ 3) (hide-sprite 6)))
 
 (defroutine draw-large ((i u8))
-  (let ((flags (+ (if (logtest (aref hurt i) 2) +palette-1+ 0) (if (and (= (aref kind i) +thing-van+) (= (aref way i) +right+)) +flip-x+ 0)))
+  (let ((flags (+ (if (logtest (aref hurt i) 2) +struck+ 0) (if (and (= (aref kind i) +thing-van+) (= (aref way i) +right+)) +flip-x+ 0)))
         (x (aref x-of i)) (y (aref y-of i)) (tile (aref tile-of i)))
     (let ((far (if (logtest flags +flip-x+) 16 0)))
       (put-figure 19 (+ x far) y tile flags)
@@ -198,7 +211,7 @@
                  ((and (>= k +thing-crow+) (<= k +thing-null+) (/= k +thing-outlier+))
                   (when (logtest frame-count 8) (incf tile 4))
                   (when (= (aref way i) +right+) (setf flags +flip-x+))))
-           (when (logtest (aref hurt i) 2) (setf flags (logior flags +palette-1+)))
+           (when (logtest (aref hurt i) 2) (setf flags (logior flags +struck+)))
            (put-figure n (aref x-of i) (aref y-of i) tile flags)))))
 
 (defram flake-x (array u8 5)) (defram flake-y (array u8 5))
@@ -298,13 +311,15 @@
   (hide-sprites)
   (screen-off)
   (fill-tiles 0 0 20 18 32)
-  (let ((at u16 0) (tile u8 0) (to u16 #x8000))
+  (dotimes (i 56) (setf (aref palette-data (+ i 8)) (aref scene-colors scene i)))
+  (let ((at u16 0) (tile u8 0) (to u16 #x8000) (row (if color-screen (aref scene-redrawn scene) scene)))
     (dotimes (i 160)
       (setf tile (if (< i 32) i (+ i 96)))
-      (setf to (tile-address tile))
+      (setf to (tile-address tile) at (aref scene-tiles row i))
       (dotimes (j 16)
-        (poke to (if (< scene 6) (aref scenes-1 scene at) (aref scenes-2 (- scene 6) at)))
-        (incf at) (incf to))
+        (poke to (if (< at +half+) (aref scene-art-1 at j) (aref scene-art-2 (+ (* (- at +half+) 16) j))))
+        (incf to))
+      (setf (aref tile-palettes tile) (aref scene-palettes scene i))
       (set-tile (rem i 20) (+ 1 (truncate i 20)) tile)))
   (setf area 255 hero-sheet 255 telling t box-top 255)
   (screen-on)
@@ -501,9 +516,11 @@
                (setf (aref kind i) +thing-item+ (aref what i) +item-bun+ (aref flag-of i) 0 (aref tile-of i) +bun+)))
         (when (and (= enemies 0) (= (aref room-rule place) 1) (not (aref done place))) (open-room))))))
 
+(defroutine flash ((greys u8) (brightness u8)) (if color-screen (set-brightness brightness) (setf rbgp greys)))
+
 (defroutine beat-boss ()
   (start-song 0)
-  (dotimes (i 6) (play-noise #x73 2) (setf rbgp #x1B) (frames 4) (setf rbgp #xE4) (frames 4))
+  (dotimes (i 6) (play-noise #x73 2) (flash #x1B 6) (frames 4) (flash #xE4 4) (frames 4))
   (when (= place +in-data-8+) (setf stage 14 pending +say-blank-gone+))
   (when (= place +in-drive+) (setf pending +say-van+)))
 
@@ -786,7 +803,8 @@
   (setf telling nil)
   (fade-out))
 
-(defroutine start-over () (asm (jp #x0100)))    ; like switching off and on
+;; Like switching off and on.  The number in A is how the start-up code knows the console.
+(defroutine start-over () (if color-screen (asm (ld a #x11) (jp #x0100)) (asm (ld a 1) (jp #x0100))))
 
 (defroutine fall ()
   "Out of hearts: back to where the snow was last measured, or to where this part began, with everything found so far."
@@ -809,8 +827,13 @@
   (lights 0)
   (screen-off)
   (dotimes (i 1536) (setf (aref letters i) (peek (+ #x8200 i))))
-  (dotimes (i (length title-art)) (poke (+ #x8000 i) (aref title-art i)))
-  (dotimes (i 360) (set-tile (u8 (rem i 20)) (u8 (truncate i 20)) (aref title-map i)))
+  (if color-screen
+      (progn
+        (dotimes (i (length title-art-2)) (poke (+ #x8000 i) (aref title-art-2 i)))
+        (dotimes (i (length title-palettes)) (setf (aref tile-palettes i) (aref title-palettes i)))
+        (dotimes (i 56) (setf (aref palette-data (+ i 8)) (aref title-colors i))))
+      (dotimes (i (length title-art)) (poke (+ #x8000 i) (aref title-art i))))
+  (dotimes (i 360) (set-tile (u8 (rem i 20)) (u8 (truncate i 20)) (if color-screen (aref title-map-2 i) (aref title-map i))))
   (screen-on)
   (start-song 1)
   (fade-in)
@@ -819,6 +842,8 @@
   (fade-out)
   (screen-off)
   (dotimes (i 1536) (poke (+ #x8200 i) (aref letters i)))
+  (set-tile-palette 32 96 0)
+  (dotimes (i 64) (setf (aref palette-data (+ i 64)) (aref sprite-colors i)))
   (fill-tiles 0 0 20 18 32)
   (screen-on))
 
@@ -870,6 +895,7 @@
       (let ((talk pending)) (setf pending 255) (happen talk)))))
 
 (defroutine main ()
+  (double-speed)
   (setf rnr52 #x80 rnr51 #xFF rnr50 #x77)
   (load-wave)
   (dotimes (i 5) (setf (aref flake-x i) (* i 31) (aref flake-y i) (* i 25)))

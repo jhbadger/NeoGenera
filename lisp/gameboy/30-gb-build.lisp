@@ -140,7 +140,7 @@ the end of the RAM used."
     (:ld :a #xE4) (:ld (:mem #xFF47) :a) (:ld (:mem #xFF48) :a) (:ld (:mem #xFF49) :a)
     (:ld :a #x80) (:ld (:mem #xFF26) :a) (:ld :a #x77) (:ld (:mem #xFF24) :a) (:ld :a #xFF) (:ld (:mem #xFF25) :a)
     ,@(%initial-values)
-    ,@(when (%game-color *game*) '((:ld :hl "%COLORS") (:ld :de "%SHOWN") (:ld :bc 128) (:call "%COPY") (:call "%SHOW-COLORS")))
+    ,@(when (%game-color *game*) '((:ld :hl "PALETTE-DATA") (:ld :de "%SHOWN") (:ld :bc 128) (:call "%COPY") (:call "%SHOW-COLORS")))
     (:xor :a) (:ld (:mem #xFF0F) :a) (:ld :a ,interrupts) (:ld (:mem #xFFFF) :a)
     (:ld :a #x93) (:ld (:mem #xFF40) :a)
     (:ei) (:call "MAIN")

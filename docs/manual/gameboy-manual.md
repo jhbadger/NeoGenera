@@ -33,7 +33,7 @@ functions, and tables are computed by Lisp code.
 `main`. Evaluating a definition again replaces it, so you can change one routine in the editor and call `write-rom` again. Routines that
 `main` never reaches are left out of the ROM and are not checked for errors.
 
-`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `lanterns`, which is in colour, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB with saved games, after the novel *Snow Depth at Twinbrook* (its instruction booklet is `twinbrook/manual.pdf`). The guide *Writing Game Boy Games in NeoGenera*,
+`examples/gameboy/` holds complete games: `bricks`, `stars`, `patrol`, `hopper`, `crates` and `ember`, `lanterns`, which is in colour, `atlas`, which fills a 128 KB cartridge, and `twinbrook`, a whole action adventure of 128 KB in colour, with saved games, after the novel *Snow Depth at Twinbrook* (its instruction booklet is `twinbrook/manual.pdf`). The guide *Writing Game Boy Games in NeoGenera*,
 `docs/gameboy-book/Writing-Game-Boy-Games.epub`, is a tutorial that builds one of them step by step, and explains the design of the others.
 
 ## Definitions
@@ -248,11 +248,13 @@ before its colours, which leaves more room. One is there already: `default`, fou
 | `(set-colored-tile x y tile attributes)` | a tile in another palette than its own; `attributes` is the name of a palette, combined by `logior` with `+flip-x+`, `+flip-y+` or `+behind+`, which for a tile means in front of all sprites |
 | `(put-sprite n x y tile (logior coat +flip-x+))` | the same for a sprite; without a palette among the flags, or with number 0, it has the tile's |
 | `(set-tile-palette tile count palette)` | from now on `count` tiles from `tile` have that palette. What is on the screen keeps its colours until it is drawn again |
+| `palette-data`, `tile-palettes`, `(show-palettes)` | for games that load their own tiles and palettes from tables: the 128 bytes of all colours, two for each, first the 8 palettes of the background and then those of the sprites; the palette of each of the 256 tiles; and what makes changes to `palette-data` appear. `(color-bytes "#FFFFFF" red ...)` gives such bytes for a `defdata` |
 | `(double-speed)` | make the processor twice as fast, on a Game Boy Color only. Frames and sound stay as they are; the timer runs twice as fast |
 
 * `rbgp`, `robp0`, `robp1` and `+palette-1+` have no effect in colour. To fade, use `set-brightness`; to make something flash, give `put-sprite` another palette.
 * `poke` into video memory writes a tile without its colours. `set-byte` does both, also for the window's map at `#x9C00`.
 * New colours appear in the next frame. Tiles waiting to be drawn then wait one frame longer. While the brightness is not 4, each change of a colour takes a whole frame of computing.
+* A game that starts itself again by jumping to `#x0100` must first put `#x11` in `a` on a Game Boy Color and something else on the original, as the console does; that is how the start-up code tells them apart.
 * A picture from a PNG file gets the closest colours of its palette. With several, `(deftiles view (:palette sky leaves sand) (:png "view.png"))`, each tile of the
   picture has the one that suits it best. The Tool Kit does not make up palettes from a picture.
 * In a game that needs colour, write `:color :only`, which marks the cartridge as one for the Game Boy Color. An original console still starts it, so ask

@@ -17,7 +17,7 @@
 (defpackage :gameboy
   (:nicknames :gb)
   (:use :common-lisp)
-  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool #:deftexts #:defsave #:defpalette
+  (:export #:defgame #:defconst #:defram #:defdata #:deftiles #:defmap #:defroutine #:defcode #:defgbmacro #:defpool #:deftexts #:defsave #:defpalette #:color-bytes
            #:build-rom #:write-rom #:rom-listing #:play-rom #:*emulator* #:game-constant #:design-tiles #:gb-error #:gb-error-message))
 
 (defpackage :gb-user (:use :common-lisp :gameboy))
