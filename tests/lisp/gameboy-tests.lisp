@@ -736,6 +736,14 @@ tables are in the ROM, and an interrupt routine reads one of them."
     (is-equal #xC0 (aref (gameboy::%rom-bytes rom) #x143))
     (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))))
 
+(deftest gameboy-lanterntide-builds
+  ;; loading it checks that every page of the story is reached and has an end after it; for the Game Boy Color only, 128 KB, with saved games
+  (load "examples/gameboy/lanterntide.lisp")
+  (let ((rom (build-rom)))
+    (is-equal 131072 (length (gameboy::%rom-bytes rom)))
+    (is-equal #xC0 (aref (gameboy::%rom-bytes rom) #x143))
+    (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))))
+
 (deftest gameboy-example-games-build
   ;; every game of the guide "Writing Game Boy Games in NeoGenera", and each step of its tutorial
   (dolist (name '("bricks" "stars" "patrol" "hopper" "crates" "ember"
