@@ -293,7 +293,7 @@
 
 (defmacro defgame (name &key (title (string name)) (font t) (size 32) color)
   "Start a new game called NAME: the definitions that follow belong to it, until the next DEFGAME.  TITLE goes in the cartridge header
-(15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64 or 128.
+(15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64, 128 or 256.
 In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM.
 With :COLOR T the game has colours on a Game Boy Color, and greys on the original; see DEFPALETTE.  :COLOR :ONLY is the same, but marks
 the cartridge as one that is only for the Game Boy Color."

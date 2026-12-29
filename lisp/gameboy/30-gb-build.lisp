@@ -3,8 +3,8 @@
 ;;;; BUILD-ROM compiles MAIN and everything reachable from it, lays out memory, adds the start-up code and links.
 ;;;;
 ;;;;   0000 interrupt vectors   0100 header   0150 start-up, routines, tables, strings, tile pictures (to 7FFF)
-;;;;   In cartridges of 64 and 128 KB, 4000-7FFF is a window.  Bank 1 is in it, so that all of the above works as in 32 KB, except
-;;;;   while a routine at the start of the ROM reads a table from banks 2 to 7.  Only data goes there (%BUILD-ONCE, %MOVE-TABLES).
+;;;;   In cartridges of 64, 128 and 256 KB, 4000-7FFF is a window.  Bank 1 is in it, so that all of the above works as in 32 KB, except
+;;;;   while a routine at the start of the ROM reads a table from banks 2 to 15.  Only data goes there (%BUILD-ONCE, %MOVE-TABLES).
 ;;;;   C000 the sprite table (copied to the hardware each frame), variables, frames that do not fit in high memory;  E000 down: stack
 ;;;;   FF80 the ten bytes of code that copy the sprite table, then the routines' frames, where instructions are shorter
 
@@ -229,8 +229,8 @@ bytes that are left."
       (dolist (o (stable-sort (remove-if-not #'%far-p (append loaded tables)) #'> :key #'%object-bytes))
         (let* ((n (%object-bytes o)) (b (loop for b from 2 below banks when (<= (+ (aref used b) n) 16384) return b)))
           (unless b
-            (%fail "The game is too big: the tables do not fit in the ~D KB cartridge~:[~;; DEFGAME can make one with :SIZE 128~]"
-                   (%game-size *game*) (< (%game-size *game*) 128)))
+            (%fail "The game is too big: the tables do not fit in the ~D KB cartridge~:[~;; DEFGAME can make one with :SIZE ~D~]"
+                   (%game-size *game*) (< (%game-size *game*) 256) (* 2 (%game-size *game*))))
           (setf (gethash (%object-label o) *%symbols*) (+ #x4000 (aref used b)) (gethash (%object-label o) *%banks*) b)
           (let ((at (+ (* b 16384) (aref used b))))
             (dolist (i (%data-items (copy-list (%object-value o)) (%object-type o)))

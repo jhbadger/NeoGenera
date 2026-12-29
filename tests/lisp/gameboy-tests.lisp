@@ -417,9 +417,9 @@ tables are in the ROM, and an interrupt routine reads one of them."
 (defmacro with-everything-moved (&body body) `(let ((gameboy::*%move-everything* t)) ,@body))
 
 (deftest gameboy-large-cartridges
-  (dolist (size '(64 128))
-    ;; 8 tables of 6000 bytes, or 16 of them: every byte arrives, with interrupts all the time
-    (let* ((count (if (= size 64) 8 16)) (names (loop for i below count collect (intern (format nil "DATA~D" i) "GB-USER")))
+  (dolist (size '(64 128 256))
+    ;; 8 tables of 6000 bytes, or 16 or 30 of them: every byte arrives, with interrupts all the time
+    (let* ((count (ecase size (64 8) (128 16) (256 30))) (names (loop for i below count collect (intern (format nil "DATA~D" i) "GB-USER")))
            (rom (let ((gameboy::*game* nil) (*package* (find-package "GB-USER")))
                   (eval `(defgame large :size ,size))
                   (loop for n in names for i from 0
@@ -435,7 +435,7 @@ tables are in the ROM, and an interrupt routine reads one of them."
                   (build-rom)))
            (m (run-rom rom :every 53)))
       (is-equal (* size 1024) (length (gameboy::%rom-bytes rom)))
-      (is-equal (list #x19 (if (= size 64) 1 2) 0) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
+      (is-equal (list #x19 (ecase size (64 1) (128 2) (256 3)) 0) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
       (is (gameboy::%rom-moved rom))
       (is (< (length (gameboy::%rom-moved rom)) (+ count 2)))              ; what fits stays beside the code
       (is-equal (loop for i below count collect (logand 65535 (loop for j from (* 11 i) below 6000 by 97 sum (mod (+ (* j (+ 3 (* 2 i))) i) 251))))
@@ -493,12 +493,17 @@ tables are in the ROM, and an interrupt routine reads one of them."
       (is-equal '("font") (large (defdata a u8 '(1 2) :near t) (defram r u8) (defroutine main () (setf r (aref a 1)))))
       (is-equal '("font") (large (defdata table u8 '(1 2)) (defroutine main () (asm (ld hl table)))))))
   (flet ((big (n) (make-list n :initial-element 1)))
-    (is (has ":SIZE 128" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 64) (dotimes (i 6) (gameboy::%define-data (intern (format nil "T~D" i)) :u8 (big 12000)))
-                                         (defroutine main ()) (build-rom) nil)
-                           (gb-error (e) (princ-to-string e)))))
+    (flet ((too-many (size tables)                 ; each fills most of a bank
+             (handler-case (let ((gameboy::*game* nil)) (gameboy::%start-game "TEST" t size) (dotimes (i tables) (gameboy::%define-data (intern (format nil "T~D" i)) :u8 (big 12000)))
+                             (defroutine main ()) (build-rom) nil)
+               (gb-error (e) (princ-to-string e)))))
+      (is (has ":SIZE 128" (too-many 64 6)))
+      (is (has ":SIZE 256" (too-many 128 10)))
+      (is-equal nil (too-many 256 10))
+      (let ((message (too-many 256 18))) (is (has "256 KB" message)) (is (not (has ":SIZE" message)))))
     (is (has "Not moved, because" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 64) (defdata a u8 (big 20000)) (defdata b u8 (big 20000)) (defroutine main ()) (build-rom) nil)
                                     (gb-error (e) (princ-to-string e))))))
-  (is (has "32, 64 or 128" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 48) nil) (gb-error (e) (princ-to-string e)))))
+  (is (has "32, 64, 128 or 256" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 48) nil) (gb-error (e) (princ-to-string e)))))
   (is (has "in the ROM" (message-of (defdata a u8 '(1 2)) (defroutine main () (setf (aref a 1) 1))))))
 
 (deftest gameboy-other-interrupts-with-banks

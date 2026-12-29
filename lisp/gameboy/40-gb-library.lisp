@@ -275,7 +275,7 @@ game never loads what another version saved."
   (dolist (m macros) (%define-macro (car m) (cdr m))))
 
 (defun %start-game (title font &optional (size 32) color)
-  (unless (member size '(32 64 128)) (%fail "A cartridge has 32, 64 or 128 KB, not ~S" size))
+  (unless (member size '(32 64 128 256)) (%fail "A cartridge has 32, 64, 128 or 256 KB, not ~S" size))
   (unless (member color '(nil t :only)) (%fail ":COLOR is T, NIL or :ONLY, not ~S" color))
   (setq *game* (%make-game :title title :font font :size size :color color))
   (let ((*%loading-library* t))
