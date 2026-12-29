@@ -744,6 +744,14 @@ tables are in the ROM, and an interrupt routine reads one of them."
     (is-equal #xC0 (aref (gameboy::%rom-bytes rom) #x143))
     (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))))
 
+(deftest gameboy-bellwarden-builds
+  ;; loading it checks that nobody begins a battle in a wall and that the voices of each tune are equally long; as the two above
+  (load "examples/gameboy/bellwarden.lisp")
+  (let ((rom (build-rom)))
+    (is-equal 131072 (length (gameboy::%rom-bytes rom)))
+    (is-equal #xC0 (aref (gameboy::%rom-bytes rom) #x143))
+    (is-equal '(#x1B 2 2) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))))
+
 (deftest gameboy-example-games-build
   ;; every game of the guide "Writing Game Boy Games in NeoGenera", and each step of its tutorial
   (dolist (name '("bricks" "stars" "patrol" "hopper" "crates" "ember"
