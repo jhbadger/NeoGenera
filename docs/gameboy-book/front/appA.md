@@ -6,16 +6,16 @@ The complete reference is `:doc gameboy-manual`.
 
 | Form | Defines |
 |---|---|
-| `(defgame name :title "TITLE" :size 32)` | a new game, of 32, 64, 128 or 256 KB |
+| `(defgame name :title "TITLE" :size 32)` | a new game, of 32, 64, 128, 256, 512, 1024 or 2048 KB |
 | `(defconst name value)` | a constant, computed by Lisp |
 | `(defram name type value)` | a variable |
 | `(defsave name type value)` | a variable that `save-game` keeps |
-| `(defdata name type value)` | a table in the cartridge, computed by Lisp |
+| `(defdata name type value)` | a table in the cartridge, computed by Lisp; `:near t` at the end keeps it in the first bank |
 | `(deftexts name "text"...)` | a table of texts |
 | `(deftiles name rows...)` or `(deftiles name (:png "file"))` | tiles; `C-c C-t` or `:Design Tiles` draws them in a window |
 | `(deftiles name (:set forest) rows...)` | tiles that `(load-tiles forest)` loads |
 | `(defmap name ((#\# tile)...) rows...)` | a map of tiles |
-| `(defroutine name ((x u8)...) (:returns type) body...)` | a routine |
+| `(defroutine name ((x u8)...) (:returns type) body...)` | a routine; `(:near)` before the body keeps it in the first bank of a larger cartridge |
 | `(defpool name count (field type)...)` | a pool |
 | `(defgbmacro name (args) body...)` | a macro of the game language |
 | `(defcode name ((x u8)...) instructions...)` | a routine in assembly language |

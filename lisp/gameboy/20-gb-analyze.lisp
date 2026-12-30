@@ -25,6 +25,9 @@
 (defvar *%far* nil "The labels of the tables that are in other banks of the ROM than the code.")
 (defvar *%pinned* nil "The labels of the tables that cannot be, because the game uses their addresses.")
 
+(defvar *%code-banks* nil "True when the code does not fit in 32 KB, and routines are in other banks too (30-gb-build.lisp).")
+(defvar *%far-strings* nil "String -> label, for texts in quotes that may be in any bank.")
+
 (defun %far-p (o) (and (member (%object-label o) *%far* :test #'string=) t))
 (defun %pin (o)
   (when (%object-rom o)
@@ -196,12 +199,20 @@
                    (special (handler-case (funcall special (cdr form))
                               (gb-error (e) (error e))
                               (error (e) (%fail "In ~A: ~A" (%form-text form) e))))
+                   ;; a text that is only printed can be in any bank; what else is done with its address is not known
+                   ((and *%code-banks* (eq (car form) :print-at) (= (length form) 4) (stringp (cadddr form)))
+                    (let ((l (%far-string-label (cadddr form))))
+                      (%analyze (list :%print-far (list :%bank-of-label l) (cadr form) (caddr form) (list :%label l)))))
                    (r (%analyze-call r (cdr form)))
                    (t (%fail "~A is not a routine or an operator" (car form))))))))
 
 (defun %string-label (s)
   (or (cdr (assoc s *%strings* :test #'string=))
       (let ((l (format nil "string.~D" (length *%strings*)))) (setq *%strings* (append *%strings* (list (cons s l)))) l)))
+
+(defun %far-string-label (s)
+  (or (cdr (assoc s *%far-strings* :test #'string=))
+      (let ((l (format nil "text.~D" (length *%far-strings*)))) (push (cons s l) *%far-strings*) l)))
 
 (defun %analyze-call (r args)
   (unless (= (length args) (length (%routine-params r)))

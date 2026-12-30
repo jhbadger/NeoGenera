@@ -28,7 +28,7 @@
 (defstruct (%palette (:constructor %make-palette)) name number colors background sprites spare)
 
 (defstruct (%routine (:constructor %make-routine))
-  name params returns interrupt body asm
+  name params returns interrupt body asm near
   code (frame-size 0) (calls nil) (state nil))
 
 (defvar *game* nil "The game being defined.")
@@ -263,13 +263,14 @@
                     (unless (and (consp p) (consp (cdr p)) (%type-p (cadr p))) (%fail "Parameters are written (name type), not ~(~S~)" p))
                     p)
                   (%norm params)))
-    (loop while (and (consp (car body)) (member (caar body) '(:returns :interrupt)))
+    (loop while (and (consp (car body)) (or (member (caar body) '(:returns :interrupt)) (equal (car body) '(:near))))
           do (let ((o (pop body)))
-               (if (eq (car o) :returns)
-                   (if (%type-p (cadr o)) (setf (%routine-returns r) (cadr o)) (%fail "~S is not a type" (cadr o)))
-                   (progn (unless (assoc (cadr o) *%interrupts*) (%fail "~S is not an interrupt" (cadr o)))
-                          (when params (%fail "An interrupt routine takes no parameters"))
-                          (setf (%routine-interrupt r) (cadr o))))))
+               (case (car o)
+                 (:near (setf (%routine-near r) t))
+                 (:returns (if (%type-p (cadr o)) (setf (%routine-returns r) (cadr o)) (%fail "~S is not a type" (cadr o))))
+                 (t (unless (assoc (cadr o) *%interrupts*) (%fail "~S is not an interrupt" (cadr o)))
+                    (when params (%fail "An interrupt routine takes no parameters"))
+                    (setf (%routine-interrupt r) (cadr o))))))
     (when (and (stringp (car body)) (cdr body)) (pop body))
     (setf (%routine-body r) body (gethash key (%game-routines (%the-game))) r)
     name))
@@ -291,10 +292,14 @@
 
 ;;; ---- the defining macros -------------------------------------------------------------------------------------------------------
 
+(defparameter *%sizes* '(32 64 128 256 512 1024 2048) "The sizes a cartridge can have, in KB.")
+
 (defmacro defgame (name &key (title (string name)) (font t) (size 32) color)
   "Start a new game called NAME: the definitions that follow belong to it, until the next DEFGAME.  TITLE goes in the cartridge header
-(15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64, 128 or 256.
-In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM.
+(15 characters at most).  With :FONT NIL the built-in letters are left out.  SIZE is that of the cartridge in KB: 32, 64, 128,
+256, 512, 1024 or 2048.
+In the larger ones, tables, maps, texts and tiles that do not fit beside the code are moved to other banks of the ROM, and then code
+that still does not fit.
 With :COLOR T the game has colours on a Game Boy Color, and greys on the original; see DEFPALETTE.  :COLOR :ONLY is the same, but marks
 the cartridge as one that is only for the Game Boy Color."
   `(progn (%start-game ,title ,font ,size ,color) ',name))
@@ -345,7 +350,8 @@ its colours, and with (:PALETTE a b...) each tile of a picture has the palette t
 
 (defmacro defroutine (name parameters &body body)
   "A routine in the Tool Kit's Lisp.  PARAMETERS are (name type).  (:RETURNS type) before the body gives it a value, that of the last
-form; (:INTERRUPT kind) makes it run at vblank, stat, timer, serial or joypad."
+form; (:INTERRUPT kind) makes it run at vblank, stat, timer, serial or joypad.  In a cartridge of more than 32 KB, (:NEAR) keeps the
+routine in the part of the ROM that is always there, where calling it is fastest."
   `(%define-routine ',name ',parameters ',body nil))
 
 (defmacro defcode (name parameters &body body)

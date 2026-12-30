@@ -1,7 +1,7 @@
 # The Game Boy Tool Kit
 
 The Game Boy Tool Kit writes Game Boy games. You describe a game in a small typed Lisp, and `write-rom` compiles it to a
-cartridge file (`.gb`) of 32, 64, 128 or 256 KB for the original Game Boy, in colour on a Game Boy Color if you like, which any emulator or flash cartridge can run. The Tool Kit does not play the
+cartridge file (`.gb`) of 32 KB to 2 MB for the original Game Boy, in colour on a Game Boy Color if you like, which any emulator or flash cartridge can run. The Tool Kit does not play the
 game itself; use an emulator such as RetroArch, mGBA, SameBoy or BGB.
 
 The language looks like Lisp but compiles straight to the console's processor. There are no lists, closures or garbage collector in the
@@ -40,7 +40,7 @@ functions, and tables are computed by Lisp code.
 
 | Form | What it defines |
 |---|---|
-| `(defgame name :title "TITLE" :font t :size 32 :color nil)` | a new game; the title in the cartridge header has at most 15 characters; the size is 32, 64, 128 or 256 KB; `:color t` is for [colour](#colour) |
+| `(defgame name :title "TITLE" :font t :size 32 :color nil)` | a new game; the title in the cartridge header has at most 15 characters; the size is 32, 64, 128, 256, 512, 1024 or 2048 KB; `:color t` is for [colour](#colour) |
 | `(defconst name value)` | a constant; `value` is evaluated by Lisp |
 | `(defram name type value)` | a variable in memory, zero if `value` is omitted |
 | `(defsave name type value)` | a variable that `save-game` keeps when the console is switched off |
@@ -191,16 +191,35 @@ Emulators keep the battery's memory in a file beside the ROM, usually `.sav` or 
 
 ## Larger cartridges
 
-`(defgame name :size 64)`, `:size 128` or `:size 256` makes a larger cartridge. `examples/gameboy/atlas.lisp` is one of 128 KB. The console sees only 32 KB at a time; the rest are *banks* that
-take turns. The Tool Kit keeps the code in the first 32 KB and moves tables, maps, texts and tiles that do not fit to the other banks: first tiles and
-letters, then the largest tables. `write-rom` says which were moved. `aref`, `draw-map`, `print-text`, `text-char`, `load-tiles` and
-`copy-table` find them where they are, also in interrupt routines.
+`(defgame name :size 64)` makes a larger cartridge; the size can be 64, 128, 256, 512, 1024 or 2048, which is 2 MB. `examples/gameboy/atlas.lisp` is one of 128 KB. The console sees only 32 KB at a time; the rest are *banks* that
+take turns. What fits stays in the first 32 KB, and the Tool Kit moves the rest to the other banks: first tables, maps, texts and tiles, and if
+the code is still too much when all of them are gone, routines. `write-rom` says what was moved. If the cartridge is too small, the error names a size that is enough.
 
-* **Code stays within 32 KB**, together with texts in quotes. For a game with many words, use `deftexts`.
+`aref`, `draw-map`, `print-text`, `text-char`, `load-tiles` and `copy-table` find tables where they are, also in interrupt routines.
+
 * A table is not moved if the game uses its address, with `address-of` or in assembly code, or if it is defined with `:near t` at the end of its `defdata`.
 * One table can have at most 16 KB to be moved. Split a larger world into several maps.
-* Reading an element of a moved table takes about 33 machine cycles more. For a table that is read many times in a frame, use `:near t`, or
+* Reading an element of a moved table takes about 33 machine cycles more, or about 45 once routines have been moved too. For a table that is read many times in a frame, use `:near t`, or
   copy it to a variable with `copy-table`.
+
+### Code in several banks
+
+Nothing in the source changes when routines are moved: a call to a routine in another bank is written like any other. Then only the first 16 KB are always there, and hold
+
+* the start-up code and all routines made with `defcode`;
+* tables that cannot be moved;
+* texts in quotes, except those that are written in a `print-at`, which can be in any bank. For a game with many words, use `deftexts`;
+* the library and the routines called from the most places, as far as there is room.
+
+If that is too much, the build stops and says by how many bytes. The other routines are placed so that those that call each other tend to be in the same bank, where a call costs
+nothing extra. A call to another bank takes about 50 machine cycles more, of the 17,500 in a frame. For a routine that is called many times in a frame, write `(:near)` before its body to keep it in the first 16 KB:
+
+```lisp
+(defroutine distance ((a u8) (b u8)) (:returns u8) (:near)
+  (if (> a b) (- a b) (- b a)))
+```
+
+One routine can have at most 16 KB. A game must not write to the addresses below `8000` that switch banks; the Tool Kit does that.
 
 More room does not mean more tiles at once. Give the tiles of each place a set, and load it on the way in:
 
@@ -292,6 +311,6 @@ Outside `gb-user`, use the prefix `gb:`, as in `(gb:write-rom "game.gb")`. Names
 
 ## Limits
 
-* Cartridges have at most 256 KB, and 32 KB of code.
+* Cartridges have at most 2 MB. A routine, or a table that can be moved, has at most 16 KB.
 * Of the Game Boy Color, the second 256 tiles, the additional memory and the fast copying of video memory are not used by the library; the registers `rvbk`, `rsvbk` and `rhdma1` to `rhdma5` are available. Without `:color`, a Game Boy Color shows a game in its compatibility colours.
 * The sound routines play single tones and noise; there is no music player. The sound registers are available.

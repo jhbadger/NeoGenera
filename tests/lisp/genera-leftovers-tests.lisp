@@ -259,7 +259,7 @@
     (is-equal "No new notifications.  (:notifications all shows the old ones)"
               (let ((*notifications* nil)) (string-trim '(#\Newline) (with-output-to-string (o) (show-notifications nil o)))))
     (let ((text (with-output-to-string (o) (is-equal 3 (show-notifications nil o)))))
-      (is (< (search "the kettle is hot" text) (search "burnt" text) (search "42" text)))
+      (is (< (search "the kettle is hot" text) (search "burnt" text) (search "42" text :from-end t)))    ; not the 42 of a time of day
       (is (search "error: burnt" text)) (is (search "info Kitchen: the kettle is hot" text)))
     (is-equal 0 (notifications-unread))
     (is (search "No new" (with-output-to-string (o) (is-equal 0 (show-notifications nil o)))))
