@@ -6,7 +6,7 @@ The complete reference is `:doc gameboy-manual`.
 
 | Form | Defines |
 |---|---|
-| `(defgame name :title "TITLE" :size 32)` | a new game, of 32, 64, 128 or 256 KB |
+| `(defgame name :title "TITLE" :size 32)` | a new game, of 32, 64, 128, 256, 512, 1024 or 2048 KB |
 | `(defconst name value)` | a constant, computed by Lisp |
 | `(defram name type value)` | a variable |
 | `(defsave name type value)` | a variable that `save-game` keeps |

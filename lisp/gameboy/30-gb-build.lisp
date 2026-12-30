@@ -3,14 +3,17 @@
 ;;;; BUILD-ROM compiles MAIN and everything reachable from it, lays out memory, adds the start-up code and links.
 ;;;;
 ;;;;   0000 interrupt vectors   0100 header   0150 start-up, routines, tables, strings, tile pictures (to 7FFF)
-;;;;   In cartridges of 64, 128 and 256 KB, 4000-7FFF is a window.  Bank 1 is in it, so that all of the above works as in 32 KB, except
-;;;;   while a routine at the start of the ROM reads a table from banks 2 to 15.  Only data goes there (%BUILD-ONCE, %MOVE-TABLES).
+;;;;   In cartridges of 64 KB to 2 MB, 4000-7FFF is a window.  Bank 1 is in it, so that all of the above works as in 32 KB, except
+;;;;   while a routine at the start of the ROM reads a table from banks 2 to 127 (%BUILD-ONCE, %MOVE-TABLES).
+;;;;   When that is not enough, code is in several banks (%LINK-BANKS).  Then 0000-3FFF has what must always be there: start-up, assembly
+;;;;   code, everything whose address the game may use, and the routines called most.  Banks 1 to 127 have the other routines, then tables.
 ;;;;   C000 the sprite table (copied to the hardware each frame), variables, frames that do not fit in high memory;  E000 down: stack
 ;;;;   FF80 the ten bytes of code that copy the sprite table, then the routines' frames, where instructions are shorter
 
 (in-package :gameboy)
 
-(defstruct (%rom (:constructor %make-rom)) title bytes symbols listing code-size free ram-size banks moved bank-free)
+(defstruct (%rom (:constructor %make-rom)) title bytes symbols listing code-size free ram-size banks moved bank-free
+  far-code)                  ; the bytes of code in other banks, if there are any
 
 (defmethod print-object ((r %rom) stream)
   (format stream "#<GAME BOY ROM ~S, ~D bytes free>" (%rom-title r) (%rom-free r)))
@@ -150,7 +153,7 @@ the end of the RAM used."
 (defun %with-bank-1 (label)
   "Code that calls the interrupt routine LABEL.  With more than two banks, it may have interrupted the reading of another one."
   (if (%banked-p)
-      `((:ld :a (:mem "%BANK")) (:push :af) (:ld :a 1) (:ld (:mem "%BANK") :a) (:ld (:mem #x2000) :a)
+      `((:ld :a (:mem "%BANK")) (:push :af) (:ld :a ,(if *%code-banks* (list :bank label) 1)) (:ld (:mem "%BANK") :a) (:ld (:mem #x2000) :a)
         (:call ,label)
         (:pop :af) (:ld (:mem "%BANK") :a) (:ld (:mem #x2000) :a))
       `((:call ,label))))
@@ -203,54 +206,140 @@ the end of the RAM used."
 
 (defun %table-items (o) (cons (list :label (%object-label o)) (%data-items (copy-list (%object-value o)) (%object-type o))))
 
-(defvar *%move-everything* nil "For tests: move every table that can be moved, whether there is room for it or not.")
+(defvar *%move-everything* nil "For tests: move every table that can be moved, whether there is room for it or not; if :CODE, routines too.")
+
+(defun %movable-tables ()
+  "What is only copied to video memory first, since moving that costs no time, and then the largest tables."
+  (multiple-value-bind (tables loaded) (%rom-tables)
+    (flet ((copied-p (o) (or (member o loaded) (null (gethash (%object-name o) (%game-objects *game*))))))
+      (stable-sort (remove-if (lambda (o) (or (%far-p o) (%object-near o) (> (%object-bytes o) 16384) (member (%object-label o) *%pinned* :test #'string=)))
+                              (append loaded tables))
+                   #'> :key (lambda (o) (+ (%object-bytes o) (if (copied-p o) 100000 0)))))))
 
 (defun %move-tables (excess)
-  "Choose tables that make up at least EXCESS bytes and add them to *%FAR*.  What is only copied to video memory goes first, since
-that costs no time, and then the largest tables."
-  (multiple-value-bind (tables loaded) (%rom-tables)
-    (let* ((all (append loaded tables))
-           (free (remove-if (lambda (o) (or (%far-p o) (%object-near o) (> (%object-bytes o) 16384)
-                                            (member (%object-label o) *%pinned* :test #'string=)))
-                            all)))
-      (flet ((copied-p (o) (or (member o loaded) (null (gethash (%object-name o) (%game-objects *game*))))))
-        (setq free (stable-sort free #'> :key (lambda (o) (+ (%object-bytes o) (if (copied-p o) 100000 0))))))
-      (unless free
-        (%fail "The game is too big: ~D bytes more than the 32 KB that code, texts in quotes and tables that cannot be moved have~@[. Not moved, because they are NEAR, their addresses are used or they have more than 16 KB: ~{~A~^, ~}~]"
-               excess (mapcar #'%object-label (remove-if #'%far-p tables))))
+  "Choose tables that make up at least EXCESS bytes and add them to *%FAR*.  Returns whether there were any."
+  (let ((free (%movable-tables)))
+    (prog1 (and free t)
       (loop while (and free (> excess 0))
             do (let ((o (pop free))) (push (%object-label o) *%far*) (setq excess (- excess (%object-bytes o))))))))
 
-(defun %place-far-tables (rom)
-  "Store the tables of *%FAR* in the banks after the first two, the largest first, each in the first bank with room.  Returns the
-bytes that are left."
-  (let* ((banks (floor (length rom) 16384)) (used (make-array banks :initial-element 0)))
-    (multiple-value-bind (tables loaded) (%rom-tables)
-      (dolist (o (stable-sort (remove-if-not #'%far-p (append loaded tables)) #'> :key #'%object-bytes))
-        (let* ((n (%object-bytes o)) (b (loop for b from 2 below banks when (<= (+ (aref used b) n) 16384) return b)))
-          (unless b
-            (%fail "The game is too big: the tables do not fit in the ~D KB cartridge~:[~;; DEFGAME can make one with :SIZE ~D~]"
-                   (%game-size *game*) (< (%game-size *game*) 256) (* 2 (%game-size *game*))))
-          (setf (gethash (%object-label o) *%symbols*) (+ #x4000 (aref used b)) (gethash (%object-label o) *%banks*) b)
-          (let ((at (+ (* b 16384) (aref used b))))
-            (dolist (i (%data-items (copy-list (%object-value o)) (%object-type o)))
-              (dolist (x (cdr i)) (setf (aref rom at) (logand x 255) at (+ at 1)))))
-          (setf (aref used b) (+ (aref used b) n)))))
-    (loop for b from 2 below banks sum (- 16384 (aref used b)))))
+(defun %place-far-tables (rom &optional (first 2) code)
+  "Store the tables of *%FAR* and the texts of *%FAR-STRINGS* in the banks from FIRST on, the largest first, each in the first bank
+with room.  CODE lists the bytes of code in each of these banks.  Returns the bytes that are left."
+  (multiple-value-bind (tables loaded) (%rom-tables)
+    (let* ((far (stable-sort (append (remove-if-not #'%far-p (append loaded tables))
+                                     (mapcar (lambda (s) (%bytes-object (cdr s) (append (map 'list #'char-code (car s)) '(0)))) *%far-strings*))
+                             #'> :key #'%object-bytes))
+           (banks (floor (length rom) 16384)) (used (make-array (+ banks (length code) (length far)) :initial-element 0)) (needed (+ first (length code))))
+      (loop for n in code for b from first do (setf (aref used b) n))
+      ;; Find places as if there were always another bank, so that if there are too few, the error can say which size has enough.
+      (dolist (o far)
+        (let* ((n (%object-bytes o)) (b (loop for b from first when (<= (+ (aref used b) n) 16384) return b)))
+          (setf (gethash (%object-label o) *%symbols*) (+ #x4000 (aref used b)) (gethash (%object-label o) *%banks*) b
+                (aref used b) (+ (aref used b) n) needed (max needed (+ b 1)))))
+      (when (> needed banks)
+        (%fail "The game is too big: ~:[the tables do~;code and tables do~] not fit in the ~D KB cartridge~@[; DEFGAME can make one with :SIZE ~D~]"
+               code (%game-size *game*) (find-if (lambda (size) (>= size (* needed 16))) *%sizes*)))
+      (dolist (o far)
+        (let ((at (+ (* (gethash (%object-label o) *%banks*) 16384) (- (gethash (%object-label o) *%symbols*) #x4000))))
+          (dolist (i (%data-items (copy-list (%object-value o)) (%object-type o)))
+            (dolist (x (cdr i)) (setf (aref rom at) (logand x 255) at (+ at 1))))))
+      (loop for b from first below banks sum (- 16384 (aref used b))))))
 
 (defparameter *%home-routines* '(:%copy :%far-byte :%far-word :%far-copy :%show-colors) "Routines that work while another bank is in the window.")
+
+;;; ---- code in several banks ---------------------------------------------------------------------------------------------------------------
+
+;; The window has the bank of the routine that runs, and %BANK says which that is.  A call to a routine in another bank goes to the
+;; label ROUTINE.far in the first 16 KB, eight bytes that load its address and bank and jump to %FAR-CALL, which puts the caller's bank
+;; back afterwards.  Calls within a bank, and to the first 16 KB, are plain ones.
+
+(defparameter *%far-call-size* 8)
+
+(defun %code-items (r) (cons (list :label (symbol-name (%routine-name r))) (copy-list (%routine-code r))))
+
+(defun %split-code (routines fixed initial)
+  "Decide where ROUTINES go.  FIXED is how many bytes other than routines must be in the first 16 KB, and INITIAL how many come first in
+bank 1.  Returns the routines of the first 16 KB, a list of those of each bank from 1 on, and a table of the banks by label."
+  (let* ((sizes (make-hash-table :test 'eq)) (calls (make-hash-table :test 'equal)) (where (make-hash-table :test 'equal)) (scatter (eq *%move-everything* :code))
+         (home (remove-if-not (lambda (r) (or (%routine-asm r) (%routine-near r))) routines)) (others (remove-if (lambda (r) (member r home)) routines))
+         (room (- #x4000 #x150 fixed (* *%far-call-size* (length others)))) (banks nil))
+    (labels ((size (r) (gethash r sizes)) (library-p (r) (member (%routine-name r) (%game-library *game*)))
+             ;; calls in the source per byte: what gains most from a place where calls cost nothing extra
+             (worth (r) (+ (if (library-p r) 1000 0) (/ (gethash (symbol-name (%routine-name r)) calls 0) (max 1 (size r))))))
+      (dolist (r routines)
+        (setf (gethash r sizes) (values (%lay-out (%routine-code r) 0)))
+        (dolist (i (%routine-code r)) (when (member (car i) '(:call :jp)) (dolist (x (cdr i)) (when (stringp x) (incf (gethash x calls 0)))))))
+      (dolist (r home) (setq room (- room (size r))))
+      (unless scatter
+        (dolist (r (stable-sort (copy-list others) #'> :key #'worth))
+          (let ((more (- (size r) *%far-call-size*)))
+            (when (<= more room) (push r home) (setq room (- room more))))))
+      ;; the others in the order of the call graph, which keeps callers and callees together
+      (let ((bank nil) (used initial))
+        (dolist (r routines)
+          (unless (member r home)
+            (when (> (size r) 16384)
+              (%fail "~A is ~D bytes too long: a routine can have at most 16 KB.  Make two of it" (%routine-name r) (- (size r) 16384)))
+            (when (or (> (+ used (size r)) 16384) (and scatter bank (< (+ (length banks) 3) (floor (%game-size *game*) 16))))
+              (push (nreverse bank) banks) (setq bank nil used 0))
+            (push r bank) (setq used (+ used (size r)))
+            (setf (gethash (symbol-name (%routine-name r)) where) (+ (length banks) 1))))
+        (push (nreverse bank) banks))
+      (values (remove-if-not (lambda (r) (member r home)) routines) (nreverse banks) where))))
+
+(defun %link-banks (rom routines startup handlers near initial)
+  "Place and store the game with ROUTINES in several banks.  STARTUP, HANDLERS and NEAR, lists of instructions, must be in the first 16 KB;
+INITIAL, the first values of variables, goes to bank 1.  Returns where the first 16 KB end, the listing, the bytes of code in other
+banks and the bytes free there."
+  (let ((rest (append '((:label "data")) near)) (first '((:jp "start") (:jp "vblank"))) (needed nil) (listing nil))
+    (multiple-value-bind (home banks where)
+        (%split-code routines (reduce #'+ (list first startup handlers rest) :key (lambda (l) (values (%lay-out l 0)))) (values (%lay-out initial 0)))
+      (labels ((through (label) (pushnew label needed :test #'string=) (concatenate 'string label ".far"))
+               (operand (x bank plain)
+                 (cond ((consp x) (cons (car x) (mapcar (lambda (y) (operand y bank nil)) (cdr x))))
+                       ((not (stringp x)) x)
+                       (t (let ((b (gethash x where))) (if (or (null b) (and plain (eql b bank))) x (through x))))))
+               ;; what is not a call or a jump may take the address elsewhere, so it always gets one in the first 16 KB
+               (calls (items bank)
+                 (mapcar (lambda (i)
+                           (if (or (member (car i) '(:label :jmp :db)) (notany (lambda (x) (or (stringp x) (consp x))) (cdr i)))
+                               i
+                               (cons (car i) (mapcar (lambda (x) (operand x bank (member (car i) '(:call :jp)))) (cdr i)))))
+                         items))
+               (code (routines bank) (mapcan (lambda (r) (calls (%code-items r) bank)) routines)))
+        (maphash (lambda (label bank) (setf (gethash label *%banks*) bank)) where)
+        (let* ((placed (loop for l in banks for b from 1
+                             collect (let ((items (append (when (= b 1) initial) (code l b))))
+                                       (multiple-value-bind (end sizes long) (%lay-out items #x4000)
+                                         (dolist (i items) (when (eq (car i) :label) (setf (gethash (cadr i) *%banks*) b)))
+                                         (list items end sizes long)))))
+               (bytes (mapcar (lambda (p) (- (cadr p) #x4000)) placed))
+               (home-items (append (code home 0) (calls startup 0)))
+               (items (append first home-items handlers '((:label "calls"))
+                              (mapcan (lambda (l) `((:label ,(concatenate 'string l ".far")) (:ld :a (:bank ,l)) (:ld :hl ,l) (:jp "%FAR-CALL"))) (reverse needed))
+                              rest)))
+          (multiple-value-bind (end sizes long) (%lay-out items #x150)
+            (when (> end #x4000)
+              (%fail "The game is too big: ~D bytes more than the 16 KB that assembly code, texts in quotes that are not printed by PRINT-AT, and tables that cannot be moved have~@[. Not moved, because they are NEAR, their addresses are used or they have more than 16 KB: ~{~A~^, ~}~]"
+                     (- end #x4000) (mapcar #'%object-label (remove-if #'%far-p (%rom-tables)))))
+            (let ((free (%place-far-tables rom 1 bytes)))
+              (setq listing (%store items #x150 #x150 sizes long rom))
+              (loop for (items nil sizes long) in placed for b from 1
+                    do (setq listing (append listing (%store items #x4000 (* b #x4000) sizes long rom))))
+              (values end listing (reduce #'+ bytes) free))))))))
 
 ;;; ---- the ROM ---------------------------------------------------------------------------------------------------------------------------
 
 (defun %build-once ()
   "Compile the game with the tables of *%FAR* in other banks.  Returns the ROM or, if that is too much, by how many bytes."
-  (let* ((*%context* nil) (*%strings* nil) (*%symbols* (make-hash-table :test 'equal)) (*%frames* (make-hash-table))
+  (let* ((*%context* nil) (*%strings* nil) (*%far-strings* nil) (*%symbols* (make-hash-table :test 'equal)) (*%frames* (make-hash-table))
          (*%banks* (make-hash-table :test 'equal)) (banked (%banked-p))
-         (rom (make-array (* 1024 (%game-size *game*)) :initial-element #xFF)) (bank-free (%place-far-tables rom)))
+         (rom (make-array (* 1024 (%game-size *game*)) :initial-element #xFF)) (bank-free (unless *%code-banks* (%place-far-tables rom))))
     (maphash (lambda (n r) (declare (ignore n)) (setf (%routine-state r) nil)) (%game-routines *game*))
     (let* ((handlers (%interrupt-routines)) (names (mapcar #'%routine-name handlers))
            (hook (find :vblank handlers :key #'%routine-interrupt))
-           (roots (append '(:main :%copy :%clear) (when (%game-color *game*) '(:%show-colors))))
+           (roots (append '(:main :%copy :%clear) (when *%code-banks* '(:%far-call)) (when (%game-color *game*) '(:%show-colors))))
            (routines (%reachable (append roots names)))
            (home (and banked (remove-if-not (lambda (r) (member (%routine-name r) *%home-routines*)) routines)))
            (ram-end (%place-all-frames roots handlers (%place-ram)))
@@ -262,25 +351,29 @@ bytes that are left."
       (multiple-value-bind (init initial-tables) (%initial-values)
         (declare (ignore init))
         (multiple-value-bind (tables loaded) (%rom-tables)
-          (flet ((code (routines) (mapcan (lambda (r) (cons (list :label (symbol-name (%routine-name r))) (copy-list (%routine-code r)))) routines))
-                 (near (l) (mapcan #'%table-items (remove-if #'%far-p l))))
-            (multiple-value-bind (end listing)
-                (%link (append '((:jp "start") (:jp "vblank"))
-                               (code home)
-                               (when banked
-                                 (mapcan (lambda (h)
-                                           `((:label ,(%interrupt-entry h)) (:push :af) ,@(%with-bank-1 (symbol-name (%routine-name h))) (:pop :af) (:ret)))
-                                         (remove hook handlers)))
-                               (when banked (%vblank-handler hook))
-                               (%startup (reduce #'+ handlers :key (lambda (h) (if (eq h hook) 0 (caddr (assoc (%routine-interrupt h) *%interrupts*)))) :initial-value 1))
-                               (unless banked (%vblank-handler hook))
-                               (code (remove-if (lambda (r) (member r home)) routines))
-                               '((:label "data"))
-                               initial-tables
-                               (near tables)
-                               (mapcan (lambda (s) (cons (list :label (cdr s)) (%data-items (append (map 'list #'char-code (car s)) '(0)) :u8))) *%strings*)
-                               (near loaded))
-                       #x150 #x8000 rom (and banked (lambda (excess) (return-from %build-once excess))))
+          (let ((code (lambda (routines) (mapcan #'%code-items routines)))
+                (near (append (mapcan #'%table-items (remove-if #'%far-p tables))
+                              (mapcan (lambda (s) (cons (list :label (cdr s)) (%data-items (append (map 'list #'char-code (car s)) '(0)) :u8))) *%strings*)
+                              (mapcan #'%table-items (remove-if #'%far-p loaded))))
+                (startup (%startup (reduce #'+ handlers :key (lambda (h) (if (eq h hook) 0 (caddr (assoc (%routine-interrupt h) *%interrupts*)))) :initial-value 1)))
+                (entries (when banked
+                           (mapcan (lambda (h)
+                                     `((:label ,(%interrupt-entry h)) (:push :af) ,@(%with-bank-1 (symbol-name (%routine-name h))) (:pop :af) (:ret)))
+                                   (remove hook handlers)))))
+            (multiple-value-bind (end listing far-code far-free)
+                (if *%code-banks*
+                    (%link-banks rom routines startup (append entries (%vblank-handler hook)) near initial-tables)
+                    (%link (append '((:jp "start") (:jp "vblank"))
+                                   (funcall code home)
+                                   entries
+                                   (when banked (%vblank-handler hook))
+                                   startup
+                                   (unless banked (%vblank-handler hook))
+                                   (funcall code (remove-if (lambda (r) (member r home)) routines))
+                                   '((:label "data"))
+                                   initial-tables
+                                   near)
+                           #x150 #x8000 rom (and banked (lambda (excess) (return-from %build-once excess)))))
               (dolist (h handlers)
                 (unless (eq h hook)
                   (%link (list (list :jp (%interrupt-entry h))) (cadr (assoc (%routine-interrupt h) *%interrupts*)) #x100 rom)))
@@ -290,22 +383,24 @@ bytes that are left."
               (let ((symbols nil))
                 (maphash (lambda (k v) (push (cons k v) symbols)) *%symbols*)
                 (%make-rom :title (%game-title *game*) :bytes rom :symbols (sort symbols (lambda (a b) (if (= (cdr a) (cdr b)) (string< (car a) (car b)) (< (cdr a) (cdr b)))))
-                           :listing listing :code-size (- end #x150) :free (- #x8000 end) :ram-size (- ram-end #xC000)
-                           :banks *%banks* :moved (reverse *%far*) :bank-free (and banked bank-free))))))))))
+                           :listing listing :code-size (- end #x150) :free (- (if *%code-banks* #x4000 #x8000) end) :ram-size (- ram-end #xC000)
+                           :banks *%banks* :moved (reverse *%far*) :bank-free (or far-free (and banked bank-free)) :far-code far-code)))))))))
 
 (defun build-rom ()
   "Compile the current game, starting at its routine MAIN; returns the ROM, an object WRITE-ROM and ROM-LISTING accept."
-  (let* ((*game* (%the-game)) (*%context* nil) (*%far* nil) (*%pinned* nil) (main (%find-routine :main)) (everything (and *%move-everything* (%banked-p))))
+  (let* ((*game* (%the-game)) (*%context* nil) (*%far* nil) (*%pinned* nil) (*%code-banks* nil)
+         (main (%find-routine :main)) (everything (and (%banked-p) *%move-everything*)))
     (unless (and main (null (%routine-params main)) (not (%routine-interrupt main)))
       (%fail "A game needs a routine MAIN with no parameters, where it starts"))
     (when (%game-color *game*) (%prepare-colors))
     ;; Reading a table in another bank takes other code, and which tables may be moved is known when all has been compiled: so compile,
-    ;; move what does not fit, and compile again.  Every round moves something, or fails.
+    ;; move what does not fit, and compile again.  Every round moves something, or puts code in several banks, which is the last thing to try.
     (loop
       (let ((r (%build-once)))
-        (cond (everything (setq everything nil) (%move-tables 1000000))
-              ((integerp r) (%move-tables r))
-              (t (return r)))))))
+        (cond (everything (%move-tables 1000000) (setq *%code-banks* (eq everything :code) everything nil))
+              ((not (integerp r)) (return r))
+              ((%move-tables r))
+              (t (setq *%code-banks* t)))))))
 
 (defun write-rom (path &key (rom (build-rom)) (symbols t))
   "Write the current game (or ROM, made by BUILD-ROM) to the file PATH, a .gb file for any Game Boy emulator.  With SYMBOLS, the names
@@ -316,9 +411,10 @@ of routines and variables go to a .sym file beside it, which emulators' debugger
     (with-open-file (o (make-pathname :type "sym" :defaults (pathname path)) :direction :output :if-exists :supersede :if-does-not-exist :create)
       (dolist (s (%rom-symbols rom))
         (format o "~2,'0X:~(~4,'0X~) ~A~%" (if (and (%rom-bank-free rom) (<= #x4000 (cdr s) #x7FFF)) (gethash (car s) (%rom-banks rom) 1) 0) (cdr s) (car s)))))
-  (format t "~&~A: ~D bytes of code and tables, ~D free; ~D bytes of variables~%" path (%rom-code-size rom) (%rom-free rom) (%rom-ram-size rom))
+  (format t "~&~A: ~D bytes of code and tables~:[~; in the first 16 KB~], ~D free; ~D bytes of variables~%"
+          path (%rom-code-size rom) (%rom-far-code rom) (%rom-free rom) (%rom-ram-size rom))
   (when (%rom-bank-free rom)
-    (format t "In other banks: ~:[nothing~;~:*~{~(~A~)~^, ~}~]; ~D bytes free there~%" (%rom-moved rom) (%rom-bank-free rom)))
+    (format t "In other banks: ~@[~D bytes of code, ~]~:[nothing~;~:*~{~(~A~)~^, ~}~]; ~D bytes free there~%" (%rom-far-code rom) (%rom-moved rom) (%rom-bank-free rom)))
   rom)
 
 (defun %operand-text (x)
@@ -338,7 +434,8 @@ of routines and variables go to a .sym file beside it, which emulators' debugger
       (let ((i (cdr l)))
         (if (eq (car i) :label)
             (progn (when (and name (not (find #\. (cadr i)))) (setq on (string= name (cadr i))))
-                   (when on (format stream "~&~(~4,'0X~)  ~A:~%" (car l) (cadr i))))
+                   (when on (format stream "~&~(~4,'0X~)  ~A:~@[  ; in bank ~D~]~%" (car l) (cadr i)
+                                    (and (%rom-far-code rom) (<= #x4000 (car l) #x7FFF) (gethash (cadr i) (%rom-banks rom))))))
             (when on (format stream "~&~(~4,'0X~)      ~(~A~)~@[ ~{~A~^, ~}~]~%" (car l) (car i) (mapcar #'%operand-text (remove nil (cdr i))))))))))
 
 (defvar *emulator* nil

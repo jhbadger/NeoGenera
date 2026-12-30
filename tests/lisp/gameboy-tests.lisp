@@ -369,7 +369,7 @@ With COLOR the console is a Game Boy Color."
   "Define a game that computes COUNT random expressions into OUT; returns the Lisp forms and the source, for reports.  BANKED: its
 tables are in the ROM, and an interrupt routine reads one of them."
   (setq *seed* seed)
-  (eval (if banked '(defgame random :font nil :size 64) '(defgame random :font nil)))
+  (eval (if banked `(defgame random :font nil :size ,(if (eq banked :code) 512 64)) '(defgame random :font nil)))
   (let ((vars nil) (lets nil) (forms nil))
     (eval `(defram out (array u16 ,count)))
     (eval '(defram one u8 1))
@@ -441,6 +441,25 @@ tables are in the ROM, and an interrupt routine reads one of them."
       (is-equal (loop for i below count collect (logand 65535 (loop for j from (* 11 i) below 6000 by 97 sum (mod (+ (* j (+ 3 (* 2 i))) i) 251))))
                 (loop for i below count collect (rom-peek16 m rom "SUMS" (* 2 i)))))))
 
+(deftest gameboy-largest-cartridges
+  ;; a table of 16 KB, whose elements say which it is, in every bank that can have one: each is found in its own
+  (dolist (size '(512 1024 2048))
+    (let* ((count (- (floor size 16) 2)) (names (loop for i below count collect (intern (format nil "BIG~D" i) "GB-USER")))
+           (rom (let ((gameboy::*game* nil) (*package* (find-package "GB-USER")))
+                  (eval `(defgame largest :size ,size :font nil))
+                  (loop for n in names for i from 0 do (gameboy::%define-data n :u8 (append (make-list 16383 :initial-element (- 255 i)) (list i))))
+                  (eval `(defram firsts (array u8 ,count)))
+                  (eval `(defram lasts (array u8 ,count)))
+                  (eval '(defram at u16 16383))
+                  (eval `(defroutine main ()
+                           ,@(loop for n in names for i from 0 collect `(setf (aref firsts ,i) (aref ,n 0) (aref lasts ,i) (aref ,n at)))))
+                  (build-rom)))
+           (m (run-rom rom :every 53)))
+      (is-equal (* size 1024) (length (gameboy::%rom-bytes rom)))
+      (is-equal (list #x19 (ecase size (512 4) (1024 5) (2048 6)) 0) (coerce (subseq (gameboy::%rom-bytes rom) #x147 #x14A) 'list))
+      (is-equal (loop for i below count collect (- 255 i)) (loop for i below count collect (rom-peek m rom "FIRSTS" i)))
+      (is-equal (loop for i below count collect i) (loop for i below count collect (rom-peek m rom "LASTS" i))))))
+
 (defun library-with-tables (size)
   "What the library's table forms leave in video memory, and in an array."
   (let* ((gameboy::*game* nil) (*package* (find-package "GB-USER"))
@@ -471,8 +490,10 @@ tables are in the ROM, and an interrupt routine reads one of them."
           (rom-peek m rom "LETTER"))))
 
 (deftest gameboy-library-reads-tables-in-other-banks
-  (let ((near (library-with-tables 32)) (far (with-everything-moved (library-with-tables 64))))
+  (let ((near (library-with-tables 32)) (far (with-everything-moved (library-with-tables 64)))
+        (scattered (let ((gameboy::*%move-everything* :code)) (library-with-tables 512))))
     (is-equal 0 (car near))
+    (is (equal far scattered))
     (is-equal 8 (car far))                         ; the letters, the tiles, two sets, the map, two for the texts and the words
     (is (equal (cdr near) (cdr far)))
     (is-equal '((1 2 300 40000 0) 73) (cddr far))
@@ -482,6 +503,91 @@ tables are in the ROM, and an interrupt routine reads one of them."
         (is-equal '(255 255 0 0) (at #x8800 4))
         (is-equal '(0 255 0 255) (at (+ #x8000 (* 16 254)) 4))          ; the cave's first picture is where the forest's was
         (is-equal '(0 0 0 0) (at (+ #x8000 (* 16 252)) 4))))))
+
+;; code in several banks
+
+(deftest gameboy-random-expressions-with-code-in-other-banks
+  ;; every routine that can be is in a bank of its own, as long as there are any, and interrupts come all the time
+  (dolist (seed '(7 8 9)) (is-equal nil (random-game-differences seed 50 :code))))
+
+(defun large-code-game (size routines &optional (statements 60))
+  "A game whose ROUTINES have about 27 bytes for each of their STATEMENTS."
+  (eval `(defgame code :size ,size :font nil))
+  (eval `(defram results (array u16 ,routines)))
+  (eval '(defram total u16))
+  (eval '(defram ticks u16))
+  (eval '(defdata steps u8 '(1 2 3 4)))
+  (eval '(defroutine tick () (:interrupt :vblank) (count-tick (aref steps 1))))
+  (eval '(defroutine count-tick ((n u8)) (incf ticks n)))
+  (eval '(defroutine twice ((n u16)) (:returns u16) (* n 2)))
+  (eval '(defroutine odd ((n u8)) (:returns bool) (logtest n 1)))
+  (dotimes (i routines)
+    (eval `(defroutine ,(intern (format nil "PART~D" i) "GB-USER") ((n u16)) (:returns u16)
+             ,@(loop for k below statements collect `(setf n (logxor (+ n ,(+ 1000 (* 7 i) k)) ,(* 257 (mod (+ i k) 200)))))
+             (if (odd ,(mod i 256)) (twice n) ,(if (= i 0) 'n `(+ n (,(intern (format nil "PART~D" (- i (if (= (mod i 10) 0) 10 1))) "GB-USER") 5)))))))
+  (eval `(defroutine main ()
+           ,@(loop for i below routines collect `(setf (aref results ,i) (,(intern (format nil "PART~D" i) "GB-USER") ,(* 3 i)))))))
+
+(defun large-code-results (routines &optional (statements 60))
+  (labels ((part (i n)
+             (dotimes (k statements) (setq n (logxor (logand 65535 (+ n 1000 (* 7 i) k)) (* 257 (mod (+ i k) 200)))))
+             (logand 65535 (cond ((oddp (mod i 256)) (* n 2)) ((= i 0) n) (t (+ n (part (- i (if (= (mod i 10) 0) 10 1)) 5)))))))
+    (loop for i below routines collect (part i (* 3 i)))))
+
+(deftest gameboy-code-in-several-banks
+  (dolist (l '((128 50 40) (2048 24 120)))
+    (destructuring-bind (size routines statements) l
+      (let* ((gameboy::*game* nil) (*package* (find-package "GB-USER")) (rom (progn (large-code-game size routines statements) (build-rom))) (m (run-rom rom :every 89)))
+        (is (> (+ (gameboy::%rom-code-size rom) (gameboy::%rom-far-code rom)) 32768))
+        (is-equal (large-code-results routines statements) (loop for i below routines collect (rom-peek16 m rom "RESULTS" (* 2 i))))
+        (is (> (rom-peek16 m rom "TICKS") 100))
+        (is-equal 1 (rom-peek m rom "%BANK"))
+        ;; what is small and called often stays where it can be called directly
+        (is (< (rom-symbol rom "TWICE") #x4000))
+        (is (null (rom-symbol rom "TWICE.far")))
+        (is (has "in bank 2" (with-output-to-string (s) (rom-listing rom nil s)))))))
+  ;; it fits: nothing changes, whatever the size
+  (is (null (gameboy::%rom-far-code (let ((gameboy::*game* nil) (*package* (find-package "GB-USER"))) (large-code-game 64 10) (build-rom)))))
+  (flet ((problem (size routines statements)
+           (let ((gameboy::*game* nil) (*package* (find-package "GB-USER")))
+             (large-code-game size routines statements)
+             (handler-case (progn (build-rom) nil) (gb-error (e) (princ-to-string e))))))
+    (is (has "code and tables do not fit in the 64 KB cartridge; DEFGAME can make one with :SIZE 128" (problem 64 50 60)))
+    (is (has "bytes too long: a routine can have at most 16 KB" (problem 128 3 1500)))))
+
+(defun quoted-text-game (move)
+  "The screen of a game that prints texts in quotes, whose address it also passes on, with routines of all kinds."
+  (let* ((gameboy::*%move-everything* move) (gameboy::*game* nil) (*package* (find-package "GB-USER"))
+         (rom (progn
+                (eval '(defgame texts :size 512))
+                (eval '(defram length u8))
+                (eval '(defram kept u16))
+                (eval '(defram sum u16))
+                (eval '(defdata pinned u8 '(5 6 7)))
+                (eval '(defcode answer () (:returns u8) (ld a 42) (ret)))
+                (eval '(defcode by-asm () (:returns u16) (call seven) (ld l a) (ld h 1) (ret)))
+                (eval '(defroutine seven () (:returns u8) 7))
+                (eval '(defroutine quick ((n u8)) (:returns u8) (:near) (+ n 1)))
+                (eval '(defroutine measure ((text u16)) (:returns u8) (let ((n 0)) (while (/= (peek (+ text n)) 0) (incf n)) n)))
+                (eval '(defroutine show () (print-at 1 3 "PRINTED") (print-at 1 4 kept) (print-at 2 5 "PRINTED")))
+                (eval '(defroutine main ()
+                        (setf kept "KEPT")
+                        (setf length (+ (measure "MEASURED") (measure kept)))
+                        (show)
+                        (setf sum (+ (u16 (answer)) (by-asm) (quick 1) (peek (+ (address-of pinned) 2)) (asm-value u8 (call seven))))
+                        (print-number 1 6 (* sum 3) 5) (wait-frame) (wait-frame)))
+                (build-rom)))
+         (m (run-rom rom :every 97)))
+    (values (list (rom-peek m rom "LENGTH") (rom-peek16 m rom "SUM") (loop for a from #x9800 below #x9A00 collect (cpu-rd m a))) rom)))
+
+(deftest gameboy-quoted-texts-with-code-in-other-banks
+  (multiple-value-bind (scattered rom) (quoted-text-game :code)
+    (is-equal (list 12 (+ 42 263 2 7 7)) (subseq scattered 0 2))
+    (is-equal (map 'list #'char-code "PRINTED") (subseq (caddr scattered) 97 104))
+    (is (equal scattered (quoted-text-game nil)))
+    (is (> (gethash "SHOW" (gameboy::%rom-banks rom)) 1))
+    (is (null (gethash "QUICK" (gameboy::%rom-banks rom))))
+    (is (< (rom-symbol rom "ANSWER") #x4000))))
 
 (deftest gameboy-tables-that-cannot-be-moved
   (macrolet ((large (&body definitions)
@@ -499,17 +605,18 @@ tables are in the ROM, and an interrupt routine reads one of them."
                (gb-error (e) (princ-to-string e)))))
       (is (has ":SIZE 128" (too-many 64 6)))
       (is (has ":SIZE 256" (too-many 128 10)))
-      (is-equal nil (too-many 256 10))
-      (let ((message (too-many 256 18))) (is (has "256 KB" message)) (is (not (has ":SIZE" message)))))
+      (is (has ":SIZE 512" (too-many 64 20)))      ; not the next size but one that is enough
+      (is-equal nil (too-many 512 20))
+      (let ((message (too-many 2048 135))) (is (has "2048 KB" message)) (is (not (has ":SIZE" message)))))
     (is (has "Not moved, because" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 64) (defdata a u8 (big 20000)) (defdata b u8 (big 20000)) (defroutine main ()) (build-rom) nil)
                                     (gb-error (e) (princ-to-string e))))))
-  (is (has "32, 64, 128 or 256" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 48) nil) (gb-error (e) (princ-to-string e)))))
+  (is (has "32, 64, 128, 256, 512, 1024 or 2048 KB, not 48" (handler-case (let ((gameboy::*game* nil)) (defgame test :size 48) nil) (gb-error (e) (princ-to-string e)))))
   (is (has "in the ROM" (message-of (defdata a u8 '(1 2)) (defroutine main () (setf (aref a 1) 1))))))
 
 (deftest gameboy-other-interrupts-with-banks
   ;; the timer's routine is entered while another bank may be in the window, and must leave it there
-  (with-everything-moved
-    (let* ((rom (let ((gameboy::*game* nil)) (defgame test :size 64) (defdata a u8 '(1 2 3 4 5 6 7 8)) (defram sum u16) (defram ticks u16)
+  (dolist (gameboy::*%move-everything* '(t :code))
+    (let* ((rom (let ((gameboy::*game* nil)) (defgame test :size 128) (defdata a u8 '(1 2 3 4 5 6 7 8)) (defram sum u16) (defram ticks u16)
                   (defroutine tick () (:interrupt :timer) (incf ticks (aref a 0)))
                   (defroutine main () (dotimes (k 40) (dotimes (i 8) (incf sum (aref a i)))))
                   (build-rom)))

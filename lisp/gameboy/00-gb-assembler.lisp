@@ -39,7 +39,7 @@
 
 (defvar *%symbols* nil "Label (a string) -> address, while linking.")
 (defvar *%frames* nil "Routine name -> address of its frame, while linking.")
-(defvar *%banks* nil "Label -> the ROM bank of a table that has been moved out of the first 32 KB, while linking.")
+(defvar *%banks* nil "Label -> the ROM bank of a table or routine that has been moved out of the first 32 KB, while linking.")
 
 (defun %expr-value (e)
   "The value of the expression E, or NIL if it mentions a label with no address yet."
@@ -147,48 +147,55 @@
 
 ;;; ---- linking ---------------------------------------------------------------------------------------------------------------
 
-(defun %link (items origin limit rom &optional too-big)
-  "Give the labels in ITEMS (instructions and (:label name)) addresses from ORIGIN on and store the code in the byte vector ROM.
-Every :JMP starts as a two-byte JR; those that do not reach become JP, which can only push others out of reach, so repeating until
-nothing changes ends.  Returns the address after the last byte and the list of (address . instruction) for a listing.  When the
-code ends after LIMIT, the result is that of TOO-BIG, a function of the number of bytes, or an error without one."
-  (let ((long (make-hash-table :test 'eq)) (sizes (make-hash-table :test 'eq)) (end origin) (listing nil))
-    (dolist (i items)
-      (unless (eq (car i) :label) (setf (gethash i sizes) (%encoded-size (%encode i)))))
+(defun %lay-out (items origin)
+  "Give the labels in ITEMS (instructions and (:label name)) addresses from ORIGIN on.  Every :JMP starts as a two-byte JR; those that
+do not reach become JP, which can only push others out of reach, so repeating until nothing changes ends.  Returns the address after
+the last byte, and for each item its size and whether it is a long jump, as two vectors."
+  (let* ((n (length items)) (sizes (make-array n :initial-element 0)) (long (make-array n :initial-element nil)) (jumps nil) (end origin))
+    (loop for i in items for k from 0
+          do (unless (eq (car i) :label)
+               (setf (aref sizes k) (if (eq (car i) :db) (length (cdr i)) (%encoded-size (%encode i))))
+               (when (eq (car i) :jmp) (setq jumps t))))
     (loop
       (let ((pc origin) (changed nil))
-        (dolist (i items)
-          (if (eq (car i) :label) (setf (gethash (cadr i) *%symbols*) pc) (setq pc (+ pc (gethash i sizes)))))
+        (loop for i in items for k from 0
+              do (if (eq (car i) :label) (setf (gethash (cadr i) *%symbols*) pc) (setq pc (+ pc (aref sizes k)))))
         (setq end pc pc origin)
-        (dolist (i items)
-          (unless (eq (car i) :label)
-            (setq pc (+ pc (gethash i sizes)))
-            (when (and (eq (car i) :jmp) (not (gethash i long)))
-              (let ((d (- (%resolve (caddr i)) pc)))
-                (unless (<= -128 d 127)
-                  (setf (gethash i long) t (gethash i sizes) 3 changed t))))))
+        (when jumps
+          (loop for i in items for k from 0
+                do (setq pc (+ pc (aref sizes k)))
+                   (when (and (eq (car i) :jmp) (not (aref long k)))
+                     (unless (<= -128 (- (%resolve (caddr i)) pc) 127) (setf (aref long k) t (aref sizes k) 3 changed t)))))
         (unless changed (return))))
-    (when (and too-big (> end limit)) (return-from %link (funcall too-big (- end limit))))
-    (when (> end limit)
-      (%fail "The game is too big: ~D bytes more than the ~D KB cartridge holds" (- end limit) (floor limit 1024)))
-    (let ((pc origin))
-      (dolist (i items)
-        (if (eq (car i) :label)
-            (push (cons pc i) listing)
-            (let ((next (+ pc (gethash i sizes))))
-              (push (cons pc i) listing)
-              (dolist (b (%encode i (gethash i long)))
-                (cond ((integerp b) (setf (aref rom pc) (logand b 255) pc (+ pc 1)))
-                      ((eq (car b) :b16)
-                       (let ((v (%resolve (cadr b))))
-                         (setf (aref rom pc) (logand v 255) (aref rom (+ pc 1)) (logand (ash v -8) 255) pc (+ pc 2))))
-                      (t (let ((v (%resolve (cadr b))))
-                           (when (eq (car b) :rel)
-                             (setq v (- v next))
-                             (unless (<= -128 v 127) (%fail "~(~S~) does not reach; use JP" i)))
-                           (unless (<= -128 v 255) (%fail "~D does not fit in the byte of ~(~S~)" v i))
-                           (setf (aref rom pc) (logand v 255) pc (+ pc 1))))))))))
-    (values end (nreverse listing))))
+    (values end sizes long)))
+
+(defun %store (items origin start sizes long rom)
+  "Store the code %LAY-OUT placed from ORIGIN on in the byte vector ROM from START on; returns the list of (address . instruction)."
+  (let ((pc origin) (at start) (listing nil))
+    (flet ((byte-out (v) (setf (aref rom at) (logand v 255) at (+ at 1))))
+      (loop for i in items for k from 0
+            do (push (cons pc i) listing)
+               (unless (eq (car i) :label)
+                 (setq pc (+ pc (aref sizes k)))
+                 (dolist (b (%encode i (aref long k)))
+                   (cond ((integerp b) (byte-out b))
+                         ((eq (car b) :b16) (let ((v (%resolve (cadr b)))) (byte-out v) (byte-out (ash v -8))))
+                         (t (let ((v (%resolve (cadr b))))
+                              (when (eq (car b) :rel)
+                                (setq v (- v pc))
+                                (unless (<= -128 v 127) (%fail "~(~S~) does not reach; use JP" i)))
+                              (unless (<= -128 v 255) (%fail "~D does not fit in the byte of ~(~S~)" v i))
+                              (byte-out v))))))))
+    (nreverse listing)))
+
+(defun %link (items origin limit rom &optional too-big)
+  "Place ITEMS from ORIGIN on and store the code in the byte vector ROM.  Returns the address after the last byte and the list of
+(address . instruction) for a listing.  When the code ends after LIMIT, the result is that of TOO-BIG, a function of the number of
+bytes, or an error without one."
+  (multiple-value-bind (end sizes long) (%lay-out items origin)
+    (cond ((<= end limit) (values end (%store items origin origin sizes long rom)))
+          (too-big (funcall too-big (- end limit)))
+          (t (%fail "The game is too big: ~D bytes more than the ~D KB cartridge holds" (- end limit) (floor limit 1024))))))
 
 (defun %resolve (e)
   (or (%expr-value e) (%fail "Undefined label in ~(~S~)" e)))

@@ -68,6 +68,12 @@ game never loads what another version saved."
       (ld a (mem n)) (ld c a) (ld a (mem (+ n 1))) (ld b a)
       (ld a (mem bank)) (ld (mem %bank) a) (ld (mem #x2000) a) (call %copy)
       (ld a 1) (ld (mem %bank) a) (ld (mem #x2000) a) (ret))
+    ;; When routines are in several banks, a call from one bank to another goes through this.  Arguments are in memory, so all registers
+    ;; are free on the way in; the result in A or HL is kept on the way out.
+    (defcode %far-call ()                         ; call the routine at HL in bank A
+      (ld b a) (ld a (mem %bank)) (push af) (ld a b) (ld (mem %bank) a) (ld (mem #x2000) a) (call enter)
+      (pop bc) (ld c a) (ld a b) (ld (mem %bank) a) (ld (mem #x2000) a) (ld a c) (ret)
+      enter (jp hl))
     (defcode %near-copy ((from u16) (to u16) (n u16))
       (ld a (mem from)) (ld l a) (ld a (mem (+ from 1))) (ld h a) (ld a (mem to)) (ld e a) (ld a (mem (+ to 1))) (ld d a)
       (ld a (mem n)) (ld c a) (ld a (mem (+ n 1))) (ld b a) (jp %copy))
@@ -275,7 +281,7 @@ game never loads what another version saved."
   (dolist (m macros) (%define-macro (car m) (cdr m))))
 
 (defun %start-game (title font &optional (size 32) color)
-  (unless (member size '(32 64 128 256)) (%fail "A cartridge has 32, 64, 128 or 256 KB, not ~S" size))
+  (unless (member size *%sizes*) (%fail "A cartridge has ~{~D~#[~; or ~:;, ~]~} KB, not ~S" *%sizes* size))
   (unless (member color '(nil t :only)) (%fail ":COLOR is T, NIL or :ONLY, not ~S" color))
   (setq *game* (%make-game :title title :font font :size size :color color))
   (let ((*%loading-library* t))

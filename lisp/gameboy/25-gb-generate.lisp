@@ -363,6 +363,19 @@ could use the same memory."
     (:while (and (eql (%const-int (caddr n)) 1)
                  (not (%walk-p (lambda (x) (and (consp x) (eq (car x) :exit) (equal (cadr (caddr x)) (car (cddddr n))))) (cadddr n)))))))
 
+(defparameter *%bank-keepers*
+  (%norm
+   '((%far-byte (push bc) (ld b a) (ld a (mem %bank)) (ld c a) (ld a b) (ld (mem %bank) a) (ld (mem #x2000) a) (ld l (hl))
+      (ld a c) (ld (mem %bank) a) (ld (mem #x2000) a) (ld a l) (pop bc) (ret))
+     (%far-word (push bc) (ld b a) (ld a (mem %bank)) (ld c a) (ld a b) (ld (mem %bank) a) (ld (mem #x2000) a) (ld a (hl+)) (ld h (hl)) (ld l a)
+      (ld a c) (ld (mem %bank) a) (ld (mem #x2000) a) (pop bc) (ret))
+     (%far-copy
+      (ld a (mem from)) (ld l a) (ld a (mem (+ from 1))) (ld h a) (ld a (mem to)) (ld e a) (ld a (mem (+ to 1))) (ld d a)
+      (ld a (mem n)) (ld c a) (ld a (mem (+ n 1))) (ld b a)
+      (ld a (mem %bank)) (push af) (ld a (mem bank)) (ld (mem %bank) a) (ld (mem #x2000) a) (call %copy)
+      (pop af) (ld (mem %bank) a) (ld (mem #x2000) a) (ret))))
+  "What the library's readers of other banks are when code is in several banks too: they put back the bank they found, not bank 1.")
+
 (defun %compile-routine (r)
   "Fill in R's code, frame size and calls."
   (let* ((*%routine* r) (name (%routine-name r)) (*%context* (symbol-name name)) (*%env* nil) (*%depth* 0) (*%label-count* 0) (*%code* nil)
@@ -370,7 +383,7 @@ could use the same memory."
     (setf (%routine-calls r) nil (%routine-frame-size r) 0)
     (dolist (p (%routine-params r)) (push (list (car p) (cadr p) (%alloc (cadr p))) *%env*))
     (if (%routine-asm r)
-        (setf (%routine-code r) (%asm-items (%routine-body r)))
+        (setf (%routine-code r) (%asm-items (or (and *%code-banks* (cdr (assoc name *%bank-keepers*))) (%routine-body r))))
         (let* ((own (and (%routine-interrupt r) (not (eq (%routine-interrupt r) :vblank)))) (n (%analyze-body (%routine-body r))))
           (when own (%emit '(:push :af) '(:push :bc) '(:push :de) '(:push :hl)))
           (cond ((eq ty :void) (%gen-effect n))
