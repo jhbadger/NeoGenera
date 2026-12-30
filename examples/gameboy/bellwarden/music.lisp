@@ -23,8 +23,14 @@
     (12 "a4:2 c5:2 f5:3 e5:1 d5:2 b4:2 g4:4 g4:2 b4:2 e5:3 d5:1 c5:6 r:2 f5:3 e5:1 d5:2 a4:2 b4:2 d5:2 g5:4 e5:3 d5:1 c5:2 e5:2 g5:6 r:2 a5:3 g5:1 f5:2 c5:2 g5:3 f5:1 d5:4 e5:2 d5:2 b4:2 g4:2 a4:4 c5:4 d5:2 f5:2 a5:3 g5:1 g5:2 f5:1 d5:1 b4:2 d5:2 c5:8 r:8"
         "f g em am dm g c c f g em am dm g c c" ((0 0 4) (2 0 4)) ((0 1 1) (1 1 1) (2 1 1) (1 1 1) (0 1 1) (1 1 1) (2 1 1) (1 1 1)) "........")
     (6 "a4:2 a4:1 c5:1 e5:3 d5:1 c5:2 a4:2 f5:4 d5:2 b4:1 d5:1 g5:3 f5:1 e5:6 r:2 a5:2 g5:1 e5:1 c5:2 e5:2 f5:3 e5:1 c5:2 a4:2 b4:2 e5:2 g#5:2 b5:2 b5:6 r:2 a5:3 f5:1 d5:4 e5:3 c5:1 a4:4 g#4:2 b4:2 e5:2 d5:2 c5:3 b4:1 a4:4"
-       "am f g am am f e e dm am e am" ((0 0 1) (0 0 1) (0 0 1) (0 0 1) (0 0 1) (0 0 1) (2 0 1) (0 0 1)) ((r 0 1) (0 1 1) (1 1 1) (2 1 1) (r 0 1) (2 1 1) (1 1 1) (0 1 1)) "K.HKS.KH"))
-  "1 the title, 2 our turn, 3 theirs, 4 quiet talk, 5 the Hush, 6 the end, 7 the last battle.")
+       "am f g am am f e e dm am e am" ((0 0 1) (0 0 1) (0 0 1) (0 0 1) (0 0 1) (0 0 1) (2 0 1) (0 0 1)) ((r 0 1) (0 1 1) (1 1 1) (2 1 1) (r 0 1) (2 1 1) (1 1 1) (0 1 1)) "K.HKS.KH")
+    (14 "d4:3 f4:1 a4:4 a#4:3 a4:1 f4:4 a4:3 c5:1 f5:4 e5:2 d5:2 c5:4 d5:3 c5:1 a4:4 g4:2 a#4:2 d5:4 c#5:3 b4:1 a4:4 d4:8"
+        "dm a# f c dm gm a dm" ((0 0 4) (2 0 2) (0 0 2)) ((r 0 1) (0 1 1) (1 1 1) (2 1 1) (r 0 1) (2 1 1) (1 1 1) (0 1 1)) "........")
+    (8 "g4:2 b4:1 d5:1 g5:3 f#5:1 a5:2 f#5:2 d5:4 e5:3 f#5:1 g5:2 b4:2 e5:2 d5:1 c5:1 e5:4 d5:2 b4:1 d5:1 g5:3 a5:1 f#5:2 e5:1 d5:1 a4:4 c5:3 d5:1 e5:2 g5:2 f#5:6 r:2 g5:3 f#5:1 e5:2 b4:2 d#5:2 f#5:2 b4:4 e5:3 g5:1 c5:2 e5:2 d5:6 r:2 c5:2 e5:1 a5:1 g5:2 e5:2 f#5:2 a5:2 d5:4 g5:3 d5:1 b4:2 d5:2 g4:6 r:2"
+       "g d em c g d c d em b c g am d g g" ((0 0 1) (0 0 1) (2 0 1) (0 0 1) (0 0 2) (2 0 2)) ((r 0 1) (1 1 1) (r 0 1) (2 1 1) (r 0 1) (1 1 1) (2 1 1) (1 1 1)) "K.HKS.HH")
+    (7 "d4:1 r:1 d4:1 f4:1 a4:2 g#4:2 a4:1 r:1 d5:1 c5:1 a#4:2 a4:2 g4:3 a4:1 a#4:2 d5:2 c#5:2 e5:2 a4:4 d5:1 r:1 d5:1 e5:1 f5:2 d5:2 a#4:3 c5:1 d5:2 f5:2 g5:2 d5:2 a#4:2 g4:2 a4:6 r:2"
+       "dm dm gm a dm a# gm a" ((0 0 1) (r 0 1) (0 0 1) (0 0 1) (2 0 1) (r 0 1) (0 0 2)) ((0 1 1) (0 1 1) (r 0 1) (1 1 1) (0 1 1) (r 0 1) (2 1 1) (r 0 1)) "KHK.SHKS"))
+  "1 the title, 2 our turn, 3 theirs, 4 quiet talk, 5 the Hush, 6 the end, 7 the last battle, 8 by the fire, 9 and 10 the turns from the abbey on.")
 
 (defun note (word)
   "The number of a note and its length: C3 is 1, a rest 0."
@@ -50,10 +56,10 @@
                    (unless (= (len (first voices)) (len (second voices)) (len (third voices))) (error "The voices of ~S have ~S eighths" (subseq tune 0 12) (mapcar #'len voices))))
                  voices)))
 (defdata score-notes u8 (flat *voices*))
-(defdata voice-start (array u16 8 3) (append '(0 0 0) (running *voices*)) :near t)
+(defdata voice-start (array u16 11 3) (append '(0 0 0) (running *voices*)) :near t)
 (defdata song-tempo u8 (cons 1 (mapcar #'first *songs*)) :near t)
 (defdata song-bar u8 (cons 1 (mapcar (lambda (s) (length (sixth s))) *songs*)) :near t)
-(defdata song-drums (array u8 8 8) (append (loop repeat 8 collect 0) (loop for s in *songs* append (loop for i below 8 collect (if (< i (length (sixth s))) (position (char (sixth s) i) ".KSH") 0)))) :near t)
+(defdata song-drums (array u8 11 8) (append (loop repeat 8 collect 0) (loop for s in *songs* append (loop for i below 8 collect (if (< i (length (sixth s))) (position (char (sixth s) i) ".KSH") 0)))) :near t)
 (defdata pitch u16 (cons 0 (loop for i below 36 collect (round (- 2048 (/ 131072 (* 130.81 (expt 2 (/ i 12)))))))) :near t)
 (defdata wave u8 '(#x02 #x46 #x8A #xCE #xEF #xFF #xFE #xDC #xBA #x98 #x76 #x54 #x32 #x21 #x10 #x00) :near t)
 

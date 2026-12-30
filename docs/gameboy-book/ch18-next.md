@@ -59,7 +59,7 @@ Here you write a number:
 The size is 32, 64, 128, 256, 512, 1024 or 2048. The Tool Kit fills the first 32 KB as before. What does not fit goes to the other banks, in this order:
 
 1. **Tiles, maps, tables and `deftexts`.** `aref`, `draw-map`, `print-text` and `load-tiles` find them where they are. Two examples to take apart: `examples/gameboy/atlas.lisp` has eight worlds of 12 KB each, and `examples/gameboy/twinbrook.lisp` is a complete action adventure in 128 KB, with 44 rooms, talking faces, story pictures, music and saved games.
-2. **Routines**, if the code is still too much when all the tables are gone. A call to a routine in another bank looks like any other call.
+2. **Routines**, if the code is still too much when all the tables are gone. A call to a routine in another bank looks like any other call. `examples/gameboy/bellwarden.lisp`, a game of tactics with thirteen battles, is an example: 256 KB, with half of its code in other banks, though no routine says where it goes.
 
 `write-rom` tells you what went where:
 
