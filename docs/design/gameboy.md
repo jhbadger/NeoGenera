@@ -43,6 +43,13 @@ which have moved, so `build-rom` compiles, moves as much as was too much (`%move
 an address without a bank would silently read the wrong bytes. `%BANK` holds the current bank and is written before the mapper, so an interrupt routine, which switches to bank 1, can put back what it found.
 A 32 KB game contains none of this. The mapper is an MBC5.
 
+**Code in several banks.** When no table is left to move and the code is still too much, `build-rom` sets `*%code-banks*` and compiles once more. Now the window holds the bank of the routine that runs, and `%BANK` says which. Bytes `0000`-`3FFF`
+hold everything that may be reached through a plain address from any bank: assembly code (which may pass arguments in registers), pinned and near tables, and quoted texts, whose addresses are ordinary words. A literal text in `print-at` is only
+read there, so it becomes a `%print-far` and can be in any bank. Static frames make calls between banks easy: arguments are in memory, not on the stack or in registers. `%link-banks` replaces the label `R` in a call from another bank by `R.far`, eight
+bytes that load the address and bank of `R` and jump to `%far-call`, which saves the caller's bank on the stack, and keeps A and HL when it puts it back. The readers of far tables put back the bank they found, not bank 1 (`*%bank-keepers*`), and the
+interrupt entries switch to the bank of their routine. `%split-code` fills the room in the first 16 KB with the library and then the routines with the most calls for their size; the others follow the order of the call graph, bank after bank, and tables
+take what is left. Games that fit without this are the same, byte for byte, as before it existed.
+
 **Saves.** The `defsave` variables are placed together, so a save is one block with a checksum and a signature made from their names and types. There are two copies and the good one is written last.
 
 **Colour belongs to tiles.** The Game Boy Color wants a palette for every cell of the map and every sprite. Asking the programmer for it would change every drawing routine, so `deftiles` names it once, `tile-palettes` maps
@@ -65,8 +72,10 @@ each agreed in both, as did 51,840 expressions in the interpreter. The example g
 `*%move-everything*` moves every table that can be moved. With it, random expressions run with an interrupt every 97 instructions, and the example games, played by the same script as the 32 KB ones in both
 emulators, showed the same pictures (with a fixed random seed, and a delay of two frames for the two whose levels take longer to draw). Saves are tested by cutting the power at 45 places.
 
+With `:code` as its value, every routine that can be moved is as well, each to a bank of its own as long as there are any. The random expressions agree with Lisp that way too. In PyBoy, eight example games
+played by a script showed the same pictures scattered as whole, except where the slower calls shifted the time of a key press or an animation; a 2 MB game with 890 KB of code computed what Lisp did.
+
 ## Not done
 
-* Code in more than 32 KB (calls between banks), Game Boy Color features.
 * Register allocation. Locals always live in memory.
 * Music, and compression of tiles or maps.
