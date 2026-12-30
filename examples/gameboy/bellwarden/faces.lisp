@@ -59,6 +59,17 @@
 (defface king :back #x101828 :skin #x203048 :shadow #x182438 :hair #xE8F8F8 :gleam #x90A8B8 :cloth #x384868 :trim #xE8F8F8 :style 'hood :eyes #xE8F8F8
   :extra (lambda () (box #x203048 11 14 18 14) (loop for x in '(14 23) do (box #xE8F8F8 x 17 4 2)) (loop for x in '(6 12 18 24 30) for h in '(9 6 4 6 9) do (poly #xE8F8F8 x (+ h 5) (+ x 2) (- h 5) (+ x 4) (+ h 5)))))
 (defface soldier :back #x682838 :hair #x584030 :trim #x909CA8 :gleam #xC0C8D0 :cloth #xB83838 :style 'helm)
+(defface merle :skin #xE8A878 :shadow #xB87848 :hair #xE8C060 :gleam #xFFF0A0 :cloth #xE0A038 :trim #xF8F0D8 :style 'short :mood 'glad :extra (lambda () (path #xD8E0F0 2 9 12 4 6) (path #xFFFFFF 1 10 11 6 4)))
+(defface jory :skin #xF0C8A0 :hair #xB87830 :gleam #xE0A860 :cloth #x607890 :trim #xE8D8B0 :style 'short :mood 'sad :eyes #x406040 :extra (lambda () (loop for (x y) in '((13 21) (15 22) (25 22) (27 21)) do (ink-dot x y #xB87830))))
+(defface una :back #x283858 :skin #xD0E0F0 :shadow #x90A8C8 :hair #x8098C8 :gleam #xE8F8FF :cloth #x98B0D8 :trim #xF0F8FF :eyes #x7048B8 :style 'long :mood 'calm)
+(defface hale :skin #xC89068 :shadow #x986040 :hair #xF0F0F0 :gleam #xC0C8D0 :cloth #x905828 :trim #xF0C050 :style 'beard :mood 'calm :extra (lambda () (line #x986040 25 11 28 22)))
+(defface skerry :back #x682838 :skin #xC88860 :shadow #x986040 :hair #x201818 :gleam #x605050 :cloth #x285868 :trim #xE8D0A0 :style 'long :mood 'sly :extra (lambda () (box #x181020 21 15 8 6) (line #x181020 9 11 22 15) (line #x181020 28 15 31 13)))
+(defface hobb :back #x682838 :skin #xE8A890 :shadow #xB87868 :hair #x908070 :gleam #xC0B0A0 :cloth #x683028 :trim #xF0C050 :style 'helm :mood 'stern :extra (lambda () (box #x181020 14 24 13 2) (box #x908070 15 24 11 1)))
+(defface yarrow :back #x682838 :skin #xF0D0B8 :shadow #xC89080 :hair #xB84828 :gleam #xF08850 :cloth #x485870 :trim #xE8F0F8 :style 'hood :mood 'stern :eyes #x208060)
+(defface cantor :back #x284050 :skin #xB8D0D0 :shadow #x7898A8 :hair #x486878 :gleam #xE8F8F8 :cloth #x503860 :trim #xC8E0E0 :style 'bald :mood 'sad :extra (lambda () (box #x182028 14 17 4 3) (box #x182028 23 17 4 3) (oval #x182028 20 26 3 3)))
+(defface vane :back #x682838 :skin #xE0B090 :shadow #xA87858 :hair #x606878 :gleam #xA0A8B8 :cloth #xA02030 :trim #xF8D860 :style 'short :mood 'stern :extra (lambda () (box #x181020 15 23 11 2) (box #x606878 16 23 9 1)))
+(defface ashlar :back #x682838 :skin #xF0C098 :shadow #xC08058 :hair #x484048 :gleam #x807880 :cloth #x585060 :trim #xF07020 :style 'veil :mood 'sly :extra (lambda () (oval #x181020 25 18 4 4) (oval #xF8D860 25 18 2.6 2.6)))
+(defface echo :back #x101828 :skin #xC8E0E0 :shadow #x7898A8 :hair #x7898A8 :gleam #xE8F8F8 :cloth #x90A8B8 :trim #xE8F8F8 :eyes #x101828 :mood 'glad)
 
 (defconst +faces+ (length *faces*))
 (defun face-number (name) (or (position name *faces* :key #'car :test #'same) (error "~S has no face" name)))
@@ -129,6 +140,65 @@
   (oval #x80B050 40 98 90 34) (oval #x509848 130 102 90 34)
   (box #x604860 112 34 16 42) (box #xF8D8B0 115 40 10 9) (poly #xC86048 109 34 120 22 131 34) (big-bell 120 40 7 #xF0C050 #xA06830 #xFFFFFF #x604860)
   (cottage 20 62 20 #xF8F0D0 #xC86048 #x604860) (cottage 50 66 20 #xF8F0D0 #xC86048 #x604860) (loop for x from 0 below 160 by 9 do (ink-dot x (+ 78 (chance 9)) #xF8F0D0) (ink-dot (+ x 4) (+ 78 (chance 9)) #xC86048)))
+(defview strand
+  (blend 0 40 #x48A8C8 #x98E0E0 #xF0F0D0) (oval #xFFFFFF 40 12 14 4) (oval #xFFFFFF 118 18 16 4) (oval #xFFFFFF 108 15 8 5)
+  (box #x3090B0 0 40 160 20) (loop for i below 18 do (box #x98E0E0 (chance 160) (+ 42 (chance 16)) (+ 5 (chance 8)) 1))
+  (poly #x686060 120 42 128 20 134 26 142 12 150 28 156 42) (poly #xA09080 124 42 129 24 132 42) (poly #xA09080 138 42 142 18 146 42)
+  (oval #xD8C088 60 78 110 22) (oval #xF0E0B0 60 80 108 21) (box #xF0E0B0 0 76 160 12) (poly #xF0E0B0 100 60 160 60 160 88 100 88)
+  (poly #x483028 28 70 74 66 84 54 90 56 82 76 36 80) (poly #x785038 32 71 76 68 84 57 82 73 38 77) (line #x483028 52 68 44 36 2) (line #x483028 44 44 60 48 1) (loop for x from 40 below 78 by 9 do (line #x483028 x 70 (+ x 2) 76))
+  (poly #x483028 108 78 114 62 124 62 130 78) (box #x483028 110 59 18 4) (poly #xB83020 110 60 114 50 119 42 124 51 128 60) (poly #xF8D048 115 60 119 48 123 60))
+(defview stockade
+  (blend 0 50 #x683848 #xC86848 #xF0B068) (loop for x from 4 to 160 by 22 do (oval #x783820 x (+ 38 (chance 6)) 15 13) (oval #xC87830 (- x 3) (+ 34 (chance 5)) 8 6))
+  (loop for x from 0 below 160 by 8 do (box #x382018 x 36 8 36) (box #x987858 (+ x 1) 34 5 38) (box #xC8B090 (+ x 1) 34 1 38)) (box #x583828 0 46 160 3) (box #x583828 0 60 160 3)
+  (box #x382018 62 26 36 46) (box #x281818 68 38 24 34) (poly #xA84038 58 28 80 12 102 28) (box #x583828 79 38 2 34)
+  (box #xA88848 0 72 160 16) (loop for x from 3 below 160 by 9 do (line #x583828 x 76 (+ x 2) 74)) (poly #xD8C090 70 72 90 72 106 88 54 88) (box #x382018 14 6 3 30) (poly #xA84038 17 7 34 12 17 18))
+(defview pass
+  (blend 0 60 #x305078 #x7098C0 #xC8D8E8) (poly #x687898 0 70 34 14 66 70) (poly #xFFFFFF 24 32 34 14 45 33 38 29 34 36 30 29) (poly #x8898B0 40 70 88 2 134 70) (poly #xFFFFFF 74 22 88 2 102 23 95 19 89 28 82 20) (poly #x687898 104 70 142 20 176 70) (poly #xFFFFFF 132 33 142 20 152 34 143 30)
+  (box #xE8F0F8 0 66 160 22) (loop for (x y w) in '((20 70 40) (120 72 50) (70 84 60)) do (oval #xB8CCE0 x y w 3) (oval #xFFFFFF x (- y 1) w 2))
+  (loop for (x y) in '((12 50) (28 58) (136 54) (150 48)) do (box #x182038 (+ x 1) (+ y 14) 3 8) (loop for k below 3 do (poly #x284850 (+ x 2) (- (+ y (* k 5)) 6) (- x 5 k) (+ y 6 (* k 5)) (+ x 9 k) (+ y 6 (* k 5)))))
+  (loop for i below 9 do (box #x9098A8 (- 84 (* i 3)) (+ 44 (* i 5)) (+ 8 (* i 5)) 3)) (loop for i below 40 do (ink-dot (chance 160) (chance 80) #xFFFFFF)))
+(defview sarn
+  (blend 0 70 #x302840 #x584868 #x907898) (oval #xE0D8E8 128 16 9)
+  (loop for (x y w) in '((8 40 24) (38 32 22) (112 34 24) (138 44 22)) do (box #x282038 x y w 40) (poly #x282038 (- x 4) y (+ x (floor w 2)) (- y 16) (+ x w 4) y) (box #x584868 (+ x 5) (+ y 8) 4 6) (box #x584868 (+ x w -9) (+ y 8) 4 6))
+  (box #x181428 68 14 26 60) (poly #x181428 64 16 81 0 98 16) (oval #x907898 81 26 7 7) (box #x907898 74 26 15 8) (oval #x282038 81 60 7 9) (box #x282038 74 60 15 14)
+  (box #x584868 0 72 160 16) (loop for y from 48 below 88 do (dotimes (x 160) (when (dithered-p x y (+ 1 (* 0.16 (- y 46)) (* 3.5 (+ 1 (sin (+ (/ x 15.0) (/ y 6.0))))))) (ink-dot x y (if (< y 66) #xA898B0 #xE0D8E8))))))
+(defview harrow
+  (blend 0 48 #x4890C8 #x98D0E8 #xF0ECC8) (oval #xFFFFFF 30 14 17 4) (oval #xFFFFFF 40 10 9 5) (oval #xFFFFFF 116 22 20 4)
+  (oval #x88A040 30 60 60 16) (oval #x486028 128 60 54 14) (box #xF0D060 0 54 160 34) (loop for y from 56 below 88 by 5 do (loop for x from (mod y 3) below 160 by 3 do (line #xB88030 x y x (+ y 2))))
+  (poly #xE0C890 74 54 84 54 118 88 46 88) (loop for (x h) in '((14 20) (28 24) (42 21) (112 22) (128 25) (144 20)) do (line #x302018 x 54 x (- 54 h)) (poly #xA02030 (+ x 1) (- 54 h) (+ x 11) (- 57 h) (+ x 1) (- 61 h -14)))
+  (loop for x from 4 below 60 by 8 do (oval #x302018 x 54 3 4)) (loop for x from 100 below 160 by 8 do (oval #x302018 x 54 3 4)))
+(defview walls
+  (blend 0 40 #x080C20 #x182858 #x304880) (setq *seed* 5) (stars #xF8F8D0 40 34) (oval #xF8F0C8 28 16 8) (oval #x182858 31 14 7)
+  (box #x303858 0 34 160 40) (loop for x from 0 below 160 by 12 do (box #x303858 x 28 7 8)) (loop for y from 40 below 74 by 8 for o in '(0 8 0 8 0) do (box #x606888 0 y 160 1) (loop for x from o below 160 by 16 do (box #x606888 x y 1 8)))
+  (loop for x in '(48 96) do (box #x182040 x 10 18 64) (loop for a in '(0 7 14) do (box #x182040 (+ x a) 6 4 6)) (box #xF8D860 (+ x 7) 22 4 7) (box #xF8D860 (+ x 7) 42 4 7))
+  (oval #x080C20 81 50 13 13) (box #x080C20 68 50 27 24) (loop for x from 70 below 95 by 5 do (line #x606888 x 42 x 73)) (line #x606888 69 56 94 56) (line #x606888 69 66 94 66)
+  (box #x182858 0 74 160 14) (loop for i below 14 do (box #x304880 (chance 160) (+ 76 (chance 11)) (+ 5 (chance 9)) 1)) (poly #x8890A8 72 74 90 74 96 88 66 88))
+(defview undercroft
+  (box #x101C1C 0 0 160 88) (loop for x in '(0 54 108) do (oval #x405450 (+ x 26) 34 27 28) (box #x405450 x 34 53 38) (oval #x081010 (+ x 26) 36 21 24) (box #x081010 (+ x 5) 36 43 36) (oval #x688078 (+ x 26) 34 27 28) (oval #x405450 (+ x 26) 35 25 26) (box #x405450 (+ x 1) 34 51 38) (oval #x081010 (+ x 26) 37 20 23) (box #x081010 (+ x 6) 36 41 36))
+  (big-bell 80 34 22 #xC8A850 #x786028 #xF8E8A0) (line #x688078 80 12 80 32) (glow #x688078 80 46 24 8 '(#x081010))
+  (big-bell 26 40 14 #x688078 #x405450 #xB0C8B8) (line #x688078 26 14 26 38) (big-bell 134 40 14 #x688078 #x405450 #xB0C8B8) (line #x688078 134 14 134 38)
+  (box #x306070 0 70 160 18) (loop for i below 20 do (box #x90B8B8 (chance 160) (+ 72 (chance 15)) (+ 4 (chance 8)) 1)) (box #xC8A850 72 74 18 1) (box #xC8A850 76 78 10 1))
+(defview camp
+  (blend 0 60 #x0C1430 #x203058 #x405080) (setq *seed* 23) (stars #xF8F8D0 46 44) (oval #xF8F0C8 134 14 7)
+  (loop for x from 2 to 164 by 15 do (let ((h (+ 24 (chance 12)))) (poly #x101C30 (- x 9) 66 x (- 62 h) (+ x 9) 66)))
+  (box #x283828 0 62 160 26) (glow #x806030 80 74 44 10 '(#x283828))
+  (poly #x483048 16 72 34 44 56 72) (poly #x786078 16 72 34 44 32 72) (poly #x181828 32 72 34 56 38 72) (poly #x483048 106 70 124 46 144 70) (poly #x786078 106 70 124 46 120 70) (poly #x181828 121 70 124 57 128 70)
+  (line #x503020 68 80 92 74 2) (line #x503020 68 74 92 80 2) (poly #xE06020 70 77 74 64 78 68 82 54 86 67 90 63 91 77) (poly #xF8C840 75 77 79 68 82 62 86 77) (oval #xFFFFFF 81 75 3 2)
+  (big-bell 58 66 13 #x90A860 #x506838 #xD0E8A0))
+(defview map
+  (box #xE8D0A0 0 0 160 88) (setq *seed* 3) (loop for i below 60 do (box #xD0B078 (chance 160) (chance 88) (+ 2 (chance 4)) 1))
+  (poly #x6898A8 0 50 14 58 20 70 34 80 38 88 0 88) (path #x483828 1 0 50 14 58 20 70 34 80 38 88) (loop for (x y) in '((3 64) (9 72) (4 80) (18 82)) do (line #xE8D0A0 x y (+ x 4) y) (line #xE8D0A0 (+ x 2) (+ y 1) (+ x 5) (+ y 1)))
+  (path #x6898A8 2 60 0 56 14 44 26 38 42 30 56 22 70) (path #x6898A8 2 160 50 148 54 132 52 120 56 116 66 100 88)
+  (loop for (x y) in '((48 52) (56 46) (64 52) (52 60) (60 62) (68 60) (44 66) (72 48)) do (oval #x486838 x y 4.4 4) (oval #x88A050 (- x 1) (- y 1) 2.6 2.2) (line #x483828 x (+ y 4) x (+ y 6)))
+  (loop for (x y) in '((104 20) (114 12) (126 18) (136 10) (146 20) (98 10)) do (poly #x483828 (- x 9) (+ y 8) x (- y 7) (+ x 9) (+ y 8)) (poly #xB89868 (- x 7) (+ y 7) x (- y 5) (+ x 7) (+ y 7)) (poly #xF8F0D8 (- x 3) (- y 1) x (- y 5) (+ x 3) (- y 1)))
+  ;; the places: villages, the stockade, the foundry, the abbey, the capital
+  (loop for (x y) in '((22 18) (34 42) (108 46)) do (box #x483828 (- x 5) (- y 3) 10 8) (box #xF8F0D8 (- x 4) (- y 2) 8 6) (poly #xB85038 (- x 7) (- y 2) x (- y 9) (+ x 7) (- y 2)) (box #x483828 (- x 1) (+ y 1) 2 3))
+  (rim #x483828 70 32 12 9) (rim #x483828 69 31 14 11) (box #x483828 74 40 4 2)
+  (box #x483828 85 18 14 10) (box #xB89868 86 19 12 8) (box #x483828 87 9 4 10) (box #xB85038 92 22 4 5)
+  (box #x483828 133 30 12 10) (poly #x483828 131 31 139 22 147 31) (box #xF8F0D8 137 33 4 7) (oval #x6898A8 139 45 12 4)
+  (loop for (x y) in '((122 60) (132 60) (127 66) (137 67)) do (box #xD0A030 x y 8 3) (loop for i below 8 by 2 do (ink-dot (+ x i) (- y 1) #xD0A030)))
+  (box #x483828 82 66 26 16) (box #xF8F0D8 83 69 24 12) (loop for x in '(82 92 104) do (box #x483828 x 60 5 20) (box #xB85038 (+ x 1) 62 3 4)) (poly #x483828 90 62 94 52 99 62) (box #x483828 92 74 6 7)
+  (rim #x483828 0 0 160 88) (rim #xB89868 1 1 158 86))
 (defparameter *letters*                         ; for the title
   '((#\B "####." "##.##" "##.##" "####." "##.##" "##.##" "##.##" "####.") (#\E "#####" "##..." "##..." "####." "##..." "##..." "##..." "#####") (#\L "##..." "##..." "##..." "##..." "##..." "##..." "##..." "#####")
     (#\W "##..##" "##..##" "##..##" "##..##" "##..##" "######" "######" ".#..#.") (#\A ".###." "##.##" "##.##" "##.##" "#####" "##.##" "##.##" "##.##") (#\R "####." "##.##" "##.##" "####." "###.." "##.##" "##.##" "##.##")
@@ -153,8 +223,11 @@
   (loop for (nil . canvas) in *views*
         collect (progn (setq *canvas* canvas *wide* 160 *high* 88)
                        (let ((palettes (some-palettes (picture-heaps 160 88) 4))) (cons palettes (cut canvas 160 88 palettes))))))
-(defdata view-tiles-0 u8 (flat (mapcar #'second (subseq *view-tables* 0 4)))) ; 3520 bytes each
+(defdata view-tiles-0 u8 (flat (mapcar #'second (subseq *view-tables* 0 4)))) ; 3520 bytes each, and a table has at most 16 KB
 (defdata view-tiles-1 u8 (flat (mapcar #'second (subseq *view-tables* 4 8))))
+(defdata view-tiles-2 u8 (flat (mapcar #'second (subseq *view-tables* 8 12))))
+(defdata view-tiles-3 u8 (flat (mapcar #'second (subseq *view-tables* 12 16))))
+(defdata view-tiles-4 u8 (flat (mapcar #'second (subseq *view-tables* 16))))
 (defdata view-cells (array u8 +views+ 220) (flat (mapcar (lambda (v) (mapcar (lambda (n) (+ n 9)) (third v))) *view-tables*)))
 (defdata view-colors (array u8 +views+ 32) (flat (mapcar (lambda (v) (palette-bytes (first v))) *view-tables*)))
 
