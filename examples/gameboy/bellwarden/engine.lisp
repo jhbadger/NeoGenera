@@ -520,14 +520,14 @@
 ;;; ---- menus ---------------------------------------------------------------------------------------------------------------------------------------
 
 (deftexts menu-texts "Strike" "Heal" "Talk" "Visit" "Draught" "Wait" "End turn" "Goal" "Scenes" "Suspend" "Restart" "Go on" "New game" "Try again" "Title" "Kind" "Stern" "Ring it" "Break it"
-  "Light" "Danger" "March on" "Smithy" "Talk" "People" "Buy drink" "Temper" "Recast" "Other one" "Done" "High road" "Low road" "The first" "The second" "Later" "Ring" "How to play")
+  "Light" "Danger" "March on" "Smithy" "Talk" "People" "Buy drink" "Temper" "Recast" "Other one" "Done" "High road" "Low road" "First" "Second" "Later" "Ring" "How to play")
 (defram option-id (array u8 12)) (defram options u8)
 (defroutine no-options () (setf options 0))
 (defroutine add-option ((id u8)) (setf (aref option-id options) id) (incf options))
-(defram list-top u8) (defram list-of u8)        ; the row of the first option, and what they are: 0 of MENU-TEXTS, 1 people, 2 pairs
+(defram list-top u8) (defram list-of u8)        ; the row of the first option, and what they are: 0 of MENU-TEXTS, 1 people, 2 pairs, 3 of MENU-TEXTS below each other
 (defroutine option-place ((i u8)) (:returns u8)
-  "Two columns, or one for pairs."
-  (if (= list-of 2) (* 20 (+ list-top i)) (+ (* 20 (+ list-top (ash i -1))) (if (logtest i 1) 10 0))))
+  "Two columns, or one for pairs and long texts."
+  (if (>= list-of 2) (* 20 (+ list-top i)) (+ (* 20 (+ list-top (ash i -1))) (if (logtest i 1) 10 0))))
 (defroutine choose () (:returns u8) (choose-from (- panel-rows 4) 0))
 (defroutine choose-from ((top u8) (kind u8)) (:returns u8)
   "The ID of what is chosen, or 255 for B."
@@ -536,10 +536,10 @@
     (let ((id (aref option-id i)))
       (setf pen (+ (option-place i) 1))
       (case kind
-        (0 (put-text menu-texts id))
+        ((0 3) (put-text menu-texts id))
         (1 (put-text person-names id))
         (2 (put-text person-names (aref bond-table id 0)) (put-near " & ") (put-text person-names (aref bond-table id 1))))))
-  (let ((n u8 0) (wide (if (= kind 2) 1 2)))
+  (let ((n u8 0) (wide (if (>= kind 2) 1 2)))
     (loop
       (setf (aref pane (option-place n)) pointer) (flush)
       (talk-frame)
@@ -1146,12 +1146,14 @@
         (set-panel 4)))
   nil)
 
+(defram resumed bool)                           ; has the battle been taken up again in the middle of our turn?
 (defroutine our-turn ()
   (start-song (if (logtest told 4) 7 (if (< chapter 8) 2 9)))
   (setf cursor-on nil)
   (banner t)
-  (ground-works t)
-  (rouse)
+  (if resumed                                   ; then the ground has done its work, and whoever has acted has acted
+      (setf resumed nil)
+      (progn (ground-works t) (rouse)))
   (setf stage 2) (save-game)
   (when (there-p (person wren)) (look-at (aref u-x 0) (aref u-y 0)))
   (setf cursor-on t) (describe-cell)
@@ -1182,7 +1184,7 @@
 
 (defroutine battle () (:returns u8)
   "1 won, 2 lost, 3 to the title, 4 begin again."
-  (setf leaving 0)
+  (setf leaving 0 resumed (= stage 2))
   (loop
     (our-turn)
     (when (/= leaving 0) (return-from battle (+ leaving 2)))
@@ -1277,8 +1279,8 @@
   (let ((first (+ u u)))
     (camp-panel)
     (put-name u) (put-near " may become")
-    (setf pen 21) (put-text calling-names first) (setf pen 43) (put-text gift-names (aref calling-gift first))
-    (setf pen 61) (put-text calling-names (+ first 1)) (setf pen 83) (put-text gift-names (aref calling-gift (+ first 1)))
+    (setf pen 21) (put-text calling-names first) (setf pen 42) (put-text gift-names (aref calling-gift first))
+    (setf pen 61) (put-text calling-names (+ first 1)) (setf pen 82) (put-text gift-names (aref calling-gift (+ first 1)))
     (no-options) (add-option 32) (add-option 33) (add-option 34)
     (let ((answer (choose-from 5 0)))
       (when (or (= answer 32) (= answer 33))
@@ -1410,7 +1412,7 @@
     (wipe) (setf pen 21) (put-near "a tale of tactics") (no-options)
     (when (/= stage 0) (add-option 11))
     (add-option 12) (add-option 36)
-    (case (choose)
+    (case (choose-from 3 (if (= stage 0) 3 0))    ; side by side, these two are wider than the screen
       (36 (tell (script help)) (show-view (scene-number title)) (set-panel 7) (setf rlyc 200) (forget-shown))
       (11 (return-from title t))
       (12 (wipe) (put-near "Those who fall are") (setf pen 20) (put-near "Kind: back next time") (setf pen 40) (put-near "Stern: gone for good")
